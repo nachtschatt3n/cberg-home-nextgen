@@ -7,6 +7,8 @@
 # selects exactly `v<major>.<minor>.<patch>`, so `sha-*` builds, pre-releases
 # and V-scheme rebuilds (`v1.2.3-b<YYYYMMDD>`) are never deployed by it.
 # The ^...$ anchors are load-bearing: Flux matches filterTags unanchored.
+# The ImageRepository below is also read by ninth-banner-5's ImagePolicy
+# (one scan for both apps); do not remove it with this app.
 #
 # Internet-facing auto-deploy is gated by the HelmRelease's startup/readiness
 # probes plus `upgrade.remediation.strategy: rollback`. Stateless app, so a
@@ -34,9 +36,15 @@ spec:
   filterTags:
     pattern: '^v(?P<version>[0-9]+\.[0-9]+\.[0-9]+)$'
     extract: '$version'
+  # THE 0.6 LINE SINCE v0.6.7 (cutover 2026-11-28, owner decision): the main
+  # host serves the 3D art line from v0.6.7 on. The floor is load-bearing:
+  # '>=0.6.0' would select v0.6.6 (already published) the moment it applied.
+  # Before v0.6.7 was cut the policy was capped '>=0.1.0 <0.6.0'; the v0.5
+  # line now lives on ninth-banner-5 ('>=0.5.0 <0.6.0', never lifted). The
+  # former preview (ninth-banner-preview, '>=0.6.0') is retired.
   policy:
     semver:
-      range: '>=0.1.0 <0.6.0'
+      range: '>=0.6.7'
 ---
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageUpdateAutomation

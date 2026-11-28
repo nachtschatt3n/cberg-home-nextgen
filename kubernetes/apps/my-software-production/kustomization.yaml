@@ -11,7 +11,7 @@ resources:
   - ./andreamosteller-legacy/ks.yaml
   - ./gas-price-monitor/ks.yaml
   - ./ninth-banner-5/ks.yaml
-  - ./ninth-banner-preview/ks.yaml
+  # - ./ninth-banner-preview/ks.yaml  # DISABLED 2026-11-28 (owner: preview retired at the v0.6.7 cutover, NO redirect; the 0.6 line moved to the-ninth-banner; its database databases/ninth-banner-preview-feedback-db is KEPT, frozen)
   - ./rainbow-rescue/ks.yaml
   - ./splitfairy/ks.yaml
   - ./the-ninth-banner/ks.yaml

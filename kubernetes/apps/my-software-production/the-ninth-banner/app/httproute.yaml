@@ -7,7 +7,9 @@
 #   - POST /ai/generate, the only path reaching the SHARED Mac mini Ollama, has
 #     its own route with an edge rate limit, per client IP plus a global cap
 #     (BackendTrafficPolicy below);
-#     the game falls back to offline text on 429.
+#     the game falls back to offline text on 429. Kept while the 0.6 line
+#     runs AI_PROVIDER=offline (no Ollama traffic), so re-enabling needs no
+#     route change.
 # Accepted exposure is recorded in sweep_history security_acceptances
 # (runbooks/policy-cli.py sec). Route pattern: docs/sops/gateway-api-httproute.md.
 #

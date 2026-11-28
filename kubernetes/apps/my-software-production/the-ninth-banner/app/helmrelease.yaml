@@ -28,7 +28,8 @@ spec:
     controllers:
       the-ninth-banner:
         # No local state (static game + /ai/* proxy; feedback goes to the
-        # shared postgresql). One replica:
+        # shared postgresql, database ninth_banner_feedback, kept across the
+        # 0.5 -> 0.6 cutover; 0.6 reports are told apart by appVersion). One replica:
         # the proxy's per-client rate limit and session budget are in-memory.
         replicas: 1
         containers:
@@ -36,7 +37,9 @@ spec:
             image:
               repository: ghcr.io/nachtschatt3n/the-ninth-banner
               # Release tags (v<major>.<minor>.<patch>) only; updated by the
-              # ImageUpdateAutomation in ./image-automation.yaml.
+              # ImageUpdateAutomation in ./image-automation.yaml. ImagePolicy
+              # range '>=0.6.7' since the 0.6 cutover: the main host runs the
+              # 3D art line, the v0.5 line stays on ninth-banner-5.
               tag: v0.5.6 # {"$imagepolicy": "my-software-production:the-ninth-banner:tag"}
               pullPolicy: IfNotPresent
             env:
@@ -46,14 +49,19 @@ spec:
                 value: "0.0.0.0"
               - name: TZ
                 value: Europe/Berlin
-              # The image defaults to AI_PROVIDER=offline; enable the proxy.
+              # OFFLINE for the 0.6 line (owner decision, v0.6.7 cutover): 0.6
+              # has never called the shared Ollama host in this cluster, and its
+              # /ai/generate request shape is not yet confirmed unchanged
+              # (think:false, never keep_alive or num_ctx -- either would reload
+              # or un-pin the shared model for ~15 other apps). Offline = template
+              # text, no Ollama traffic. Re-enabling is a separate, reviewed
+              # change (value: ollama). The OLLAMA_* values below are kept for
+              # that and are unused while offline. docs/ai-usage-map.md,
+              # docs/sops/ai-integration.md.
               - name: AI_PROVIDER
-                value: ollama
+                value: offline
               # Shared Mac mini Ollama host. gemma4:26b-mlx is in the pinned
-              # warm set. The client sends think:false, never keep_alive or
-              # num_ctx, and keeps one request in flight -- either of the
-              # former would reload or un-pin the shared model for ~15 other
-              # apps. docs/ai-usage-map.md, docs/sops/ai-integration.md.
+              # warm set.
               - name: OLLAMA_URL
                 value: http://192.168.30.111:11434
               - name: OLLAMA_MODEL
@@ -77,6 +85,12 @@ spec:
                 value: "512"
               - name: FEEDBACK_RETENTION_DAYS
                 value: "180"
+              # Privacy floor for the battle-performance stats (0.6 analytics):
+              # a graphics class with fewer than 5 players is hidden. "5" on the
+              # public host (owner decision, v0.6.7 cutover); the closed-beta
+              # preview ran "1".
+              - name: ANALYTICS_PERF_MIN_PLAYERS
+                value: "5"
             probes:
               # /healthz (v0.1.1+): static {ok, version}, no Ollama call, and not
               # access-logged on success (Gotcha #13). /ai/health still exists in the

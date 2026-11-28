@@ -225,11 +225,13 @@ def test_unparseable_kustomization_fails_toward_enabled():
 
 
 def test_live_repo():
-    """The real tree as of 2026-10-05: the 16 ac7bf0e0 decommissions plus uzeit-de (2026-10-23)."""
+    """The real tree as of 2026-10-05: the 16 ac7bf0e0 decommissions plus uzeit-de (2026-10-23)
+    and ninth-banner-preview (retired 2026-11-28)."""
     d = disabled_names(REPO)
     expected = {
         "ai/hermes-agent", "ai/librechat", "home-automation/scrypted-nvr",
         "office/actual-budget", "office/omni-tools",
+        "my-software-production/ninth-banner-preview",
     } | {f"my-software-showcase/{a}" for a in (
         "globalmobility", "holm-backend", "ibgastro", "inbewegung",
         "kfa-medienarchiv", "mangold-smarthomeadvisor", "max-jung", "ordiga",
@@ -240,7 +242,9 @@ def test_live_repo():
     for active in ("haarfabrik", "metaldyne", "u-zeit"):
         check(f"my-software-showcase/{active}" not in d, f"active showcase app {active} stays in scope")
     for active in ("office/affine", "office/nextcloud", "home-automation/zigbee2mqtt",
-                   "home-automation/home-assistant", "ai/openclaw"):
+                   "home-automation/home-assistant", "ai/openclaw",
+                   "my-software-production/the-ninth-banner",
+                   "my-software-production/ninth-banner-5"):
         check(active not in d, f"{active} stays in scope")
 
 

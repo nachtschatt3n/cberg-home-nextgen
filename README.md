@@ -495,6 +495,10 @@ which is the authoritative per-namespace count; this section is a category-level
 >
 > **Decommissioned 2026-10-23 (operator):** the showcase app uzeit-de (EOL PHP) is
 > commented out of its namespace kustomization; directory kept, volumes retained.
+>
+> **Retired 2026-11-28 (owner):** ninth-banner-preview (the v0.6 art-line preview) is
+> commented out of its namespace kustomization at the v0.6.7 cutover (the main host
+> the-ninth-banner now runs v0.6); directory kept, its feedback database kept.
 
 ### 🤖 AI (`ai` — 11)
 ai-sre · anythingllm · gods-eye-view · hermes-agent · librechat · mcpo ·

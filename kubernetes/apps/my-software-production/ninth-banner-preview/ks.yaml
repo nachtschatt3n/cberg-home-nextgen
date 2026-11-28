@@ -1,5 +1,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/kustomization-kustomize-v1.json
 ---
+# RETIRED 2026-11-28 at the v0.6.7 cutover (owner decision, no redirect):
+# this Kustomization is commented out of ../kustomization.yaml, so prune
+# removed the HelmRelease, routes, SecurityPolicy, ImagePolicy/automation and
+# Secret, and external-dns dropped the hostname's record. Directory kept for
+# history and a one-line revert. The feedback database
+# (databases/ninth-banner-preview-feedback-db) is KEPT, frozen.
+#
 # Owner-only preview of The Ninth Banner: the art line's preview (v0.6.x).
 # Behind Authentik forward-auth (authentik Admins only).
 # Named ninth-banner-preview, NOT the-ninth-banner-preview: the production
