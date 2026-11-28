@@ -312,8 +312,8 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   `anthropic-voice/claude-haiku-5-5`, a provider alias on the same
   `api.anthropic.com` + `ANTHROPIC_API_KEY` env. Upstream `@openclaw/ai`
   buffers every Claude 5-family reply until `message_stop` (refusal
-  contract). The init script's idempotent `VOICE-STREAM PATCH` (v5 since 2026-11-23, marker
-  `oc-voice-stream-v5`) replaces that buffer ONLY for provider
+  contract). The init script's idempotent `VOICE-STREAM PATCH` (v6 since 2026-11-29, marker
+  `oc-voice-stream-v6`) replaces that buffer ONLY for provider
   `anthropic-voice` + `claude-haiku-5-5` with a per-message "narration gate":
   text in a model message is held until the message either starts a tool
   call (held text is dropped and blanked in the stored message, so Haiku's
@@ -422,7 +422,7 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   **Post-restart check (always):** `openclaw/household` answers HTTP 200, the
   gateway log `/tmp/openclaw/openclaw-<date>.log` has no "agent database
   remains degraded" and no `AgentDatabaseAdmissionError`, and both
-  `oc-voice-stream-v5` and `oc-startup-retry` markers are present.
+  `oc-voice-stream-v6` and `oc-startup-retry` markers are present.
   Rollback: remove the patch block and set `famVoiceModel.primary` back to
   `anthropic/claude-haiku-5-5` (one pod roll; npm reinstall restores the
   pristine files).
@@ -502,6 +502,33 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   turn, so no restart is needed. Verified on household, voice-andrea and
   voice-mathias with 6 EN/DE start/cancel/status cases. main/voice-mathias
   AGENTS.md is now about 38.4K of the 40K `bootstrapMaxChars`.
+  **Bare "add X": VOICE MODE v5.10 + scrub v6 (2026-11-29):** after "Play
+  Muse." / "Play Hysteria.", "Add plug in baby to the. Library list." fell
+  through to OpenClaw, which ran `shoplist add` and put the song on the
+  shopping list. HA's new queue automation only matches "to the queue",
+  "queue ..." or "play ... next". The v5.10 ADD WITHOUT A LIST bullet +
+  reminder line: "add milk (and eggs)" / "füge Milch hinzu" / "Milch
+  hinzufügen" with no list named goes to the shopping list
+  (the HA shopping-list todo entity, `shoplist`'s default: `shoplist add` on main/juno-andrea,
+  `familyha__control` todo.add_item on household; never Mealie). A song,
+  album, artist or band (likely after music turns), or "library/queue/
+  playlist" in the request: add nothing, reply ONLY "Say: add Plug in Baby
+  to the queue." / "Sag: Füge Plug in Baby zur Warteschlange hinzu.". An
+  ambiguous one-word title ("Füge Hysteria hinzu.") still lands on the
+  shopping list by design; say "... to the queue" for music. Applied in-pod
+  to all three voice AGENTS.md (backups `.bak-pre-v510-20261128`) and to the
+  `workspace-agents*.md` first-boot keys; main/voice-mathias is now about
+  39.4K of the 40K `bootstrapMaxChars` (next rule must remove something).
+  Live music-only tests: 42 turns on the three agents, no list writes for
+  clearly named songs; about 1 in 5 replies spoke reasoning before the
+  phrase ("This is a song, so per the voice rules I add nothing ...\n\nSay:
+  ..."), and German input was sometimes answered with "Say:". Hence scrub v6
+  (marker `oc-voice-stream-v6`, step (g)): when the reply's LAST line is a
+  "Say: ..." / "Sag: ..." phrase, only that line is spoken; replies that
+  already start with it pass unchanged. Offline: 14/14 (5 leaked v5.10
+  replies, timer phrases, normal answers, "Hm?" tail, v3 lead case).
+  Rollback: AGENTS.md from the backups; scrub back to v5 = revert the commit
+  (one pod roll).
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app

@@ -560,6 +560,12 @@ spec:
                 #    (f) LEAD also catches "The request is ..." / "Die Anfrage ist
                 #    ..." narration ("The request is to show ingredients, but there is
                 #    no clear recipe in context. ...").
+                #    v6 (2026-11-29): (g) a reply whose LAST line is a "Say: ..." /
+                #    "Sag: ..." phrase (timer, queue, recipe-step fallbacks) is spoken
+                #    as that phrase only. Haiku sometimes reasons first ("This is a
+                #    song, so per the voice rules I add nothing ...\n\nSay: add X to
+                #    the queue."); none of v4's patterns catch that. A reply that
+                #    already starts with "Say:"/"Sag:" passes byte-identical.
                 # Tradeoffs accepted for voice: no filler, each answer message arrives
                 # in one burst at its end; a refused reply is discarded as upstream.
                 # The object stays truthy, so the "ended before message_stop" check
@@ -576,7 +582,7 @@ spec:
                 const fs = require('fs'), path = require('path'), cp = require('child_process');
                 const dir = process.argv[2];
                 const NEEDLE = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? createDeferredEventBuffer(stream) : void 0;';
-                const MARK = '/*oc-voice-stream-v5*/';
+                const MARK = '/*oc-voice-stream-v6*/';
                 // v5 narration scrub + short-question tail guard: a real function, embedded via
                 // toString() (no escaping), so it must stay self-contained.
                 function ocScrubNarration(s0) {
@@ -591,6 +597,10 @@ spec:
                   };
                   const core = (s) => {
                   if (typeof s !== 'string' || !s) return s;
+                  // v6 (g): reasoning before a final "Say: ..." / "Sag: ..." phrase line is dropped.
+                  const SAY = /(?:[.!?:)”"]\s+|\n\s*)((?:Say|Sag): [^\n]+?)\s*$/;
+                  const sm = s.match(SAY);
+                  if (sm) return sm[1];
                   // STRONG: self-talk about language choice, voice mode, tools or instructions.
                   // Never legit in a spoken answer, so the sentence is dropped wherever it appears.
                   const STRONG = /\b(voice[- ]?mode|sprachmodus|(home assistant|voice|spoken|speech) (turn|request|context)\b|plain spoken|spoken sentences|plain sentences|(i('ll| will| should| must)?|ich) (answer|reply|respond|antworte) (directly|briefly|in (english|german|deutsch|englisch)|auf (deutsch|englisch))|(answering|replying|responding) (directly|briefly|in (english|german|deutsch|englisch))|(question|frage|anfrage) ((is|ist|was|war) )?(in|auf) (english|german|deutsch|englisch)|(in|auf) (english|german|deutsch|englisch),? (since|because|as|weil|da|denn)\b|(my|meine[nr]?) (instructions|rules|guidelines|anweisungen|regeln)\b|system ?prompt|per (the|my) (instructions|rules)|laut (meinen|den) (anweisungen|regeln)|no (tool|tool call|lookup) (is )?(needed|required|necessary)|tool[- ]?calls?\b|dispatch_action|tool_describe|tool_search|i (do not have|don't have|have no|lack)( a| any)? (?!the\b)[a-z_-]+ tools?\b|i (do not have|don't have|have no) (a |any )?tools?\b|i('ll| will| need to| must| should)? (use|call) (the |a |my )?[a-z_-]+ tool\b|(using|calling) the [a-z_-]+ tool\b|keeping (it|this|the answer) (short|brief|concise))/i;
@@ -669,7 +679,7 @@ spec:
                     // npm normally restores pristine files each boot; if a v2/v3-patched line
                     // survived, revert it to the upstream line first so v5 can apply (v3+
                     // embeds a multi-line function, hence [\s\S] instead of [^\n]).
-                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[234]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
+                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[2345]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
                     if (!src.includes(NEEDLE)) continue;
                     // the gate closes over `output`: require its declaration right before the target
                     const at = src.indexOf(NEEDLE);
