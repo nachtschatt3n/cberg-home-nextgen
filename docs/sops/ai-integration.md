@@ -563,6 +563,31 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   is now about 39.8K of the 40K `bootstrapMaxChars`: the next rule MUST
   remove text. In-pod backups `.bak-pre-v511-20261129` (AGENTS.md) and
   `.ha.bak-` / `.family-mcp.bak-pre-frontdoor-20261129` (bin).
+  **Gate hardening (2026-11-29, after a verifier pass):** (1) lock guard in
+  `ha call`: on the lock domain only `lock.lock` passes; every other call that
+  names a `lock.*` entity anywhere in its data/target is refused
+  (`scene.apply {"entities": {"lock.door_lock": "unlocked"}}`, `scene.create`
+  with lock entities or snapshots). `scene.turn_on` must name scenes by
+  entity_id and is refused if a scene's stored entities include a lock.
+  `script.turn_on`/`script.<id>` reads the script config (recursing into
+  nested scripts and scenes, depth 3) and refuses lock.unlock/open, lock
+  device actions, scene.apply/create, automation.trigger/turn_on, event
+  actions and templated actions; an unreadable config is refused. The
+  `automation` domain was already blocked. `/api/template` is read-only and
+  `ha devices` only wraps `hactl get devices`. `ha call ... --dry-run` runs
+  every guard and sends nothing. At the time of the change none of the 7 scripts
+  and no scene referenced a lock, and only 2 automations mention
+  `lock.door_lock` (alert/status, neither unlocks). (2) caller binding: cwd and env are the
+  caller's to fake, and OpenClaw sets no per-agent env var on exec (only
+  `OPENCLAW_SHELL=exec`, shared by every agent). `ha unlock --yes` now ignores
+  cwd. It passes only if the NEWEST exec toolCall in the same personal
+  session that holds the yes is `ha unlock ... --yes`, written < 30 s ago,
+  with no toolResult yet and not used before (one-shot, ids in
+  `unlock-gate/used-toolcalls`). OpenClaw writes the toolCall row before it
+  spawns the command (measured +11 to +41 ms), so an exec from vita/jerry/any
+  other agent finds no matching call in Mathias's or Andrea's transcript.
+  Residual: exec agents still hold the admin token and `hactl` (plan in the
+  2026-11-29 report: token-less exec + a lock-free write sidecar).
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
