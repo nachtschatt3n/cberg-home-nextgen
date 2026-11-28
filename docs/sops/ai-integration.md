@@ -529,6 +529,40 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   replies, timer phrases, normal answers, "Hm?" tail, v3 lead case).
   Rollback: AGENTS.md from the backups; scrub back to v5 = revert the commit
   (one pod roll).
+  **Front door: VOICE MODE v5.11 + unlock gate (2026-11-29):** unlocking
+  `lock.door_lock` by voice works ONLY through the two personal agent pairs
+  (`main`/`voice-mathias`, `juno-andrea`/`voice-andrea`); presence routing
+  picks the agent per Show, not voice identity. Locking is allowed for all three agents.
+  (1) household: `familyha` (FamilyHA in family-mcp.py) allows only
+  `lock.lock` on `lock.door_lock` (the (domain, service) allow-list and the
+  HTTP allow-list both lack unlock/open, refused before any request); scenes
+  that set a lock and automations matching unlock/door lock/nuki/Haustür are
+  refused too. Household has no exec, so `ha`, mcporter and curl are out of
+  reach. Prompt: any unlock request gets ONLY "I can't unlock the door from
+  here." / "Die Haustür kann ich hier nicht aufschließen.". (2) personal
+  agents: `ha call lock.unlock|lock.open` is refused (exit 3). `ha unlock
+  --lang de|en` records a one-shot request (3 min,
+  `~/.openclaw/state/unlock-gate/<person>.json`) and prints "Unlock the
+  front door. Say yes to confirm?" / "Haustür aufschließen. Sag ja zum
+  Bestätigen?". This is the ONE allowed voice reply ending in "?" (HA's
+  `continue_conversation` reopens the mic; 6-8 words, so scrub v5 keeps the
+  "?"). `ha unlock --yes` then unlocks only if the caller's cwd is `~/clawd`
+  or `~/clawd-juno-andrea`, the request is fresh, and the NEWEST user message
+  in that person's agent DBs (`transcript_events`, read-only, < 2 min) is a
+  clear yes whose preceding assistant reply was that question (HA folds the
+  history into the current prompt after `[Current message - respond to
+  this]`; for chat, the previous assistant event is used). The yes is read
+  from OpenClaw's transcript, not from the model's arguments. Any failure
+  is a refusal ("The front door stays locked."). On success: push via
+  `notify.mobile_app_*` to both phones, "Front door unlocked by voice in
+  <room> (<person>'s agent)." Room = area of the active (else most recent,
+  < 5 min) `assist_satellite`. Limits: the twins/Junos (and vita/jerry)
+  have exec plus the pod-wide admin `HA_TOKEN`, so the gate guards the
+  sanctioned tool, not a hostile shell; a hard wall would need a separate
+  HA user without lock rights for exec agents. main/voice-mathias AGENTS.md
+  is now about 39.8K of the 40K `bootstrapMaxChars`: the next rule MUST
+  remove text. In-pod backups `.bak-pre-v511-20261129` (AGENTS.md) and
+  `.ha.bak-` / `.family-mcp.bak-pre-frontdoor-20261129` (bin).
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
