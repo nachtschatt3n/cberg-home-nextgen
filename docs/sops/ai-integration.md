@@ -588,6 +588,16 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   other agent finds no matching call in Mathias's or Andrea's transcript.
   Residual: exec agents still hold the admin token and `hactl` (plan in the
   2026-11-29 report: token-less exec + a lock-free write sidecar).
+  **Local time (2026-11-29):** household said "... elf Uhr abends in UTC" at
+  00:21 local because the pod had no TZ and `agents.defaults.userTimezone`
+  was unset (the prompt's "Current time" line was UTC). Now the app container
+  has `TZ=Europe/Berlin` and the config guard sets `userTimezone:
+  Europe/Berlin`; crons with a `tz` are unchanged, memory dreaming (no tz)
+  moved from 03:00 UTC to 03:00 local. VOICE MODE TIMES gains a LOCAL TIME
+  line (convert tool times ending in Z/+00:00, never say "UTC", a time zone
+  or "Berlin time", one WRONG/RIGHT pair). To make room, the long TIMERS
+  WRONG example ("I can't set that one from here ...") was cut; main is
+  39.8K of 40K. Backups `.bak-pre-localtime-20261129`.
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
