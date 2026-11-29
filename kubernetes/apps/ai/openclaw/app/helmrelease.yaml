@@ -566,6 +566,10 @@ spec:
                 #    song, so per the voice rules I add nothing ...\n\nSay: add X to
                 #    the queue."); none of v4's patterns catch that. A reply that
                 #    already starts with "Say:"/"Sag:" passes byte-identical.
+                #    v7 (2026-11-29): (h) "UTC" is never spoken: "21:41 UTC, which is
+                #    22:41 local time" keeps only the local time, "(07:35 UTC)" /
+                #    "(Europe/Berlin)" / ", Berlin time" are dropped. `ha` output is
+                #    already local; this catches any other UTC source.
                 # Tradeoffs accepted for voice: no filler, each answer message arrives
                 # in one burst at its end; a refused reply is discarded as upstream.
                 # The object stays truthy, so the "ended before message_stop" check
@@ -582,7 +586,7 @@ spec:
                 const fs = require('fs'), path = require('path'), cp = require('child_process');
                 const dir = process.argv[2];
                 const NEEDLE = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? createDeferredEventBuffer(stream) : void 0;';
-                const MARK = '/*oc-voice-stream-v6*/';
+                const MARK = '/*oc-voice-stream-v7*/';
                 // v5 narration scrub + short-question tail guard: a real function, embedded via
                 // toString() (no escaping), so it must stay self-contained.
                 function ocScrubNarration(s0) {
@@ -597,6 +601,12 @@ spec:
                   };
                   const core = (s) => {
                   if (typeof s !== 'string' || !s) return s;
+                  // v7 (h): never speak UTC. "21:41 UTC, which is 22:41 local time" -> "22:41 local
+                  // time"; "(07:35 UTC)", "(Europe/Berlin)", ", Berlin time" and a stray "UTC" go.
+                  s = s.replace(/\b\d{1,2}[:.]\d{2}\s*(?:Uhr\s*)?UTC\b(?:\s+(?:today|yesterday|this morning|tonight|heute|gestern))?\s*,?\s*(?:which is|that is|i\.e\.,?|or|das ist|also|bzw\.)\s*/gi, '')
+                    .replace(/\s*\((?:[^()]*\bUTC\b[^()]*|Europe\/Berlin|Berlin time|local time|Ortszeit)\)/gi, '')
+                    .replace(/,?\s*\b(?:Berlin time|Europe\/Berlin)\b/gi, '')
+                    .replace(/\s*\b(?:in\s+)?UTC\b/g, '');
                   // v6 (g): reasoning before a final "Say: ..." / "Sag: ..." phrase line is dropped.
                   const SAY = /(?:[.!?:)”"]\s+|\n\s*)((?:Say|Sag): [^\n]+?)\s*$/;
                   const sm = s.match(SAY);
@@ -679,7 +689,7 @@ spec:
                     // npm normally restores pristine files each boot; if a v2/v3-patched line
                     // survived, revert it to the upstream line first so v5 can apply (v3+
                     // embeds a multi-line function, hence [\s\S] instead of [^\n]).
-                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[2345]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
+                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[23456]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
                     if (!src.includes(NEEDLE)) continue;
                     // the gate closes over `output`: require its declaration right before the target
                     const at = src.indexOf(NEEDLE);

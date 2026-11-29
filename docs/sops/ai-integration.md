@@ -602,6 +602,20 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   minutes). To make room, the long TIMERS
   WRONG example ("I can't set that one from here ...") was cut; main is
   39.8K of 40K. Backups `.bak-pre-localtime-20261129`.
+  **No UTC, short Show replies (2026-11-29, later):** the living room Show
+  still heard "The lock last changed at 21:41 UTC, which is 22:41 local
+  time ..." (about 20 s) for "Show the front door.". Three layers now:
+  (1) `ha` converts every UTC ISO timestamp in its output (state, states,
+  history, call results) to Europe/Berlin with offset
+  ("2026-11-29T22:41:05+01:00"), so the model never sees UTC from HA; the
+  instant is unchanged for fromisoformat()/astimezone() consumers.
+  (2) scrub v7 (marker `oc-voice-stream-v7`, step (h)): "HH:MM UTC[, today],
+  which is" prefixes, "(... UTC ...)" / "(Europe/Berlin)" / ", Berlin time"
+  and a stray "UTC" are removed from voice replies. (3) VOICE MODE: SHOW /
+  ZEIG X gets only "Okay." (the Show opens cameras itself) unless another
+  display is named; status questions get one or two short sentences. Made room by cutting three
+  NEVER ANNOUNCE WRONG examples and the LOCAL TIME example; main is 39.7K.
+  Backups `.bak-pre-show-utc-20261129`.
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
