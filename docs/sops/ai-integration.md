@@ -616,6 +616,12 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   display is named; status questions get one or two short sentences. Made room by cutting three
   NEVER ANNOUNCE WRONG examples and the LOCAL TIME example; main is 39.7K.
   Backups `.bak-pre-show-utc-20261129`.
+  **Household door time (2026-11-30):** familyha `get_state` now also
+  returns `last_changed` as local Europe/Berlin ISO with offset (list_entities
+  stays without it, size); allow-lists unchanged. Household's front-door rule
+  says a QUESTION about the lock ("wann zuletzt abgeschlossen") is not an
+  unlock request: get_state, one short sentence with state and time, no word
+  about unlocking (it had answered "Ich kann die Haustür nicht aufschließen").
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
