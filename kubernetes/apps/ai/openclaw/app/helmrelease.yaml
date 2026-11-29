@@ -1469,7 +1469,9 @@ spec:
                       // HA-voice only (no bindings): same Haiku/no-thinking profile.
                       model: famVoiceModel, thinkingDefault: 'off',
                       skills: [],
-                      tools: { allow: ['web_search', 'web_fetch', 'tool_search', 'tool_describe'],
+                      // session_status (2026-11-29): the only source of the clock time (the
+                      // runtime context carries the date only); without it household guessed.
+                      tools: { allow: ['web_search', 'web_fetch', 'tool_search', 'tool_describe', 'session_status'],
                                deny: ['exec', 'process', 'read', 'write', 'edit', 'apply_patch', 'browser',
                                       'sessions_spawn', 'sessions_send', 'sessions_history', 'sessions_list',
                                       'splitfairy__*'],

@@ -595,7 +595,11 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   Europe/Berlin`; crons with a `tz` are unchanged, memory dreaming (no tz)
   moved from 03:00 UTC to 03:00 local. VOICE MODE TIMES gains a LOCAL TIME
   line (convert tool times ending in Z/+00:00, never say "UTC", a time zone
-  or "Berlin time", one WRONG/RIGHT pair). To make room, the long TIMERS
+  or "Berlin time", one WRONG/RIGHT pair, clock time ALWAYS via
+  `session_status`: OpenClaw's runtime context carries the date only, and a
+  clock example in the prompt got parroted as the answer). household now
+  has `session_status` in its allow-list (it had none and guessed the
+  minutes). To make room, the long TIMERS
   WRONG example ("I can't set that one from here ...") was cut; main is
   39.8K of 40K. Backups `.bak-pre-localtime-20261129`.
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
