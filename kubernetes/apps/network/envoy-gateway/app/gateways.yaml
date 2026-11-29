@@ -32,6 +32,26 @@ spec:
         certificateRefs:
           - kind: Secret
             name: "${SECRET_DOMAIN/./-}-production-tls"
+    # Sendspin clients derive wss://<MA-host>:8927/sendspin from the API URL.
+    # EG adds this port to its managed LoadBalancer Service on the same VIP.
+    # Keep the hostname on the HTTPRoute, per the validation rule above.
+    - name: https-sendspin
+      protocol: HTTPS
+      port: 8927
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: home-automation
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: "${SECRET_DOMAIN/./-}-production-tls"
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway

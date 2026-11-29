@@ -1,0 +1,18 @@
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: music-assistant-sendspin
+  namespace: home-automation
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: music-assistant-sendspin
+  # Preserve gateway-wide settings while overriding only this route's idle timer.
+  mergeType: StrategicMerge
+  timeout:
+    http:
+      # Sendspin stays connected for hours, including when nothing is playing.
+      # Request timeouts alone do not disable Envoy's stream-idle timeout.
+      streamIdleTimeout: 0s

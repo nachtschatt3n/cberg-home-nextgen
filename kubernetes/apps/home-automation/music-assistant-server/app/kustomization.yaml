@@ -8,3 +8,5 @@ resources:
   - ./secret.sops.yaml
   - ./httproute-alexa-api.yaml
   - ./httproute-alexa-stream.yaml
+  - ./httproute-sendspin.yaml
+  - ./backendtrafficpolicy-sendspin.yaml

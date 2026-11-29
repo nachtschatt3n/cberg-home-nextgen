@@ -110,6 +110,9 @@ spec:
           alexa-skill:
             port: 5000
             targetPort: 5000
+          sendspin:
+            port: 8927
+            targetPort: 8927 # Plain WebSocket on the existing hostNetwork listener
     # Envoy Gateway migration phase 2 (2026-09-07): Ingress -> HTTPRoute.
     # Both halves in ONE commit -- k8s-gateway watches Ingress AND HTTPRoute,
     # so leaving the Ingress alongside the route gives this host two records
