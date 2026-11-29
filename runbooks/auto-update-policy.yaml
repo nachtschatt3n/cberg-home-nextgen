@@ -669,6 +669,15 @@ deny:
       reverted the whole 7-PR batch. The bump goes through that plan, which
       renames the Job in the same commit. Remove this rule once the Job is
       renamed per bump automatically or carries kustomize.toolkit.fluxcd.io/force.
+  # TEMPORARY, added 2026-11-29 (sun-attended Step 0). MUST stay above the
+  # permanent HA rule below: first match wins.
+  - match: "*home-assistant/home-assistant*"
+    reason: >-
+      TEMPORARY HOLD 2026-11-29. An HA restart makes mealie-shopping-sync Jobs
+      fail with connection refused, the post-apply health gate counts them as a
+      regression and reverts the WHOLE batch (F-5c26f490; 2026.11.3 was reverted
+      on 11-28 and again on 11-29). Remove this rule once that false positive is
+      fixed; the permanent HA rule below then applies again.
   - match: "*home-assistant/home-assistant*"
     max: patch
     post_apply_gate: ha-integration
