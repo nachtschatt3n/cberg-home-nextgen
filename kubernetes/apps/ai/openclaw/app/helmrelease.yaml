@@ -997,6 +997,9 @@ spec:
                   cfg.agents = cfg.agents || {};
                   cfg.agents.defaults = cfg.agents.defaults || {};
                   cfg.agents.defaults.workspace = cfg.agents.defaults.workspace || '/home/node/clawd';
+                  // Local time for every agent prompt ("Current time: ... (Europe/Berlin)"), 2026-11-29:
+                  // unset, OpenClaw fell back to the pod's UTC and voice said "... in UTC".
+                  cfg.agents.defaults.userTimezone = 'Europe/Berlin';
                   cfg.agents.defaults.model = cfg.agents.defaults.model || {};
                   // OPENCLAW_DEFAULT_MODEL selects the primary model. We want
                   // openai/gpt-5.5 to run through the CODEX harness (our ChatGPT/
@@ -2453,6 +2456,10 @@ spec:
                 exec /home/node/.openclaw/bin/openclaw gateway --port 18789 --verbose
 
             env:
+              # Local time for the gateway, exec'd tools (date, python) and agent prompts
+              # (2026-11-29). Crons with an explicit tz are unaffected.
+              - name: TZ
+                value: "Europe/Berlin"
               - name: PATH
                 value: "/home/node/.local/share/mise/shims:/home/node/.openclaw/bin:/home/node/.local/bin:/home/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
               # Pip-installed CLIs (hactl, obsidian-cli) live under
