@@ -65,13 +65,31 @@ do_backup() {
     ensure_repo || return 1
     start=$(date +%s)
     rc=0
-    RESTIC_PROGRESS_FPS=0.05 r backup --json --host offsite --tag "$tier" \
-        --limit-upload "$LIMIT_UPLOAD" --exclude '*.sparsebundle/lock' --files-from "$FILES" >/tmp/backup.json || rc=$?
+    # restic exit 3 = some source files unreadable. A transient CIFS dropout
+    # ("host is down" on a few dozen files, 2026-11-30) is the usual cause, and
+    # the backup is incremental, so ONE retry after a pause is cheap: it re-reads
+    # only what was missed. A persistent read error still ends as exit 3 and
+    # still fails the job (noisy, never silent). stderr is captured separately
+    # because restic emits its JSON error lines there, not in the stdout file.
+    attempt=1
+    while :; do
+        rc=0
+        RESTIC_PROGRESS_FPS=0.05 r backup --json --host offsite --tag "$tier" \
+            --limit-upload "$LIMIT_UPLOAD" --exclude '*.sparsebundle/lock' --files-from "$FILES" >/tmp/backup.json 2>/tmp/backup.err || rc=$?
+        cat /tmp/backup.err
+        if [ "$rc" -eq 3 ] && [ "$attempt" -lt 2 ]; then
+            echo "restic exit=3 on attempt $attempt: waiting 300s, then one retry"
+            sleep 300
+            attempt=$((attempt + 1))
+            continue
+        fi
+        break
+    done
     jq -c 'select(.message_type=="summary")' /tmp/backup.json >/tmp/summary.json || true
-    errs=$(jq -c 'select(.message_type=="error")' /tmp/backup.json | wc -l)
+    errs=$( { jq -c 'select(.message_type=="error")' /tmp/backup.json; jq -R -c 'fromjson? | select(.message_type=="error")' /tmp/backup.err; } | wc -l)
     echo "restic exit=$rc read_errors=$errs"
     if [ "$errs" -gt 0 ]; then
-        jq -r 'select(.message_type=="error") | "read error: " + (.error.message // "?")' /tmp/backup.json | head -20
+        { jq -c 'select(.message_type=="error")' /tmp/backup.json; jq -R -c 'fromjson? | select(.message_type=="error")' /tmp/backup.err; } | jq -r '"read error: " + (.error.message // "?")' | head -20
     fi
     if [ ! -s /tmp/summary.json ]; then
         echo "FATAL: no summary from restic backup"
