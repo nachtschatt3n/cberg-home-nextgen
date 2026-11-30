@@ -36,6 +36,7 @@ conflicts_with:
   - nextcloud-mcp-0.204.0             # SUPERSEDED BY THIS PLAN (§1.5): same component, same HR line, same PR #258.
   - nextcloud-mcp-0.203.0             # superseded transitively (already superseded by 0.204.0's lineage; still `blocked` on disk).
   - redis-fleet-8.10.3                # vetted, sun-attended:2026-11-29; restarts office/nextcloud-redis + deployment/nextcloud
+  - redis-fleet-8.12.0                # supersedes 8.10.3 (operator Option B 2026-11-30); restarts office/nextcloud-redis + deployment/nextcloud
                                       # (every §4 contents gate is a live call into Nextcloud).
   - bitnamilegacy-exit-nextcloud-db   # blocked/unwindowed; quiesces Nextcloud if revived.
   - helm-drift-detection              # vetted sat-attended:2026-11-28; adds a spec field to EVERY HelmRelease incl.

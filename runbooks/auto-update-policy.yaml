@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.11.28"
+version: "2026.11.30"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -649,7 +649,7 @@ deny:
       no post-apply hook, so instead of an unattended bump this goes through a
       window plan whose steps are: bump sure-redis, then `kubectl -n office
       rollout restart deploy/sure-worker`, then assert the sidekiq-cron set
-      `cron_jobs:default` (NOT `cron_jobs`) has 11 members (SCARD). Remove this
+      `cron_jobs:default` (NOT `cron_jobs`) SCARD equals the pre-swap count. Remove this
       rule only when that restart+assert is automated in the apply path.
   - match: "*ninth-banner*feedback-db*"
     # The Renovate PR is keyed on the SHARED depName `pgvector/pgvector`, which

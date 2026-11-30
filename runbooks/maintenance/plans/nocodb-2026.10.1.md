@@ -52,6 +52,7 @@ conflicts_with:
   - flux-oci-chart-sources
   - flux-reconciler-impersonation
   - redis-fleet-8.10.3                # rolls redis workloads in ns databases; 4.5's alert gate is scoped to ns databases
+  - redis-fleet-8.12.0                # supersedes 8.10.3; rolls redis workloads in ns databases (alert gate 4.5 is scoped there)
   - kube-prometheus-stack-93.3.0      # 4.5 reads Prometheus (shared infra of the window)
   - envoy-gateway-1.10.0              # platform roll on the gateway path; confounds the post-migration reachability gates
   # [rollback-class stacking (house rule 81fdd797: every backup-restore pair is declared;

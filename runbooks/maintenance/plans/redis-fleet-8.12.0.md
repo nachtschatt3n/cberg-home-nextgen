@@ -18,10 +18,11 @@ risk: medium                            # Each non-persistent leg is low. Medium
                                         # (b) nextcloud-redis signs every user out; (c) the sure-redis leg SILENTLY EMPTIES Sure's
                                         # sidekiq-cron schedule unless sure-worker is restarted (section 1.4, scripted gate);
                                         # (d) nine restarts of shared session/broker stores in one slot, on a minor server line.
-est_duration_min: 105                   # pre-checks 15 · durable backups + restore proofs 10 · 9 legs x ~5 = 45 · sure-worker restart +3 ·
+est_duration_min: 130                   # pre-checks 20 · durable backups + restore + forward-load proofs 15 · 9 legs x ~7 (the pre-commit
+                                        # hook alone is ~3 min per leg commit, plus a possible revert) = 63 · sure-worker restart +3 ·
                                         # waits the gates absorb (nextcloud-cron <=5, immich poll <=3, notify-push <=3, open-webui <=2,
                                         # affine <=3) · controls 7 · attended checks (paperless PDF, open-webui chat, Nextcloud login) ~8.
-                                        # 105 exceeds the 70-min sat-attended budget: this plan needs a SUNDAY attended slot (180 schedulable).
+                                        # 130 exceeds the 70-min sat-attended budget: this plan needs a SUNDAY attended slot (180 schedulable).
 needs_reboot: false
 touches:
   namespaces: [databases, download, media, office, ai]
@@ -108,7 +109,7 @@ finding_refs: [F-7fcaa999, F-49bd6dc8, F-e3d69562, F-23bcd941, F-6d091215, F-abb
                                         # rollback, section 2 g and section 5). Not security-driven; no vulnerability detail is recorded here.
 status: draft
 review: null
-window: null                            # the scheduler slots it. NEEDS a Sunday attended slot (105 min > sat-attended 70). Do not use
+window: null                            # the scheduler slots it. NEEDS a Sunday attended slot (130 min > sat-attended 70). Do not use
                                         # sun-attended:2026-12-13 (flux-oci-chart-sources) or sun-attended:2026-12-20 (postgres-digest-refresh-2026-11).
 sops_refs:
   - docs/sops/application-update.md
@@ -334,7 +335,7 @@ The lockstep grouping (F-8792dba3) is satisfied by carrying every consumer here:
 startup (sidekiq-cron `config.on(:startup) { ... load_schedule }`). Swapping the redis under a running `sure-worker`
 leaves a healthy worker with an **empty schedule**: no error, no alert, pods Ready. Leg 7 restarts `sure-worker` after the
 new redis is Ready and section 4 asserts the count returns to the section 2 baseline, with the `0` read before the restart
-as the positive control.
+recorded as an observation.
 
 ### 1.5 Nextcloud redis auth path (unchanged)
 
@@ -358,7 +359,8 @@ cd /Users/mu/code/cberg-home-nextgen
 # helpers used from here on. Shell state does NOT survive separate tool calls: re-define them (and re-read T0/BASE) in each call.
 kx()  { local ns=$1 d=$2; shift 2; kubectl exec -n "$ns" deploy/"$d" -- "$@"; }
 kxi() { local ns=$1 d=$2; shift 2; kubectl exec -i -n "$ns" deploy/"$d" -- "$@"; }
-BK=/tmp/redis-fleet812-bk; mkdir -p "$BK"
+umask 077                               # every file below is owner-only: the TA backup contains the ta:cookie login cookie
+BK="$HOME/.local/state/redis-fleet812-bk"; mkdir -p "$BK"; chmod 700 "$BK"   # DURABLE (not /tmp: macOS clears it and rollback depends on these files)
 
 # a) premises (read-only, fail closed)
 .venv/bin/python3 runbooks/plan-premises.py redis-fleet-8.12.0 --require-premises
@@ -444,7 +446,8 @@ kx download tube-archivist-redis sh -c 'redis-cli info persistence | grep -E "^(
 T0=$(date -u +%s); echo "$T0" > /tmp/redis-fleet812-T0; echo "T0=$T0"
 BASE=/tmp/redis-fleet812-consumers-$T0.txt
 #   In every later call:  T0=$(cat /tmp/redis-fleet812-T0); BASE=/tmp/redis-fleet812-consumers-$T0.txt
-#   and re-define the helpers (cons_snap, wait_img, v_floor, v_rt, v_cons, v_fleet, leg_commit, rdb_backup, aof_backup).
+#   and re-define the helpers (cons_snap, wait_img, v_floor, v_rt, v_cons, v_fleet, leg_commit, rdb_backup, aof_backup),
+#   `umask 077`, and BK="$HOME/.local/state/redis-fleet812-bk" (mode 700; backups chmod 600).
 cons_snap() {   # prints: ns/pod restartCount startTime, one line per consumer pod
   for x in databases/superset-worker databases/superset-celerybeat download/tube-archivist media/immich-server \
            office/paperless-ngx office/nextcloud office/sure-web office/affine; do
@@ -494,7 +497,7 @@ rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (
   kxi $ns $d sh -c 'rm -rf /tmp/fleet812-proof; mkdir -p /tmp/fleet812-proof; cat > /tmp/fleet812-proof/pre.rdb' < "$out.new"
   RES=$(kx $ns $d sh -c 'redis-server --port 6390 --dir /tmp/fleet812-proof --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null; for i in $(seq 1 30); do [ "$(redis-cli -p 6390 info persistence | grep -c "^loading:0")" = 1 ] && break; sleep 1; done; echo "dbsize=$(redis-cli -p 6390 dbsize) key=$(redis-cli -p 6390 exists '"$key"') sentinel=$(redis-cli -p 6390 get __fleet812_sentinel)"; redis-cli -p 6390 shutdown nosave >/dev/null 2>&1; rm -rf /tmp/fleet812-proof /tmp/fleet812-pre.rdb' | tr -d '\r')
   echo "scratch: $RES   want: dbsize=$PRE key=1 sentinel=$S"
-  if [ "$RES" = "dbsize=$PRE key=1 sentinel=$S" ]; then mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo RESTORE_PROOF_OK
+  if [ "$RES" = "dbsize=$PRE key=1 sentinel=$S" ]; then chmod 600 "$out.new"; mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo RESTORE_PROOF_OK
   else echo RESTORE_PROOF_FAIL; return 1; fi
 }
 aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
@@ -510,15 +513,38 @@ aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
   kxi $ns $d sh -c 'rm -rf /tmp/fleet812-proof; mkdir -p /tmp/fleet812-proof; tar -xf - -C /tmp/fleet812-proof' < "$out.new"
   RES=$(kx $ns $d sh -c 'redis-server --port 6391 --dir /tmp/fleet812-proof --appendonly yes --appenddirname appendonlydir --save "" --daemonize yes >/dev/null; for i in $(seq 1 30); do [ "$(redis-cli -p 6391 info persistence | grep -c "^loading:0")" = 1 ] && break; sleep 1; done; echo "dbsize=$(redis-cli -p 6391 dbsize) sentinel=$(redis-cli -p 6391 get __fleet812_sentinel)"; redis-cli -p 6391 shutdown nosave >/dev/null 2>&1; rm -rf /tmp/fleet812-proof' | tr -d '\r')
   echo "scratch: $RES   want: dbsize=$PRE sentinel=$S"
-  if [ "$RES" = "dbsize=$PRE sentinel=$S" ]; then mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo "$MAGIC" > "$out.magic"; echo RESTORE_PROOF_OK
+  if [ "$RES" = "dbsize=$PRE sentinel=$S" ]; then chmod 600 "$out.new"; mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo "$MAGIC" > "$out.magic"; echo RESTORE_PROOF_OK
   else echo RESTORE_PROOF_FAIL; return 1; fi
 }
 # g2) tube-archivist-redis (RDB):   rdb_backup download tube-archivist-redis "$BK/ta-pre.rdb" ta:cookie
 # g3) databases/redis (AOF):        aof_backup databases redis "$BK/redis-aof-pre.tar"
+#    dbsize note: PRE is sampled BEFORE the copy and tube-archivist keeps writing/expiring celery keys, so the dbsize equality can fail
+#    spuriously (fail-safe: the old file stays). Retry the function up to 3 times; if it still differs by a few keys while the sentinel
+#    and ta:cookie read back correctly, that is acceptable (record it). The sentinel + key checks are the real proof.
 #    PASS: RESTORE_PROOF_OK for both (scratch dbsize equals the live dbsize read just before the copy, sentinel equals the epoch
 #    written, ta:cookie exists). FAILS as BACKUP_FAIL_* (copy size mismatch / missing manifest) or RESTORE_PROOF_FAIL (scratch
 #    server loaded a different data set, or did not load): the old good backup is untouched and that leg does NOT start.
 #    The sentinel stays in the live instance until its leg gate deletes it; harmless (a key no consumer reads).
+
+# g4) FORWARD-LOAD proof (before leg 5, and before leg 1): the g2/g3 proofs only show the OLD binary reads the OLD file. Prove 8.12.0
+#     reads what 8.10.1 writes at shutdown (v15 RDB / REDIS0012 AOF base) in a scratch pod WITHOUT a PVC. Read-only for the cluster
+#     (a throwaway pod, deleted at the end). Data stays on the Mac and in the pod's emptyDir /tmp.
+kubectl run redis-fwd-proof -n download --image=redis:8.12.0-alpine --restart=Never --command -- sleep 600
+kubectl wait -n download --for=condition=Ready pod/redis-fwd-proof --timeout=180s
+kubectl exec -i -n download redis-fwd-proof -- sh -c 'mkdir -p /tmp/p /tmp/a && cat > /tmp/p/pre.rdb' < "$BK/ta-pre.rdb"
+kubectl exec -i -n download redis-fwd-proof -- sh -c 'tar -xf - -C /tmp/a' < "$BK/redis-aof-pre.tar"
+kubectl exec -n download redis-fwd-proof -- sh -c '
+  redis-server --port 6392 --dir /tmp/p --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null
+  redis-server --port 6393 --dir /tmp/a --appendonly yes --appenddirname appendonlydir --save "" --daemonize yes >/dev/null
+  for i in $(seq 1 30); do [ "$(redis-cli -p 6392 info persistence | grep -c ^loading:0)" = 1 ] && [ "$(redis-cli -p 6393 info persistence | grep -c ^loading:0)" = 1 ] && break; sleep 1; done
+  echo "ver=$(redis-cli -p 6392 info server | grep ^redis_version) rdb_dbsize=$(redis-cli -p 6392 dbsize) cookie=$(redis-cli -p 6392 exists ta:cookie) rdb_sentinel=$(redis-cli -p 6392 get __fleet812_sentinel)"
+  echo "aof_dbsize=$(redis-cli -p 6393 dbsize) aof_sentinel=$(redis-cli -p 6393 get __fleet812_sentinel)"
+  redis-cli -p 6392 shutdown nosave >/dev/null 2>&1; redis-cli -p 6393 shutdown nosave >/dev/null 2>&1'
+kubectl delete pod -n download redis-fwd-proof --wait=false
+#    PASS: ver=redis_version:8.12.0, rdb sentinel == "$(cat "$BK/ta-pre.rdb.sentinel")" and cookie=1, rdb_dbsize near the g2 value; AOF sentinel ==
+#    "$(cat "$BK/redis-aof-pre.tar.sentinel")" and aof_dbsize == "$(cat "$BK/redis-aof-pre.tar.dbsize")". FAILS as empty values or a
+#    loading error: STOP before leg 1/5 (8.12 cannot read the 8.10 files; re-read section 1.2). Re-take the g2/g3 backups right before
+#    legs 1 and 5 as before; this proof only needs to run once with a fresh pair.
 ```
 
 ```bash
@@ -526,6 +552,13 @@ aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
 kubectl exec -n office deploy/paperless-ngx -c paperless-ngx -- celery --app paperless inspect active 2>&1 | tail -5
 kubectl exec -n download deploy/tube-archivist -- sh -c 'cd /app && celery -A task inspect active 2>&1 | tail -5'
 #    PASS: "- empty -" for each node. A running consume/download task means WAIT, not proceed.
+#    Sure (leg 7): Sidekiq keeps its schedule/retry/dead sets and queue lists ONLY in sure-redis; the swap wipes them all, not just
+#    cron_jobs:default. Gate: every value below must be 0 before the swap (a retry or scheduled one-off job would be dropped silently).
+#    Re-run immediately before leg 7. Non-zero = WAIT for it to drain, or record the count and have the operator accept the loss.
+kx office sure-redis sh -c 'echo "schedule=$(redis-cli zcard schedule) retry=$(redis-cli zcard retry) dead=$(redis-cli zcard dead)"; for q in $(redis-cli smembers queues); do echo "queue:$q=$(redis-cli llen queue:$q)"; done'
+#    [2026-11-30: all 0]. PASS: all values 0.
+#    Paperless (leg 8): the broker also holds delivered-but-unacked messages that `llen celery` misses:
+kx office paperless-redis sh -c 'echo "unacked=$(redis-cli hlen unacked) unacked_index=$(redis-cli zcard unacked_index)"'   # PASS: both 0
 
 # i) Prometheus reachable for section 4
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090 >/dev/null 2>&1 & PF=$!; sleep 3
@@ -555,9 +588,10 @@ these nine (all PLAN lane via lockstep, section 1.3).
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
-leg_commit() {   # needs LEG, FILE, SUBJ set; message file unique (shared worktree). Append the attribution trailers per the session rules.
+leg_commit() {   # needs LEG, FILE, SUBJ set; message file unique (shared worktree). Trailers are in the printf; the window agent substitutes its own trailer set if it differs.
   local MSG; MSG=$(mktemp /tmp/redis-fleet812-leg$LEG.XXXXXX)
-  printf '%s\n\n%s\n' "$SUBJ" "Plan redis-fleet-8.12.0, leg $LEG." > "$MSG"
+  printf '%s\n\n%s\n\n%s\n%s\n' "$SUBJ" "Plan redis-fleet-8.12.0, leg $LEG." \
+    "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" "Claude-Session: https://claude.ai/code/session_012bXdxrZGGHNy5e4RnF6seD" > "$MSG"
   git diff -- "$FILE"                  # must be exactly the diff shown for the leg
   git commit --only "$FILE" -F "$MSG" || { echo COMMIT_FAILED; return 1; }
   [ "$(git log -1 --format=%s)" = "$SUBJ" ] || { echo "SUBJECT_MISMATCH - amend before push"; return 1; }
@@ -675,7 +709,10 @@ wait_img media deploy/immich-redis redis:8.12.0-alpine
 
 ### Leg 7: office/sure-redis, THEN restart sure-worker
 
+Immediately before the swap re-run the section 2 h sure drain gate (schedule/retry/dead/queue:* all 0). Non-zero is a STOP (wait, or the
+operator records the accepted loss): the swap deletes those sets and lists with no recovery.
 ```bash
+kx office sure-redis sh -c 'echo "schedule=$(redis-cli zcard schedule) retry=$(redis-cli zcard retry) dead=$(redis-cli zcard dead)"; for q in $(redis-cli smembers queues); do echo "queue:$q=$(redis-cli llen queue:$q)"; done'   # PASS: every value 0
 sed -i '' 's/^\([[:space:]]*tag:[[:space:]]*\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/office/sure/app/redis-helmrelease.yaml
 #   36c36
 #   <               tag: 8.10.1-alpine
@@ -685,8 +722,8 @@ SUBJ="chore(sure): redis 8.10.1-alpine -> 8.12.0-alpine (plan redis-fleet-8.12.0
 leg_commit
 wait_img office deploy/sure-redis redis:8.12.0-alpine
 
-# The schedule is now EMPTY (section 1.4). Positive control for the section 4 gate; record it:
-kx office sure-redis redis-cli scard cron_jobs:default | tr -d ' \r' | tee /tmp/redis-fleet812-sure-cron-empty    # expect 0
+# The schedule is now EMPTY (section 1.4). Record it as an observation (positive control; not a STOP condition):
+kx office sure-redis redis-cli scard cron_jobs:default | tr -d ' \r' | tee /tmp/redis-fleet812-sure-cron-empty    # expect 0 (record whatever it is)
 # Re-register it: restart the worker ONCE, only after the new redis is Ready.
 # (The one imperative step: no GitOps way to order a restart AFTER another Deployment's rollout. maxSurge 0 - premise sure-worker-surge-zero.)
 kubectl rollout restart deploy/sure-worker -n office
@@ -698,6 +735,7 @@ kubectl rollout status deploy/sure-worker -n office --timeout=300s
 Re-run the paperless drain check from section 2 h (must be `- empty -`) and confirm the broker queue is empty:
 ```bash
 kx office paperless-redis redis-cli llen celery                       # PASS: 0 (a non-zero length means a queued task would be dropped: WAIT)
+kx office paperless-redis sh -c 'echo "unacked=$(redis-cli hlen unacked) unacked_index=$(redis-cli zcard unacked_index)"'   # PASS: both 0 (delivered-but-unacked tasks)
 sed -i '' 's/^\([[:space:]]*image:[[:space:]]*redis:\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/office/paperless-ngx/app/redis-deployment.yaml
 #   37c37
 #   <         image: redis:8.10.1-alpine
@@ -859,10 +897,11 @@ Attended (optional): Immich admin -> Jobs shows queues with workers; re-run "Mis
 WANT=$(cat /tmp/redis-fleet812-sure-cron); EMPTY=$(cat /tmp/redis-fleet812-sure-cron-empty); : "${WANT:?baseline missing}"
 GOT=$(kx office sure-redis redis-cli scard cron_jobs:default | tr -d ' \r')
 echo "schedule before=$WANT after-swap=$EMPTY after-restart=$GOT"
-if [ "$EMPTY" = 0 ] && [ "$GOT" = "$WANT" ]; then echo SURE_SCHEDULE_RESTORED; else echo SURE_SCHEDULE_FAIL; fi
+if [ "$GOT" = "$WANT" ]; then echo SURE_SCHEDULE_RESTORED; else echo SURE_SCHEDULE_FAIL; fi
 #   PASS: SURE_SCHEDULE_RESTORED (before 17 -> after-swap 0 -> after-restart 17). FAILS as after-restart 0 (worker restart missing / did
-#   not load the schedule) or a different count (read `smembers cron_jobs:default` before proceeding; never pass silently). If
-#   after-swap read non-zero the swap did not happen as assumed: STOP - the positive control is that 0.
+#   not load the schedule) or a different count (read `smembers cron_jobs:default` before proceeding; never pass silently).
+#   EMPTY (after-swap) is recorded as an observation/positive control, NOT a gate: if sidekiq-cron reloaded its schedule on its own the
+#   value may be non-zero on a healthy run. STOP only if the FINAL count differs from the baseline.
 kx office sure-redis redis-cli scard processes                          # PASS: >= 1 (Sidekiq heartbeat). FAILS as 0
 kx office sure-redis redis-cli exists cron_job:default:sync_all_accounts # PASS: 1. FAILS as 0 (bank sync not scheduled)
 kubectl port-forward -n office svc/sure 18085:80 >/dev/null 2>&1 & PF=$!; sleep 5
@@ -975,7 +1014,8 @@ print("FIRING", [(x["labels"]["alertname"], x["labels"].get("pod")) for x in a])
 
 Success = every leg's floor + round trip + contents assertion PASS, `CONSUMERS_UNCHANGED` after each leg, `AOF_STATE_RESTORED`,
 `TA_STATE_RESTORED`, `SURE_SCHEDULE_RESTORED`, `FLEET_IMAGE_UNIFORM`, and the controls clean. Then delete both sentinels if a leg
-did not, and keep `$BK` (the two backups) for 7 days before removing it.
+did not, and keep `$BK` (the two backups, durable 0700 dir, files 0600) for 7 days; the TA backup holds the `ta:cookie` login cookie, so
+remove it with a secure delete afterwards (`rm -P "$BK"/*; rmdir "$BK"` on macOS; a plain `rm` is not enough).
 
 ## 5. Rollback
 
@@ -994,6 +1034,7 @@ git log -1 --format=%s        # confirm it is YOUR revert subject
 git show --stat HEAD          # exactly that one file
 git pull --rebase --autostash -q origin main && git push -q origin main; rm -f "$MSG"
 # then: wait_img <ns> deploy/<that redis> redis:8.10.1-alpine     (affine: redis:8.10.2-alpine)
+# DURABLE legs (1, 5): do NOT run the push above first: do restore-procedure step 1 (suspend + scale 0) BEFORE the push, see below.
 ```
 Then re-run that leg's section 4 CONTENTS ASSERTION against the reverted pod (`v_floor` correctly prints FLOOR_FAIL because it expects
 8.12.0; check `redis_version:` 8.10.x instead). A rollback is done only when the consumer is back on its old version AND its gate passes.
@@ -1002,24 +1043,47 @@ Then re-run that leg's section 4 CONTENTS ASSERTION against the reverted pod (`v
 `kubectl logs -n <ns> deploy/<redis> --previous | grep -i 'format version'`), or when a leg gate reported `*_STATE_LOST`. It is the
 only imperative path in this plan, it never deletes a PVC (storage-safety: `pvc/redis-data` is a Longhorn dynamic PV with reclaim
 `Delete`, so deleting that PVC would destroy it; do not), and it restores the file the section 2 g proof already loaded successfully.
+
+**ORDER MATTERS (race): suspend the HelmRelease and scale to 0 BEFORE pushing the revert.** If the revert reconciles first, Flux starts an
+8.10.1 pod against a v17 dump/AOF that crash-loops while holding the RWO volume. So: steps 1 (suspend + scale 0), THEN the git revert
+push above, THEN steps 2-4. The revert commit is still made and pushed (git must end up on 8.10.1); the suspended release simply does
+not act on it until step 4 resumes it.
+
+Substitution table (the commands below are written for tube-archivist-redis; for databases/redis use the right-hand column):
+
+| | tube-archivist-redis | databases/redis |
+|---|---|---|
+| namespace | `download` | `databases` |
+| HelmRelease / Deployment | `tube-archivist-redis` | `redis` |
+| pod label | `app.kubernetes.io/instance=tube-archivist-redis` | `app.kubernetes.io/instance=redis` |
+| claimName | `tube-archivist-redis-data` | `redis-data` |
+| restore step | 3a (RDB file) | 3b (AOF tar) |
+| PASS line | `dump.rdb` reads `REDIS0015` | `ls /data/appendonlydir` lists the manifest, base and incr files; base magic equals `$(cat "$BK/redis-aof-pre.tar.magic")` |
+
 ```bash
-# 1. stop the redis so the PVC is free (suspend first, or Flux/Helm re-scales it), after the git revert above is pushed
+BK="$HOME/.local/state/redis-fleet812-bk"
+# 1. stop the redis so the PVC is free, BEFORE the revert push (see ORDER above)
 flux suspend helmrelease -n download tube-archivist-redis                       # databases/redis: -n databases redis
-kubectl scale -n download deploy/tube-archivist-redis --replicas=0
-kubectl wait -n download --for=delete pod -l app.kubernetes.io/instance=tube-archivist-redis --timeout=180s
+kubectl scale -n download deploy/tube-archivist-redis --replicas=0              # databases/redis: -n databases deploy/redis
+kubectl wait -n download --for=delete pod -l app.kubernetes.io/instance=tube-archivist-redis --timeout=180s   # databases/redis: -n databases ... instance=redis
+# (now do the git revert + push from the top of this section)
 # 2. one-shot pod on the SAME PVC with the ROLLBACK binary; client-side dry-run of this exact override was checked 2026-11-30
 kubectl run redis-restore -n download --image=redis:8.10.1-alpine --restart=Never --overrides='{"spec":{"containers":[{"name":"redis-restore","image":"redis:8.10.1-alpine","command":["sleep","900"],"volumeMounts":[{"name":"d","mountPath":"/data"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"tube-archivist-redis-data"}}]}}'
+#    databases/redis: -n databases, and "claimName":"redis-data" in the override
 kubectl wait -n download --for=condition=Ready pod/redis-restore --timeout=180s
 # 3a. tube-archivist (RDB): put the proven v15 snapshot back, owner redis, mode 600 (as the live file was)
 kubectl exec -i -n download redis-restore -- sh -c 'cat > /data/dump.rdb && chown redis:redis /data/dump.rdb && chmod 600 /data/dump.rdb' < "$BK/ta-pre.rdb"
-# 3b. databases/redis (AOF) instead (claim redis-data, namespace databases): replace the whole appendonlydir from the tar
+kubectl exec -n download redis-restore -- sh -c 'ls -l /data; head -c 9 /data/dump.rdb; echo'      # PASS: REDIS0015
+# 3b. databases/redis (AOF) INSTEAD (namespace databases, claim redis-data): replace the whole appendonlydir from the tar
 #     kubectl exec -i -n databases redis-restore -- sh -c 'rm -rf /data/appendonlydir && tar -xf - -C /data' < "$BK/redis-aof-pre.tar"
-kubectl exec -n download redis-restore -- sh -c 'ls -l /data; head -c 9 /data/dump.rdb; echo'      # PASS: REDIS0015 (databases: base magic as in redis-aof-pre.tar.magic)
+#     kubectl exec -n databases redis-restore -- sh -c 'ls -l /data/appendonlydir; head -c 9 /data/appendonlydir/*base.rdb; echo'
+#     PASS: appendonly.aof.manifest + base + incr listed; magic equals $(cat "$BK/redis-aof-pre.tar.magic"). (There is NO dump.rdb here:
+#     do not use the 3a PASS line for databases/redis.)
 # 4. remove the scratch pod, bring the redis back, un-suspend
 kubectl delete pod -n download redis-restore
 kubectl scale -n download deploy/tube-archivist-redis --replicas=1
 flux resume helmrelease -n download tube-archivist-redis
-wait_img download deploy/tube-archivist-redis redis:8.10.1-alpine
+wait_img download deploy/tube-archivist-redis redis:8.10.1-alpine                # databases/redis: wait_img databases deploy/redis ...
 ```
 Then the leg gate again: leg 5 `TA_STATE_RESTORED` evaluates against the BACKUP's sentinel/dbsize (`$BK/ta-pre.rdb.sentinel`, `.dbsize`),
 leg 1 `AOF_STATE_RESTORED` likewise. Data written after the backup (celery task keys; for databases/redis nothing, it holds no consumer
@@ -1043,7 +1107,8 @@ Leg-specific additions:
   --wait=false`, then `flux reconcile helmrelease -n <ns> <rel> --force`). Revisions on 2026-11-30 (chart app-template 5.3.0): redis 16,
   tube-archivist-redis 17, immich-redis 13, sure-redis 15, affine-redis 16; open-webui 61 (chart open-webui-17.5.0). Read them fresh at the window.
 
-Cleanup after a successful window (not a rollback): `rm -f /tmp/redis-fleet812-*`; keep `$BK` 7 days.
+Cleanup after a successful window (not a rollback): `rm -f /tmp/redis-fleet812-*`; keep `$BK` (`$HOME/.local/state/redis-fleet812-bk`, 0700) 7 days,
+then secure-delete it: `rm -P "$BK"/*; rmdir "$BK"` (the TA backup contains the `ta:cookie` login cookie).
 
 ## 6. Interference notes
 
@@ -1051,22 +1116,23 @@ Cleanup after a successful window (not a rollback): `rm -f /tmp/redis-fleet812-*
   remounted by their own Recreate (no delete): the storage-safety CIFS/NFS pre-flight is N/A, the Longhorn rules in section 5 apply.
 - **Nextcloud users are signed out** at leg 9 (accepted, SD-11); announce first. The plan still stays human-gated (durable legs, sure
   schedule gate, attended checks, fresh GO).
-- **Window.** Sunday attended (105 min of a 180-min budget; sat-attended 70 does not fit). Avoid the slots holding `flux-oci-chart-sources`
+- **Window.** Sunday attended (130 min of a 180-min budget; sat-attended 70 does not fit). Avoid the slots holding `flux-oci-chart-sources`
   (2026-12-13) and `postgres-digest-refresh-2026-11` (2026-12-20); section 2 e reads the scheduler and fails loudly if the slot is shared.
 - **Same-night Step 0**: it cannot touch these nine (lockstep PLAN lane). A kube-prometheus-stack bump it lands that night is a STOP (section 4
   reads Prometheus). Other redis consumers are not auto-moved, so section 2 e expects all nine on their section 1.1 tags.
 - **open-webui Renovate PRs**: #505 (app v0.13.0 -> v0.13.5) touches the same HelmRelease file and is AUTO lane. If Step 0 lands it the same
   night, section 2 j fails until it has rolled (wait, then proceed: the `v0.13.x` premise still passes). A chart major (17.5.0 -> 18.x)
   fails premise `open-webui-chart-current`: re-plan leg 4.
-- **Superseded plans.** `redis-fleet-8.10.3` and `redis-fleet-8.10.2` are marked `superseded` (files kept). Plans that list them in
-  `conflicts_with` (nextcloud-mcp-*, bitnamilegacy-exit-nextcloud-db, postgres-*, talos-linux-1.14.6, helm-drift-detection, ...) should
-  add `redis-fleet-8.12.0` reciprocally; their old refs stay valid but inert.
+- **Superseded plans.** `redis-fleet-8.10.3` and `redis-fleet-8.10.2` are marked `superseded` (files kept). Their refs in other plans are
+  INERT (the scheduler guard matches only a plan that names 8.12.0 or is named by it). Reciprocal `redis-fleet-8.12.0` entries were added
+  2026-11-30 to the live plans that still named only 8.10.x: nextcloud-mcp-0.202.1 (blocked), nextcloud-mcp-0.206.0 (blocked),
+  nocodb-2026.10.1 (draft). Other plans naming 8.10.x are superseded/executed.
 - **Order around Nextcloud:** any Nextcloud chart/server plan must be serialized BEFORE leg 9 in a different night, never the same hour.
 - **Same HelmReleases, out of scope:** app-template chart bumps for redis / tube-archivist-redis / immich-redis / sure-redis / affine-redis and
   any open-webui chart bump: serialize with this plan.
-- **Repo corrections found while planning (not made here, planner writes only plan files):**
-  1. `runbooks/auto-update-policy.yaml` `*sure-redis*` deny reason prescribes asserting `cron_jobs:default` "has 11 members"; live is 17. An
-     executor following it literally would fail a healthy restore. It should say "equals the pre-swap count", as this plan's gate does.
+- **Repo corrections found while planning (not made here, planner writes only plan files, except item 1):**
+  1. DONE (committed with this plan revision): `runbooks/auto-update-policy.yaml` `*sure-redis*` deny reason said `cron_jobs:default` "has 11
+     members"; live is 17. It now says "equals the pre-swap count", as this plan's gate does.
   2. `*immich-redis*` deny reason still says the redis image "moves as ONE lockstep fleet through the redis-fleet window plan". True while the
      lockstep rule groups all nine under one plan; keep it in step if the lockstep scope is narrowed again (F-8792dba3 history).
   3. Once this plan executes, F-8792dba3 and F-4072d262 can be closed against the final leg commit

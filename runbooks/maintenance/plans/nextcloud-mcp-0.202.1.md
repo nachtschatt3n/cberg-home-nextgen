@@ -35,6 +35,7 @@ conflicts_with:
   - nextcloud-9.4.1                   # vetted nightly:2026-10-28; chart/exporter leg of Nextcloud, restarts deployment/nextcloud.
   - nextcloud-whiteboard-2.1.2        # vetted nightly:2026-10-29; same office namespace.
   - redis-fleet-8.10.3                # (retargeted 2026-10-27 from superseded 8.10.2; draft) sun-attended:2026-11-29; restarts office/nextcloud-redis (all sessions drop).
+  - redis-fleet-8.12.0                # supersedes 8.10.3 (operator Option B 2026-11-30); restarts office/nextcloud-redis (all sessions drop)
   - bitnamilegacy-exit-nextcloud-db   # blocked/unwindowed; quiesces Nextcloud if revived.
   - nextcloud-mcp-0.201.2             # SUPERSEDED BY THIS PLAN (§1.5): same component, same HR line. The three vetted plans
                                       # above still name 0.201.2 (not dead: the file stays, `superseded`); re-point them here.
