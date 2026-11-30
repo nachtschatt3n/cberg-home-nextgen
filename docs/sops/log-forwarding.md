@@ -1,7 +1,7 @@
 # SOP: Off-cluster log forwarding (Talos, UniFi, UNAS) and NAS availability alert
 
 > Description: How Talos kernel + service logs, UniFi controller syslog and UNAS syslog reach Elasticsearch through the edot-collector, and how an unreachable NAS pages.
-> Version: `2026.11.25b` (date versioning, e.g. `2026.02.04`)
+> Version: `2026.11.25` (date versioning, e.g. `2026.02.04`)
 > Last Updated: `2026-11-25`
 > Owner: `platform / SRE`
 
