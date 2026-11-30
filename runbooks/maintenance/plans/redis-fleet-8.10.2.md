@@ -52,8 +52,8 @@ touches:
                                         # remounted by their own pod.
 depends_on: []
 conflicts_with:
-  - tube-archivist-0.6.0   # reciprocal, added 2026-10-26 (sweep a1721200 plan review)
-  - tube-archivist-elasticsearch-9.5.5   # reciprocal, added 2026-10-26 (sweep a1721200 plan review)
+  # 2026-11-30: dropped dead ref tube-archivist-0.6.0 (plan file no longer exists; this plan is superseded)
+  # 2026-11-30: dropped dead ref tube-archivist-elasticsearch-9.5.5 (plan file no longer exists)
   # Same consumers / same files (reciprocity added 2026-10-24 re-plan; each is listed back by these plans):
   # 2026-11-03: dropped `nextcloud-9.4.1` (plan retired/never existed; DEAD-REF in maintenance-plan.py --validate)
   # 2026-11-03: dropped `nextcloud-whiteboard-2.1.2` (plan retired/never existed; DEAD-REF in maintenance-plan.py --validate)
@@ -96,7 +96,7 @@ finding_refs: [F-d2bb762b, F-8c50c463, F-625d3a3f, F-c637a09a, F-3fcdca7b, F-3a7
                                         # is NO LONGER answered here: the chart is already 17.0.0 (live 2026-10-24).
 status: superseded                      # 2026-10-27 (sweep 3f978ad9): redis 8.10.3 published 2026-10-26 (trips §2 c
                                         # "8.10.3 -> 200 = refresh"); scope also shrank 8 -> 3 (other consumers now Step-0 lane).
-superseded_by: redis-fleet-8.10.3
+superseded_by: redis-fleet-8.12.0   # chain: 8.10.2 -> 8.10.3 (2026-10-27) -> 8.12.0 (operator Option B, 2026-11-30; 8.10.3 skipped)
 review: ready-for-go@2026-10-25   # plan-reviewer 2026-10-25 delta re-review: premises PASS, gates verified
                 # No operator GO recorded; HUMAN-GATED.
 window: null                            # was sun-attended:2026-11-29; the slot is carried by redis-fleet-8.10.3

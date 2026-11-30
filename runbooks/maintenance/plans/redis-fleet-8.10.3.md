@@ -112,8 +112,9 @@ finding_refs: [F-d2bb762b, F-8c50c463, F-d40c9c12, F-e8a41b1b, F-625d3a3f, F-c63
                                         # F-734faac1) and are NOT listed: this plan does not reach 8.12.0 and must not make them read
                                         # as planned. Related: F-8792dba3 (lockstep scope), F-4072d262 (8.12 persistent-redis
                                         # downgrade path), see §1.0a/§6.
-status: draft                     # RE-PLANNED IN PLACE 2026-11-27 (plan-refine needs_replan premise-fail, open-webui drift). Was vetted /
+status: superseded                # 2026-11-30 operator decision (Option B): skip 8.10.3, one pass straight to 8.12.0 across all nine consumers in redis-fleet-8.12.0. Body kept for history; its legs, gates and traps were carried over. Was draft. RE-PLANNED IN PLACE 2026-11-27 (plan-refine needs_replan premise-fail, open-webui drift). Was vetted /
                                   # review ready-for-go@2026-11-02; review cleared so a plan-reviewer re-vets this rewrite (§0).
+superseded_by: redis-fleet-8.12.0
 window: null   # cleared 2026-11-29 sun-attended: not run, plan is draft awaiting review (operator GO 11-02 still recorded). Was "sun-attended:2026-11-29"      # KEPT AS-IS by the 2026-11-27 re-plan (planner does not re-stamp). The 11-02 operator GO survives
                                         # only if the reviewer and coordinator accept §0's SD-6 reading (same scope, same risk); and the
                                         # coordinator must first decide THIS plan vs redis-fleet-8.12.0 (§1.0a) before the slot runs.
