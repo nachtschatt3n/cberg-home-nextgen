@@ -665,8 +665,11 @@ spec:
                   for (let i = msgs.length - 1; i >= 0 && u === null; i--) {
                     const m = msgs[i];
                     if (!m || m.role !== 'user') continue;
-                    u = typeof m.content === 'string' ? m.content : (Array.isArray(m.content)
-                      ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n') : '');
+                    // skip OpenClaw's own runtime-context block (sent as a user message)
+                    const parts = typeof m.content === 'string' ? [m.content] : (Array.isArray(m.content)
+                      ? m.content.filter((x) => x && x.type === 'text').map((x) => String(x.text || '')) : []);
+                    const t = parts.filter((x) => !/## Temporal Context|^\s*Active exec sessions:/.test(x)).join('\n').trim();
+                    if (t) u = t;
                   }
                   if (!u) return;
                   const k = u.lastIndexOf('[Current message - respond to this]');
