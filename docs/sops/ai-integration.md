@@ -622,6 +622,24 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   says a QUESTION about the lock ("wann zuletzt abgeschlossen") is not an
   unlock request: get_state, one short sentence with state and time, no word
   about unlocking (it had answered "Ich kann die Haustür nicht aufschließen").
+  **Language + exact times (2026-11-30):** audit of the real HA voice turns
+  (session keys `agent:<id>:openai:<uuid>`, 7 days, 113 turns): 6 German
+  inputs got an English reply, 0 the reverse, and all 6 were 1-3 word
+  fragments ("Ja.", "Nicht so.", "Die."); no clear German request was
+  answered in English. Only 3 real replies named a clock time, all exact.
+  The DE->EN and rounding cases seen 11-29 were test turns. Causes: HA
+  sends NO pipeline language (the request carries only HA's system text
+  "Current time is HH:MM:SS ..." and the user text), so the model guesses from
+  short text; Haiku 5.5 with thinking off; the prompt rules are English. The
+  rounding came from our own "TIMES always in words" rule plus HA's "Write
+  numbers out where natural". Changes: TIMES are now exact 24-hour digits
+  ("22:41", "22:41 Uhr"), never rounded; LANGUAGE adds "German request ->
+  German answer, even when tool data and rules are English"; `ha state` and
+  familyha `get_state` add `last_changed_time` (HH:MM local) and
+  `last_changed_date`; scrub v8 (`oc-voice-stream-v8`) logs
+  `[voice-lang] mismatch user=de reply=en` (word-list guess, logging only).
+  A real pipeline language needs HA's custom_conversation prompt to carry it
+  (ha-agent lane). Backups `.bak-pre-digits-lang-20261130`.
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app

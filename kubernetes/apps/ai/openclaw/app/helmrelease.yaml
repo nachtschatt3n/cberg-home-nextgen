@@ -586,7 +586,7 @@ spec:
                 const fs = require('fs'), path = require('path'), cp = require('child_process');
                 const dir = process.argv[2];
                 const NEEDLE = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? createDeferredEventBuffer(stream) : void 0;';
-                const MARK = '/*oc-voice-stream-v7*/';
+                const MARK = '/*oc-voice-stream-v8*/';
                 // v5 narration scrub + short-question tail guard: a real function, embedded via
                 // toString() (no escaping), so it must stay self-contained.
                 function ocScrubNarration(s0) {
@@ -656,7 +656,31 @@ spec:
                   };
                   return tail(core(s0));
                 }
-                const GATE = '((sink, out) => { const scrubText = ' + ocScrubNarration.toString() + '; ' +
+                // v8 (2026-11-30): log (never change) a German request answered in English or the
+                // reverse. HA sends no pipeline language, only the text, so this is a word-list
+                // guess on the CURRENT user turn; WARN lines "[voice-lang] mismatch" feed the audit.
+                function ocLangWarn(ctx, out) {
+                  const msgs = (ctx && Array.isArray(ctx.messages)) ? ctx.messages : [];
+                  let u = null;
+                  for (let i = msgs.length - 1; i >= 0 && u === null; i--) {
+                    const m = msgs[i];
+                    if (!m || m.role !== 'user') continue;
+                    u = typeof m.content === 'string' ? m.content : (Array.isArray(m.content)
+                      ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n') : '');
+                  }
+                  if (!u) return;
+                  const k = u.lastIndexOf('[Current message - respond to this]');
+                  if (k >= 0) u = u.slice(k + 36).replace(/^\s*User:\s*/, '');
+                  const r = ((out && out.content) || []).filter((b) => b && b.type === 'text').map((b) => b.text).join(' ');
+                  const DE = /\b(der|die|das|und|ist|nicht|ich|wir|ein|eine|mit|auf|für|von|wie|was|wann|wo|warum|noch|heute|morgen|bitte|mach|schalte|zeig|sag|gibt|gestern|wurde|kann|ja|nein|hab|habe|uhr|haustür|zuletzt)\b|[äöüß]/gi;
+                  const EN = /\b(the|and|is|not|you|we|it|with|for|of|what|when|where|why|how|please|turn|show|tell|today|tomorrow|yesterday|was|were|have|has|can|could|would|which|yes|no|door|last)\b/gi;
+                  const lang = (t) => { const d = (t.match(DE) || []).length, e = (t.match(EN) || []).length;
+                    return d > e ? 'de' : e > d ? 'en' : null; };
+                  const lu = lang(u), lr = lang(r);
+                  if (lu && lr && lu !== lr) console.warn('[voice-lang] mismatch user=' + lu + ' reply=' + lr + ' words=' + u.split(/\s+/).length);
+                }
+                const GATE = '((sink, out, ctx) => { const scrubText = ' + ocScrubNarration.toString() + '; ' +
+                  'const langWarn = ' + ocLangWarn.toString() + '; ' +
                   'let held = [], tool = false; ' +
                   'const isText = (e) => String((e && e.type) || "").startsWith("text_"); ' +
                   'const blank = () => { for (const b of (out && out.content) || []) if (b && b.type === "text") b.text = ""; }; ' +
@@ -672,8 +696,8 @@ spec:
                   'if (t.startsWith("toolcall_")) { tool = true; blank(); ' +
                   'for (const x of held) if (!isText(x)) sink.push(x); held = []; sink.push(e); return; } ' +
                   'if (held.length || isText(e)) { held.push(e); return; } sink.push(e); }, ' +
-                  'flush() { if (tool) blank(); else { try { scrub(); } catch (_) {} } for (const x of held) sink.push(x); held = []; }, ' +
-                  'discard() { held = []; } }; })(stream, output)';
+                  'flush() { if (tool) blank(); else { try { scrub(); } catch (_) {} try { langWarn(ctx, out); } catch (_) {} } for (const x of held) sink.push(x); held = []; }, ' +
+                  'discard() { held = []; } }; })(stream, output, typeof context !== "undefined" ? context : null)';
                 const REPL = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? (' + MARK +
                   '(String(model.provider || "").toLowerCase() === "anthropic-voice" && ' +
                   '/(^|[-/])claude-haiku-5-5($|[^a-z0-9])/.test(String(model.id || ""))) ' +
@@ -689,7 +713,7 @@ spec:
                     // npm normally restores pristine files each boot; if a v2/v3-patched line
                     // survived, revert it to the upstream line first so v5 can apply (v3+
                     // embeds a multi-line function, hence [\s\S] instead of [^\n]).
-                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[23456]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
+                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[234567]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
                     if (!src.includes(NEEDLE)) continue;
                     // the gate closes over `output`: require its declaration right before the target
                     const at = src.indexOf(NEEDLE);
