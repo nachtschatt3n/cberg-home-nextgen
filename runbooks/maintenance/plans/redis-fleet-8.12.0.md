@@ -485,10 +485,12 @@ dump and an AOF directory restored into scratch servers: dbsize, `ta:cookie` and
 
 ```bash
 rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (tube-archivist-redis: key ta:cookie)
-  local ns=$1 d=$2 out=$3 key=$4 S PRE RSZ LSZ RES
+  local ns=$1 d=$2 out=$3 key=$4 S PRE POST RSZ LSZ RES SD SK SS LO HI
   S=$(date -u +%s)
   kx $ns $d redis-cli set __fleet812_sentinel "$S" >/dev/null || { echo BACKUP_FAIL_SENTINEL; return 1; }
   PRE=$(kx $ns $d redis-cli dbsize | tr -d ' \r')
+  # Live dbsize is sampled again AFTER the scratch load (POST). The snapshot was taken between the two samples, and tube-archivist
+  # keeps writing/expiring celery-task-meta keys, so exact equality with PRE is not a valid test (it aborted spuriously).
   RSZ=$(kx $ns $d sh -c 'rm -f /tmp/fleet812-pre.rdb; redis-cli --rdb /tmp/fleet812-pre.rdb >/dev/null 2>&1; wc -c < /tmp/fleet812-pre.rdb' | tr -d ' \r')
   kubectl exec -n $ns deploy/$d -- cat /tmp/fleet812-pre.rdb > "$out.new"
   LSZ=$(wc -c < "$out.new" | tr -d ' ')
@@ -496,8 +498,15 @@ rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (
   [ -n "$RSZ" ] && [ "$RSZ" = "$LSZ" ] && [ "$LSZ" -gt 0 ] || { echo BACKUP_FAIL_COPY; return 1; }
   kxi $ns $d sh -c 'rm -rf /tmp/fleet812-proof; mkdir -p /tmp/fleet812-proof; cat > /tmp/fleet812-proof/pre.rdb' < "$out.new"
   RES=$(kx $ns $d sh -c 'redis-server --port 6390 --dir /tmp/fleet812-proof --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null; for i in $(seq 1 30); do [ "$(redis-cli -p 6390 info persistence | grep -c "^loading:0")" = 1 ] && break; sleep 1; done; echo "dbsize=$(redis-cli -p 6390 dbsize) key=$(redis-cli -p 6390 exists '"$key"') sentinel=$(redis-cli -p 6390 get __fleet812_sentinel)"; redis-cli -p 6390 shutdown nosave >/dev/null 2>&1; rm -rf /tmp/fleet812-proof /tmp/fleet812-pre.rdb' | tr -d '\r')
-  echo "scratch: $RES   want: dbsize=$PRE key=1 sentinel=$S"
-  if [ "$RES" = "dbsize=$PRE key=1 sentinel=$S" ]; then chmod 600 "$out.new"; mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo RESTORE_PROOF_OK
+  POST=$(kx $ns $d redis-cli dbsize | tr -d ' \r')
+  SD=$(printf '%s' "$RES" | sed -n 's/^dbsize=\([0-9]*\) key=.*/\1/p')
+  SK=$(printf '%s' "$RES" | sed -n 's/.* key=\([0-9]*\) sentinel=.*/\1/p')
+  SS=$(printf '%s' "$RES" | sed -n 's/.* sentinel=\([0-9]*\)$/\1/p')
+  echo "scratch: $RES   live dbsize pre=$PRE post=$POST   want: key=1 sentinel=$S dbsize within [min(pre,post)-10, max(pre,post)+10]"
+  LO=$PRE; HI=$POST; [ "$POST" -lt "$PRE" ] 2>/dev/null && { LO=$POST; HI=$PRE; }
+  # The sentinel (unique epoch) and the must-exist key are the real proof; dbsize only has to be plausible (+-10 keys of churn).
+  if [ -n "$SD" ] && [ -n "$LO" ] && [ -n "$HI" ] && [ "$SK" = 1 ] && [ "$SS" = "$S" ] && [ "$SD" -ge $((LO-10)) ] && [ "$SD" -le $((HI+10)) ]; then
+    chmod 600 "$out.new"; mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$SD" > "$out.dbsize"; echo RESTORE_PROOF_OK
   else echo RESTORE_PROOF_FAIL; return 1; fi
 }
 aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
@@ -516,35 +525,62 @@ aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
   if [ "$RES" = "dbsize=$PRE sentinel=$S" ]; then chmod 600 "$out.new"; mv "$out.new" "$out"; echo "$S" > "$out.sentinel"; echo "$PRE" > "$out.dbsize"; echo "$MAGIC" > "$out.magic"; echo RESTORE_PROOF_OK
   else echo RESTORE_PROOF_FAIL; return 1; fi
 }
-# g2) tube-archivist-redis (RDB):   rdb_backup download tube-archivist-redis "$BK/ta-pre.rdb" ta:cookie
-# g3) databases/redis (AOF):        aof_backup databases redis "$BK/redis-aof-pre.tar"
-#    dbsize note: PRE is sampled BEFORE the copy and tube-archivist keeps writing/expiring celery keys, so the dbsize equality can fail
-#    spuriously (fail-safe: the old file stays). Retry the function up to 3 times; if it still differs by a few keys while the sentinel
-#    and ta:cookie read back correctly, that is acceptable (record it). The sentinel + key checks are the real proof.
-#    PASS: RESTORE_PROOF_OK for both (scratch dbsize equals the live dbsize read just before the copy, sentinel equals the epoch
-#    written, ta:cookie exists). FAILS as BACKUP_FAIL_* (copy size mismatch / missing manifest) or RESTORE_PROOF_FAIL (scratch
-#    server loaded a different data set, or did not load): the old good backup is untouched and that leg does NOT start.
+# g2) tube-archivist-redis (RDB). HARD STOP: anything other than a last line RESTORE_PROOF_OK ends the shell (exit 1).
+G2=$(rdb_backup download tube-archivist-redis "$BK/ta-pre.rdb" ta:cookie) || echo ABORT_NO_RESTORE_PROOF; printf '%s\n' "$G2"
+[ "$(printf '%s\n' "$G2" | tail -n 1)" = RESTORE_PROOF_OK ] || { echo ABORT_NO_RESTORE_PROOF; exit 1; }
+# g3) databases/redis (AOF). Same hard stop.
+G3=$(aof_backup databases redis "$BK/redis-aof-pre.tar") || echo ABORT_NO_RESTORE_PROOF; printf '%s\n' "$G3"
+[ "$(printf '%s\n' "$G3" | tail -n 1)" = RESTORE_PROOF_OK ] || { echo ABORT_NO_RESTORE_PROOF; exit 1; }
+#    dbsize note (tube-archivist-redis): the instance keeps writing/expiring celery-task-meta keys, so rdb_backup samples the live dbsize
+#    before AND after the scratch load and accepts a scratch dbsize within +-10 keys of that range, provided the sentinel and ta:cookie
+#    read back exactly. `$BK/ta-pre.rdb.dbsize` is written from the SCRATCH dbsize (the number actually in the file), so g4 and the leg-5
+#    gate compare against what the file holds, not a drifting live sample. databases/redis (AOF) has no writers: aof_backup keeps exact
+#    equality. An ABORT here is retried (the old good file stays); a second ABORT is a STOP, not a manual accept.
+#    PASS: RESTORE_PROOF_OK as the LAST line for both (sentinel equals the epoch written, ta:cookie exists, dbsize plausible/exact).
+#    FAILS as BACKUP_FAIL_* (copy size mismatch / missing manifest), RESTORE_PROOF_FAIL (scratch server loaded a different data set, or
+#    did not load) or ABORT_NO_RESTORE_PROOF: the old good backup is untouched and that leg does NOT start.
 #    The sentinel stays in the live instance until its leg gate deletes it; harmless (a key no consumer reads).
 
-# g4) FORWARD-LOAD proof (before leg 5, and before leg 1): the g2/g3 proofs only show the OLD binary reads the OLD file. Prove 8.12.0
-#     reads what 8.10.1 writes at shutdown (v15 RDB / REDIS0012 AOF base) in a scratch pod WITHOUT a PVC. Read-only for the cluster
-#     (a throwaway pod, deleted at the end). Data stays on the Mac and in the pod's emptyDir /tmp.
-kubectl run redis-fwd-proof -n download --image=redis:8.12.0-alpine --restart=Never --command -- sleep 600
-kubectl wait -n download --for=condition=Ready pod/redis-fwd-proof --timeout=180s
-kubectl exec -i -n download redis-fwd-proof -- sh -c 'mkdir -p /tmp/p /tmp/a && cat > /tmp/p/pre.rdb' < "$BK/ta-pre.rdb"
-kubectl exec -i -n download redis-fwd-proof -- sh -c 'tar -xf - -C /tmp/a' < "$BK/redis-aof-pre.tar"
-kubectl exec -n download redis-fwd-proof -- sh -c '
-  redis-server --port 6392 --dir /tmp/p --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null
-  redis-server --port 6393 --dir /tmp/a --appendonly yes --appenddirname appendonlydir --save "" --daemonize yes >/dev/null
-  for i in $(seq 1 30); do [ "$(redis-cli -p 6392 info persistence | grep -c ^loading:0)" = 1 ] && [ "$(redis-cli -p 6393 info persistence | grep -c ^loading:0)" = 1 ] && break; sleep 1; done
-  echo "ver=$(redis-cli -p 6392 info server | grep ^redis_version) rdb_dbsize=$(redis-cli -p 6392 dbsize) cookie=$(redis-cli -p 6392 exists ta:cookie) rdb_sentinel=$(redis-cli -p 6392 get __fleet812_sentinel)"
-  echo "aof_dbsize=$(redis-cli -p 6393 dbsize) aof_sentinel=$(redis-cli -p 6393 get __fleet812_sentinel)"
-  redis-cli -p 6392 shutdown nosave >/dev/null 2>&1; redis-cli -p 6393 shutdown nosave >/dev/null 2>&1'
-kubectl delete pod -n download redis-fwd-proof --wait=false
-#    PASS: ver=redis_version:8.12.0, rdb sentinel == "$(cat "$BK/ta-pre.rdb.sentinel")" and cookie=1, rdb_dbsize near the g2 value; AOF sentinel ==
-#    "$(cat "$BK/redis-aof-pre.tar.sentinel")" and aof_dbsize == "$(cat "$BK/redis-aof-pre.tar.dbsize")". FAILS as empty values or a
-#    loading error: STOP before leg 1/5 (8.12 cannot read the 8.10 files; re-read section 1.2). Re-take the g2/g3 backups right before
-#    legs 1 and 5 as before; this proof only needs to run once with a fresh pair.
+# g4) FORWARD-LOAD proof (REQUIRED before leg 1 and before leg 5, against the backup pair taken in the SAME window): the g2/g3 proofs
+#     only show the OLD binary reads the OLD file. Prove 8.12.0 reads what 8.10.1 writes at shutdown (v15 RDB / REDIS0012 AOF base) in a
+#     scratch pod WITHOUT a PVC. Read-only for the cluster (a throwaway pod, deleted on every exit path). Data stays on the Mac and in
+#     the pod's emptyDir /tmp. The verdict is machine-readable: FWD_LOAD_OK_RDB and FWD_LOAD_OK_AOF, or FWD_LOAD_FAIL.
+fwd_proof() {
+  local OUT RC=0 RV RDBS RDBC RDBD AOFS AOFD WS WD AS AD ok=1
+  kubectl delete pod -n download redis-fwd-proof --ignore-not-found >/dev/null 2>&1
+  OUT=$(
+    kubectl run redis-fwd-proof -n download --image=redis:8.12.0-alpine --restart=Never --command -- sleep 600 >/dev/null &&
+    kubectl wait -n download --for=condition=Ready pod/redis-fwd-proof --timeout=180s >/dev/null &&
+    kubectl exec -i -n download redis-fwd-proof -- sh -c 'mkdir -p /tmp/p /tmp/a && cat > /tmp/p/pre.rdb' < "$BK/ta-pre.rdb" &&
+    kubectl exec -i -n download redis-fwd-proof -- sh -c 'tar -xf - -C /tmp/a' < "$BK/redis-aof-pre.tar" &&
+    kubectl exec -n download redis-fwd-proof -- sh -c '
+      redis-server --port 6392 --dir /tmp/p --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null
+      redis-server --port 6393 --dir /tmp/a --appendonly yes --appenddirname appendonlydir --save "" --daemonize yes >/dev/null
+      for i in $(seq 1 30); do [ "$(redis-cli -p 6392 info persistence | grep -c ^loading:0)" = 1 ] && [ "$(redis-cli -p 6393 info persistence | grep -c ^loading:0)" = 1 ] && break; sleep 1; done
+      echo "ver=$(redis-cli -p 6392 info server | grep ^redis_version)"
+      echo "rdb_dbsize=$(redis-cli -p 6392 dbsize)"; echo "cookie=$(redis-cli -p 6392 exists ta:cookie)"; echo "rdb_sentinel=$(redis-cli -p 6392 get __fleet812_sentinel)"
+      echo "aof_dbsize=$(redis-cli -p 6393 dbsize)"; echo "aof_sentinel=$(redis-cli -p 6393 get __fleet812_sentinel)"
+      redis-cli -p 6392 shutdown nosave >/dev/null 2>&1; redis-cli -p 6393 shutdown nosave >/dev/null 2>&1'
+  ) || RC=1
+  kubectl delete pod -n download redis-fwd-proof --ignore-not-found --wait=false >/dev/null 2>&1    # cleanup on EVERY path, incl. failure
+  printf '%s\n' "$OUT"
+  g() { printf '%s\n' "$OUT" | tr -d '\r' | sed -n "s/^$1=//p" | head -n 1; }
+  RV=$(g ver); RDBD=$(g rdb_dbsize); RDBC=$(g cookie); RDBS=$(g rdb_sentinel); AOFD=$(g aof_dbsize); AOFS=$(g aof_sentinel)
+  WS=$(cat "$BK/ta-pre.rdb.sentinel" 2>/dev/null); WD=$(cat "$BK/ta-pre.rdb.dbsize" 2>/dev/null)
+  AS=$(cat "$BK/redis-aof-pre.tar.sentinel" 2>/dev/null); AD=$(cat "$BK/redis-aof-pre.tar.dbsize" 2>/dev/null)
+  echo "want: ver=redis_version:8.12.0 rdb_sentinel=$WS rdb_dbsize=$WD cookie=1 aof_sentinel=$AS aof_dbsize=$AD"
+  [ "$RC" = 0 ] && [ "$RV" = "redis_version:8.12.0" ] && [ -n "$WS" ] && [ "$RDBS" = "$WS" ] && [ "$RDBC" = 1 ] && [ -n "$WD" ] && [ "$RDBD" = "$WD" ] \
+    && echo FWD_LOAD_OK_RDB || { echo FWD_LOAD_FAIL; ok=0; }
+  [ "$RC" = 0 ] && [ "$RV" = "redis_version:8.12.0" ] && [ -n "$AS" ] && [ "$AOFS" = "$AS" ] && [ -n "$AD" ] && [ "$AOFD" = "$AD" ] \
+    && echo FWD_LOAD_OK_AOF || { echo FWD_LOAD_FAIL; ok=0; }
+  [ "$ok" = 1 ]
+}
+fwd_proof || { echo "STOP: g4 failed - do NOT start leg 1 or leg 5"; exit 1; }
+#    PASS: BOTH FWD_LOAD_OK_RDB and FWD_LOAD_OK_AOF, no FWD_LOAD_FAIL. FAILS as FWD_LOAD_FAIL (empty value, wrong sentinel/dbsize, a loading
+#    error, or any setup step failing): STOP before leg 1/5 (8.12 cannot read the 8.10 files; re-read section 1.2). Every compared value is
+#    required non-empty. Negative control: run it with an empty "$BK/ta-pre.rdb.sentinel" (or a wrong .dbsize) and it prints FWD_LOAD_FAIL.
+#    The legs RETAKE the g2/g3 backups, so a g4 pass is only valid for the pair it read: legs 1 and 5 require it was run against the pair
+#    taken in the same window; if a leg re-takes its backup, re-run g4 against the new pair first.
 ```
 
 ```bash
@@ -557,6 +593,20 @@ kubectl exec -n download deploy/tube-archivist -- sh -c 'cd /app && celery -A ta
 #    Re-run immediately before leg 7. Non-zero = WAIT for it to drain, or record the count and have the operator accept the loss.
 kx office sure-redis sh -c 'echo "schedule=$(redis-cli zcard schedule) retry=$(redis-cli zcard retry) dead=$(redis-cli zcard dead)"; for q in $(redis-cli smembers queues); do echo "queue:$q=$(redis-cli llen queue:$q)"; done'
 #    [2026-11-30: all 0]. PASS: all values 0.
+#    Sure also: no Sidekiq job may be BUSY when the worker restarts (leg 7). A worker heartbeat writes `busy` per process hash:
+kx office sure-redis sh -c 'B=0; for p in $(redis-cli smembers processes); do b=$(redis-cli hget "$p" busy); B=$((B+${b:-0})); done; echo "processes=$(redis-cli scard processes) busy_total=$B"'
+#    [2026-11-30: processes=1 busy_total=0]. PASS: busy_total=0.
+#    BullMQ (immich leg 6, affine leg 3): empty queues have NO key, so count active/wait/paused/prioritized/delayed over every matching key.
+bull_counts() {   # bull_counts <ns> <deploy> <db>
+  kx $1 $2 sh -c 'db='"$3"'; for s in active wait paused prioritized delayed; do n=0; for k in $(redis-cli -n $db --scan --pattern "*:$s"); do t=$(redis-cli -n $db type $k); case $t in list) c=$(redis-cli -n $db llen $k);; zset) c=$(redis-cli -n $db zcard $k);; *) c=0;; esac; n=$((n+c)); done; printf "%s=%s " $s $n; done; echo'
+}
+bull_counts media immich-redis 0     # [2026-11-30: active=0 wait=0 paused=0 prioritized=0 delayed=0]. PASS (leg 6 gate): ALL five 0, re-run at window time.
+bull_counts office affine-redis 4    # [2026-11-30: active=0 wait=0 paused=0 prioritized=0 delayed=2]. PASS (leg 3): active=0 wait=0 paused=0 prioritized=0; delayed is
+                                     # scheduled nightly work (recorded, not a gate).
+#    Superset (leg 2): celery queue and unacked empty, no running task:
+kx databases superset-redis-official sh -c 'echo "celery=$(redis-cli llen celery) unacked=$(redis-cli hlen unacked)"'     # PASS: both 0
+kubectl exec -n databases deploy/superset-worker -c superset -- celery --app=superset.tasks.celery_app:app inspect active 2>&1 | tail -3   # PASS: "- empty -"
+#    Non-zero on any of these = WAIT for it to drain (or the operator records the accepted loss); never proceed silently.
 #    Paperless (leg 8): the broker also holds delivered-but-unacked messages that `llen celery` misses:
 kx office paperless-redis sh -c 'echo "unacked=$(redis-cli hlen unacked) unacked_index=$(redis-cli zcard unacked_index)"'   # PASS: both 0
 
@@ -575,7 +625,7 @@ echo "git=[$GIT] live=[$LIVE]"; if [ -n "$GIT" ] && [ "$GIT" = "$LIVE" ]; then e
 
 Proceed only if: (a) all premises PASS, (b) AGE_OK + DIGEST_MATCH (+ INDEX_MATCH or a recorded benign index move), (c) 200/404/404,
 (d) clean, (e) SLOT_CLEAR and no kube-prometheus-stack bump, (f) SURE_BASELINE_OK, the pre-roll NOAUTH/PONG pair, AOF/RDB
-baselines, (f2) >= 8 baseline lines, (g1) two FRESH lines AND (g2)+(g3) `RESTORE_PROOF_OK`, (i) PROM_OK, (j) OWUI_APP_IN_SYNC.
+baselines, (f2) >= 8 baseline lines, (g1) two FRESH lines AND (g2)+(g3) `RESTORE_PROOF_OK`, (g4) `FWD_LOAD_OK_RDB` and `FWD_LOAD_OK_AOF`, (i) PROM_OK, (j) OWUI_APP_IN_SYNC.
 For (h) proceed per leg when that leg's drain check is empty. **Announce** the Nextcloud sign-out before starting.
 Optional silence (SOP section 4 Step 1), one per namespace, 2 h TTL; the section 4 alert gates read Prometheus `/api/v1/alerts`,
 which a silence does not change.
@@ -614,7 +664,9 @@ output. (`rollout status` alone can green-light the old generation; the section 
 
 ### Leg 1: databases/redis (canary, AOF-durable, no consumers)
 
-Re-run `aof_backup databases redis "$BK/redis-aof-pre.tar"` (must print `RESTORE_PROOF_OK`) and `echo "$(cat "$BK/redis-aof-pre.tar.sentinel")"`, then:
+**Preconditions:** (1) re-run `aof_backup databases redis "$BK/redis-aof-pre.tar"` with the same hard stop as g3 (last line `RESTORE_PROOF_OK`) and `echo "$(cat "$BK/redis-aof-pre.tar.sentinel")"`; (2) section 2 g4 (`FWD_LOAD_OK_RDB` and `FWD_LOAD_OK_AOF`) passed against the backup pair taken in THIS window: this leg retakes the AOF backup, so re-run g4 after step (1) (it reads both files). No g4 pass = no leg 1.
+**Helm remediation trap (verified live 2026-11-30: `spec.upgrade.remediation.retries: 3` on `redis` and `tube-archivist-redis`):** if the 8.12 pod loads the data but fails readiness, helm-controller rolls the release back to 8.10.1 BY ITSELF, over an AOF base / dump the 8.12 server may already have rewritten as v17. On ANY failed durable leg, run `flux suspend helmrelease -n databases redis` FIRST, before touching anything else, then follow section 5.
+Then:
 ```bash
 sed -i '' 's/^\([[:space:]]*tag:[[:space:]]*\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/databases/redis/app/helmrelease.yaml
 #   32c32
@@ -629,6 +681,7 @@ Then section 4 leg 1.
 
 ### Leg 2: databases/superset-redis-official
 
+Immediately before the swap re-run the section 2 h superset check (`celery`/`unacked` both 0, `inspect active` empty); non-zero = WAIT.
 ```bash
 sed -i '' 's/^\([[:space:]]*image:[[:space:]]*redis:\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/databases/superset/app/redis-deployment.yaml
 #   37c37
@@ -642,6 +695,8 @@ wait_img databases deploy/superset-redis-official redis:8.12.0-alpine
 
 ### Leg 3: office/affine-redis (the one member on 8.10.2; sed anchored on 8.10.2)
 
+Immediately before the swap run `bull_counts office affine-redis 4` (section 2 h): active, wait, paused and prioritized must all be 0
+(delayed = scheduled nightly work, recorded only); non-zero = WAIT.
 ```bash
 sed -i '' 's/^\([[:space:]]*tag:[[:space:]]*\)8\.10\.2-alpine$/\18.12.0-alpine/' kubernetes/apps/office/affine/app/redis-helmrelease.yaml
 #   36c36
@@ -676,9 +731,13 @@ Helm release moves from revision 61 to 62.
 
 ### Leg 5: download/tube-archivist-redis (RDB-durable)
 
-Re-run the TA drain check from section 2 h (must be empty), then take the fresh backup + proof and pin the pre-swap numbers:
+Re-run the TA drain check from section 2 h (must be empty). **Preconditions:** section 2 g4 (`FWD_LOAD_OK_RDB` and `FWD_LOAD_OK_AOF`) passed against the backup pair taken in THIS window. This leg retakes the RDB backup, so after the next block re-run g4 (`fwd_proof`) before the commit.
+**Helm remediation trap (verified live 2026-11-30: `spec.upgrade.remediation.retries: 3` on `tube-archivist-redis`):** if the 8.12 pod loads the dump but fails readiness, helm-controller auto-rolls back to 8.10.1 over a dump 8.12 may already have saved as v17 (crash-loop). On ANY failed durable leg, `flux suspend helmrelease -n download tube-archivist-redis` FIRST, then section 5.
+Take the fresh backup + proof and pin the pre-swap numbers:
 ```bash
-rdb_backup download tube-archivist-redis "$BK/ta-pre.rdb" ta:cookie              # MUST print RESTORE_PROOF_OK, else STOP
+G5=$(rdb_backup download tube-archivist-redis "$BK/ta-pre.rdb" ta:cookie); printf '%s\n' "$G5"      # last line MUST be RESTORE_PROOF_OK
+[ "$(printf '%s\n' "$G5" | tail -n 1)" = RESTORE_PROOF_OK ] || { echo ABORT_NO_RESTORE_PROOF; exit 1; }
+fwd_proof || { echo "STOP: g4 failed against the fresh pair"; exit 1; }                                # define fwd_proof from section 2 g4
 cp "$BK/ta-pre.rdb.dbsize" /tmp/redis-fleet812-ta-pre; cp "$BK/ta-pre.rdb.sentinel" /tmp/redis-fleet812-ta-sentinel
 cat /tmp/redis-fleet812-ta-pre /tmp/redis-fleet812-ta-sentinel                   # [pre-swap dbsize incl. the sentinel; epoch]
 sed -i '' 's/^\([[:space:]]*tag:[[:space:]]*\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/download/tube-archivist/app/redis-helmrelease.yaml
@@ -691,11 +750,14 @@ leg_commit
 wait_img download deploy/tube-archivist-redis redis:8.12.0-alpine
 ```
 The `Recreate` sends SIGTERM; with `save` configured the OLD (8.10.1) server writes a final v15 snapshot containing the sentinel
-and the 8.12 server loads it. After that first load, the 8.12 server will write v17 on its own save rules: from then on only
-the Longhorn backup or `$BK/ta-pre.rdb` can restore an 8.10.1-loadable file (section 5 leg 5).
+and the 8.12 server loads it. From then on ANY 8.12 shutdown (including the revert's own Recreate) and every save rule writes v17: only
+the Longhorn backup or `$BK/ta-pre.rdb` can restore an 8.10.1-loadable file, so the rollback of this leg is ALWAYS restore-based (section 5).
 
 ### Leg 6: media/immich-redis
 
+Immediately before the swap re-check the BullMQ drain at window time (section 2 h): `bull_counts media immich-redis 0` must print
+`active=0 wait=0 paused=0 prioritized=0 delayed=0`. Non-zero = WAIT for the queues to drain (or the operator records the accepted loss;
+the swap drops them).
 ```bash
 sed -i '' 's/^\([[:space:]]*tag:[[:space:]]*\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/media/immich/app/redis-helmrelease.yaml
 #   40c40
@@ -724,7 +786,12 @@ wait_img office deploy/sure-redis redis:8.12.0-alpine
 
 # The schedule is now EMPTY (section 1.4). Record it as an observation (positive control; not a STOP condition):
 kx office sure-redis redis-cli scard cron_jobs:default | tr -d ' \r' | tee /tmp/redis-fleet812-sure-cron-empty    # expect 0 (record whatever it is)
-# Re-register it: restart the worker ONCE, only after the new redis is Ready.
+# Re-register it: restart the worker ONCE, only after the new redis is Ready and NO Sidekiq job is busy. The swap wiped the process
+# hashes, so wait for the worker's heartbeat to re-register (<= ~60 s), then require busy_total=0:
+for i in $(seq 1 12); do
+  R=$(kx office sure-redis sh -c 'B=0; for p in $(redis-cli smembers processes); do b=$(redis-cli hget "$p" busy); B=$((B+${b:-0})); done; echo "$(redis-cli scard processes) $B"')
+  echo "t=$((i*5))s processes/busy_total=$R"; [ "${R%% *}" -ge 1 ] 2>/dev/null && [ "${R##* }" = 0 ] && { echo SIDEKIQ_IDLE; break; }; sleep 5
+done; [ "${R##* }" = 0 ] && [ "${R%% *}" -ge 1 ] 2>/dev/null || { echo SIDEKIQ_BUSY_OR_UNSEEN; false; }   # PASS: SIDEKIQ_IDLE. FAILS: wait, re-run; never restart a busy worker.
 # (The one imperative step: no GitOps way to order a restart AFTER another Deployment's rollout. maxSurge 0 - premise sure-worker-surge-zero.)
 kubectl rollout restart deploy/sure-worker -n office
 kubectl rollout status deploy/sure-worker -n office --timeout=300s
@@ -750,8 +817,14 @@ wait_img office deploy/paperless-redis redis:8.12.0-alpine
 
 Announce first. The password, wrapper and NetworkPolicy are NOT edited: only the image line changes, so `requirepass` is
 re-applied by the same wrapper from the same Secret item (never print it). Pick a moment right AFTER a `nextcloud-cron` Job
-completed (schedule `*/5`) so the next tick lands on the new redis:
+completed (schedule `*/5`) so the next tick lands on the new redis.
+**In-flight check (file-locking state lives in this redis, and the swap drops it):** no `occ` job and no `nextcloud-cron` Job still running,
+and the operator confirms no large WebDAV/desktop-client upload is mid-transfer (the request log carries no method lines, so this cannot be
+measured from the cluster; a lock lost mid-upload fails that request). Either wait for it, or explicitly ACCEPT that an in-flight upload can
+fail with a lock error and the client must retry (record the acceptance in the report). Users are signed out anyway (accepted, SD-11).
 ```bash
+kubectl exec -n office deploy/nextcloud -c nextcloud -- sh -c 'ps -eo args | grep -c "[o]cc "'     # PASS: 0 (a running occ command = WAIT)
+kubectl get jobs -n office -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}' | grep nextcloud || echo NO_ACTIVE_NEXTCLOUD_JOB   # PASS: NO_ACTIVE_NEXTCLOUD_JOB
 kubectl get jobs -n office --sort-by=.metadata.creationTimestamp | grep nextcloud-cron | tail -2
 sed -i '' 's/^\([[:space:]]*image:[[:space:]]*redis:\)8\.10\.1-alpine$/\18.12.0-alpine/' kubernetes/apps/office/nextcloud/app/redis-deployment.yaml
 #   52c52
@@ -807,7 +880,7 @@ if [ "$GOT" = "$S" ] && [ "$DB" = "$PRE" ]; then echo AOF_STATE_RESTORED; else e
 ```
 PASS: `aof_enabled:1`, `loading:0`, both statuses `ok`, `appendonly.aof.manifest` present, **`AOF_STATE_RESTORED`** (the sentinel
 written BEFORE the swap reads back and the key count is unchanged; a fresh server prints `got=` empty and `dbsize` 0). Record the
-base-file magic line: `REDIS0012` (unchanged) means a plain revert still restarts 8.10.1; `REDIS0017` means 8.12 rewrote the base
+base-file magic line: `REDIS0012` (unchanged) means a plain revert of the AOF leg may still restart 8.10.1; `REDIS0017` means 8.12 rewrote the base
 and section 5 leg 1 must use the tar. FAILS as `AOF_STATE_LOST`, `aof_enabled:0`, an `err` status, or an empty directory.
 Then delete the sentinel: `kx databases redis redis-cli del __fleet812_sentinel`. Then `v_cons`.
 
@@ -870,7 +943,8 @@ if [ "$C" = 1 ] && [ "$GOT" = "$S" ] && [ "$POST" -ge $((PRE*7/10)) ]; then echo
 ```
 PASS: `TA_STATE_RESTORED` (cookie=1, sentinel equal, post >= 70% of pre), `loading:0`, `rdb_last_bgsave_status:ok`. A dump that did NOT
 load leaves ~3-6 fresh celery keys, no cookie and an empty sentinel, so the gate can fail on three independent counts. Record
-the `dump.rdb` magic line: `REDIS0015` = still the old format; `REDIS0017` = 8.12 has saved, section 5 leg 5 is restore-based.
+the `dump.rdb` magic line (informational only: `REDIS0015` right after load is NOT a reason to trust a plain revert, because the revert's own
+shutdown of the 8.12 pod writes `REDIS0017`; section 5 leg 5 is ALWAYS restore-based).
 FAILS as `TA_STATE_LOST` / cookie 0 -> section 5 leg 5. Then
 `kubectl exec -n download deploy/tube-archivist -- sh -c 'cd /app && celery -A task inspect ping 2>&1' | grep -c pong` (PASS: >= 1),
 delete the sentinel (`kx download tube-archivist-redis redis-cli del __fleet812_sentinel`), then `v_cons`.
@@ -961,7 +1035,12 @@ Then `v_cons` (nextcloud and sure-web pods unchanged; notify-push is not in the 
   section 2 b. A mid-window tag re-push, or a node holding an older cached `8.12.0-alpine`, would split the fleet while every per-leg
   gate stays green. Run after leg 9. PASS `FLEET_IMAGE_UNIFORM` and `FLEET_MATCHES_PRECHECK_INDEX`; FAILS as `FLEET_IMAGE_SPLIT` (two
   digests: STOP, decide whether to re-pull the odd pod) or `FLEET_INDEX_DIFFERS_OR_UNRECORDED` (the tag moved since section 2 b, or the
-  file is missing). Positive control: run BEFORE leg 1 it prints `FLEET_IMAGE_SPLIT` (8 pods on one 8.10.1 digest, affine on another,
+  file is missing).
+  Note: the index compare is against the registry INDEX digest recorded in section 2 b. A tag re-push between the pre-check and the pull
+  gives `FLEET_INDEX_DIFFERS_OR_UNRECORDED` with a UNIFORM fleet; that is benign when the amd64 manifest pin (section 2 b) still matches. (The
+  `8.10.1-alpine` tag was re-pushed after the nodes pulled it: nodes hold index `becdda6c...`, Docker Hub now serves `ef216d85...`, Hub
+  `last_updated` 2026-09-21; relevant to rollback pulls, so compare the amd64 manifest there too.)
+  Positive control: run BEFORE leg 1 it prints `FLEET_IMAGE_SPLIT` (8 pods on one 8.10.1 digest, affine on another,
   measured 2026-11-30: `becdda6c...` x8 and `38117873...` x1), so it is not blind.
   ```bash
   v_fleet() {
@@ -1039,15 +1118,25 @@ git pull --rebase --autostash -q origin main && git push -q origin main; rm -f "
 Then re-run that leg's section 4 CONTENTS ASSERTION against the reverted pod (`v_floor` correctly prints FLOOR_FAIL because it expects
 8.12.0; check `redis_version:` 8.10.x instead). A rollback is done only when the consumer is back on its old version AND its gate passes.
 
-**Durable legs: restore procedure.** Use it when the reverted 8.10.1 pod crash-loops with `Can't handle RDB format version` (check:
-`kubectl logs -n <ns> deploy/<redis> --previous | grep -i 'format version'`), or when a leg gate reported `*_STATE_LOST`. It is the
-only imperative path in this plan, it never deletes a PVC (storage-safety: `pvc/redis-data` is a Longhorn dynamic PV with reclaim
-`Delete`, so deleting that PVC would destroy it; do not), and it restores the file the section 2 g proof already loaded successfully.
+**Durable legs: restore procedure.** For **tube-archivist-redis (leg 5) the restore is UNCONDITIONAL, not a fallback**: any 8.12
+shutdown (including the Recreate the revert itself causes, and the `scale 0` below) writes the RDB as v17, which 8.10.1 cannot load
+(RDB_VERSION 15 at 8.10.1, 17 at 8.12.0), so a plain revert never works for it. For **databases/redis (leg 1, AOF)** use it when the base
+file magic reads `REDIS0017`, when the reverted 8.10.1 pod crash-loops with `Can't handle RDB format version` (check: `kubectl logs -n <ns>
+<redis deploy> --previous | grep -i 'format version'`), or when a leg gate reported `AOF_STATE_LOST`. It is the only imperative path in this
+plan, it never deletes a PVC (storage-safety: `pvc/redis-data` is a Longhorn dynamic PV with reclaim `Delete`, so deleting that PVC would
+destroy it; do not), and it restores the file the section 2 g proof already loaded successfully.
 
-**ORDER MATTERS (race): suspend the HelmRelease and scale to 0 BEFORE pushing the revert.** If the revert reconciles first, Flux starts an
-8.10.1 pod against a v17 dump/AOF that crash-loops while holding the RWO volume. So: steps 1 (suspend + scale 0), THEN the git revert
-push above, THEN steps 2-4. The revert commit is still made and pushed (git must end up on 8.10.1); the suspended release simply does
-not act on it until step 4 resumes it.
+**FIRST ACTION on any failed durable leg: `flux suspend helmrelease`** (step 1 below), before reading logs or touching anything else. Both
+HelmReleases carry `upgrade.remediation.retries: 3` (verified live 2026-11-30): if the 8.12 pod loads its data but fails readiness,
+helm-controller auto-rolls back to 8.10.1 over a file 8.12 may already have saved as v17, which crash-loops while holding the RWO volume.
+
+**ORDER MATTERS (two races).** (1) Suspend the HelmRelease and scale to 0 BEFORE pushing the revert: if the revert reconciles first, Flux
+starts an 8.10.1 pod against a v17 dump/AOF. (2) While the HelmRelease is suspended the live Deployment still carries the 8.12.0 pod spec:
+**the 8.12 spec must never run again against restored data.** Scaling to 1 before the revert has applied would start an 8.12 pod on the
+freshly restored v15 data, and its SIGTERM save (when the revert applies) would rewrite it as v17. So: restore the data, delete the
+restore pod, `flux resume` the HelmRelease, poll until the Deployment's pod spec image IS the 8.10.1 image while replicas is still 0, and
+only then scale to 1. The revert commit is still made and pushed (git must end up on 8.10.1); the suspended release does not act on it until
+step 4 resumes it.
 
 Substitution table (the commands below are written for tube-archivist-redis; for databases/redis use the right-hand column):
 
@@ -1057,12 +1146,12 @@ Substitution table (the commands below are written for tube-archivist-redis; for
 | HelmRelease / Deployment | `tube-archivist-redis` | `redis` |
 | pod label | `app.kubernetes.io/instance=tube-archivist-redis` | `app.kubernetes.io/instance=redis` |
 | claimName | `tube-archivist-redis-data` | `redis-data` |
-| restore step | 3a (RDB file) | 3b (AOF tar) |
+| restore step | 3a (RDB file), ALWAYS | 3b (AOF tar), per the conditions above |
 | PASS line | `dump.rdb` reads `REDIS0015` | `ls /data/appendonlydir` lists the manifest, base and incr files; base magic equals `$(cat "$BK/redis-aof-pre.tar.magic")` |
 
 ```bash
 BK="$HOME/.local/state/redis-fleet812-bk"
-# 1. stop the redis so the PVC is free, BEFORE the revert push (see ORDER above)
+# 1. FIRST: stop Helm from acting, then free the PVC, BEFORE the revert push (see ORDER above)
 flux suspend helmrelease -n download tube-archivist-redis                       # databases/redis: -n databases redis
 kubectl scale -n download deploy/tube-archivist-redis --replicas=0              # databases/redis: -n databases deploy/redis
 kubectl wait -n download --for=delete pod -l app.kubernetes.io/instance=tube-archivist-redis --timeout=180s   # databases/redis: -n databases ... instance=redis
@@ -1079,11 +1168,22 @@ kubectl exec -n download redis-restore -- sh -c 'ls -l /data; head -c 9 /data/du
 #     kubectl exec -n databases redis-restore -- sh -c 'ls -l /data/appendonlydir; head -c 9 /data/appendonlydir/*base.rdb; echo'
 #     PASS: appendonly.aof.manifest + base + incr listed; magic equals $(cat "$BK/redis-aof-pre.tar.magic"). (There is NO dump.rdb here:
 #     do not use the 3a PASS line for databases/redis.)
-# 4. remove the scratch pod, bring the redis back, un-suspend
+# 4. remove the scratch pod, un-suspend, WAIT FOR THE 8.10.1 SPEC WHILE REPLICAS IS STILL 0, and only then start a pod.
+#    The 8.12 spec must never run again against restored data.
 kubectl delete pod -n download redis-restore
-kubectl scale -n download deploy/tube-archivist-redis --replicas=1
-flux resume helmrelease -n download tube-archivist-redis
-wait_img download deploy/tube-archivist-redis redis:8.10.1-alpine                # databases/redis: wait_img databases deploy/redis ...
+flux resume helmrelease -n download tube-archivist-redis                        # databases/redis: -n databases redis
+WANT=redis:8.10.1-alpine; GOT=; REP=
+for i in $(seq 1 60); do
+  GOT=$(kubectl get deploy -n download tube-archivist-redis -o jsonpath='{.spec.template.spec.containers[0].image}')   # databases/redis: -n databases deploy redis
+  REP=$(kubectl get deploy -n download tube-archivist-redis -o jsonpath='{.spec.replicas}')
+  [ "$GOT" = "$WANT" ] && break
+  [ "${REP:-0}" != 0 ] && { echo "REPLICAS_NOT_ZERO_BEFORE_SPEC_REVERTED (replicas=$REP spec=$GOT): scale to 0 NOW and restore again"; break; }
+  sleep 10
+done
+if [ "$GOT" = "$WANT" ]; then
+  [ "${REP:-0}" = 0 ] && kubectl scale -n download deploy/tube-archivist-redis --replicas=1                              # only if still 0
+  wait_img download deploy/tube-archivist-redis redis:8.10.1-alpine                # databases/redis: wait_img databases deploy/redis ...
+else echo "SPEC_NOT_REVERTED (spec=$GOT): do NOT scale up; check the revert push and the HelmRelease"; fi
 ```
 Then the leg gate again: leg 5 `TA_STATE_RESTORED` evaluates against the BACKUP's sentinel/dbsize (`$BK/ta-pre.rdb.sentinel`, `.dbsize`),
 leg 1 `AOF_STATE_RESTORED` likewise. Data written after the backup (celery task keys; for databases/redis nothing, it holds no consumer
