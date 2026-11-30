@@ -419,7 +419,7 @@ pre_gate() {     # pre_gate <name> <command...>: clears proof.pre-<name>, runs t
   "$@" && proof_mark "pre-$n" - && echo "PRE_OK_$n"
 }
 leg_valid() {    # the ONLY accepted leg ids. `LEG` is local to leg_run, so a bare `leg_push` in a fresh shell has none: refuse instead of running generic gates
-  case "$1" in 1|2|3|4|5|6|7|8|9|1b|5b) return 0;; *) echo "LEG_REFUSED_UNKNOWN_LEG [$1] (valid: 1-9, 1b, 5b; re-run as: LEG=<n> leg_push)"; return 1;; esac
+  case "$1" in 1|2|3|4|5|6|7|8|9|1b|5b) return 0;; *) echo "LEG_REFUSED_UNKNOWN_LEG [$1] (valid: 1-9, 1b, 5b; re-run as: LEG=N leg_push)"; return 1;; esac
 }
 pr590_ok() {     # Renovate PR #590 "update redis to v8.12.0" edits all nine files this plan edits (one line each). MERGED = it bypasses the backup, the forward-load
                  # proof and retries 0 on the two durable instances, breaks every sed here (they match 8.10.x) and makes leg_push's rebase conflict. OPEN/CLOSED pass.
@@ -528,7 +528,7 @@ kx download tube-archivist-redis sh -c 'redis-cli info persistence | grep -E "^(
 T0=$(date -u +%s); echo "$T0" > /tmp/redis-fleet812-T0; echo "T0=$T0"
 BASE=/tmp/redis-fleet812-consumers-$T0.txt
 #   In every later call:  T0=$(cat /tmp/redis-fleet812-T0); BASE=/tmp/redis-fleet812-consumers-$T0.txt
-#   and re-define the helpers (proof_clear, proof_mark, proof_fresh, proof_matches, pre_gate, cons_snap, wait_img, v_floor, v_rt, v_cons, v_fleet, leg_gate, leg_commit, leg_push, leg_run and the legN_edit/leg7_post functions, drain_gate and the helpers it calls, rdb_backup, aof_backup, fwd_proof, g1_run..g4_run, ready_for_legs, retries_restore, pin_of, rec_pin, pin_cached, leg5_pin, g1_run, bull_counts, celery_depth, nc_occ_procs, check_b, leg_valid, pr590_ok),
+#   and re-define the helpers (proof_clear, proof_mark, proof_fresh, proof_matches, pre_gate, cons_snap, wait_img, v_floor, v_rt, v_cons, v_fleet, leg_gate, leg_commit, leg_push, leg_run and the legN_edit/leg7_post functions, drain_gate and the helpers it calls, rdb_backup, aof_backup, fwd_proof, g1_run..g4_run, ready_for_legs, retries_restore, pin_of, rec_pin, pin_cached, index_unchanged, pre_binary_ok, magic_le15, hr_ready, durable_img, durable_live, leg5_pin, g1_run, bull_counts, celery_depth, nc_occ_procs, check_b, leg_valid, pr590_ok),
 #   `umask 077`, and BK="$HOME/.local/state/redis-fleet812-bk" (mode 700; backups chmod 600).
 cons_snap() {   # prints: ns/pod restartCount startTime, one line per consumer pod
   for x in databases/superset-worker databases/superset-celerybeat download/tube-archivist media/immich-server \
@@ -546,7 +546,7 @@ for p in json.load(sys.stdin)["items"]:
 proof_clear pre-f2
 cons_snap > "$BASE"; cat "$BASE"
 if [ "$(wc -l < "$BASE" | tr -d ' ')" -ge 8 ] && proof_mark pre-f2 -; then echo BASELINE_OK; else proof_clear pre-f2; echo BASELINE_INCOMPLETE; fi
-#    >= 8 lines (one per consumer Deployment) then BASELINE_OK (marker). An empty baseline would make v_cons pass unchecked: BASELINE_INCOMPLETE = STOP, and
+#    >= 8 lines (one per consumer Deployment; cons_snap returns exactly 8 today, so this floor is INTENTIONAL: one missing pod blocks the window, extra Running pods only add lines) then BASELINE_OK (marker). An empty baseline would make v_cons pass unchecked: BASELINE_INCOMPLETE = STOP, and
 #    every leg REFUSES (LEG_REFUSED_MISSING_pre-f2) until this block is re-run and passes.
 #    sure-worker and open-webui-0 are deliberately NOT in the set (restarted on purpose / asserted by their own leg gates).
 
@@ -568,10 +568,12 @@ pin_of() {       # pin_of <ns> <deploy>: prints sha256:<64 hex> of the single ru
 }
 rec_pin() {
   local A B
-  rm -f "$BK/redis-8.10.1.digest"
+  rm -f "$BK/redis-8.10.1.digest"; proof_clear pin
   A=$(pin_of databases redis) && B=$(pin_of download tube-archivist-redis) || { echo PIN_FAIL_STOP; return 1; }
   [ "$A" = "$B" ] || { echo "PIN_SPLIT_STOP databases=$A download=$B"; return 1; }
-  printf '%s\n' "$A" > "$BK/redis-8.10.1.digest" && echo "PIN_RECORDED $A" && pin_cached "$A"
+  printf '%s\n' "$A" > "$BK/redis-8.10.1.digest" && echo "PIN_RECORDED $A" || return 1
+  # a failed cache check DELETES the digest file and writes no proof.pin: leg_gate (legs 1 and 5) requires BOTH, so a print-only PIN_NOT_CACHED_STOP cannot be walked past
+  pin_cached "$A" && proof_mark pin - || { rm -f "$BK/redis-8.10.1.digest"; proof_clear pin; return 1; }
 }
 pin_cached() {   # pin_cached <sha256:digest>: EVERY node must hold the rollback image locally. Hub no longer serves it under the tag, and B2's restore pod lands on whichever
                  # node Longhorn attaches the volume to; an uncached node = RESTORE_POD_NOT_READY_STOP with the release suspended and scaled to 0. Fails closed on empty listings.
@@ -595,11 +597,20 @@ that copy into a SCRATCH redis started inside the same pod on port 6390/6391 (po
 scratch server is the pre-change 8.10.1 binary, i.e. exactly the binary a rollback would start) and reads the data back,
 (5) only on a match renames `.new` to the final file. Output must be exactly `RESTORE_PROOF_OK`; anything else leaves the
 previous good file in place and is a STOP for that leg. Run by the plan author against a local redis on 2026-11-30 (RDB v14
-dump and an AOF directory restored into scratch servers: dbsize, `ta:cookie` and sentinel all read back). NOT re-run in review round 6: residual risk, not a verification.
+dump and an AOF directory restored into scratch servers: dbsize, `ta:cookie` and sentinel all read back). NOT re-run live (round 7 verified only the seds): residual risk, not a verification.
 
 ```bash
+pre_binary_ok() {   # pre_binary_ok <ns> <deploy>: the LIVE pod is still the 8.10.1 server. A backup taken from an 8.12 server holds v17 data an 8.10.1 rollback cannot load.
+  kx $1 $2 redis-cli info server 2>/dev/null | tr -d '\r' | grep -qx 'redis_version:8.10.1' || { echo "BACKUP_REFUSED_LIVE_NOT_8_10_1 $1/$2 (re-pasting a backup step after the swap would overwrite the only rollback file)"; return 1; }
+}
+magic_le15() {      # magic_le15 <9-char magic>: REDIS00NN with NN <= 15 (the 8.10.1 server writes RDB v12-v15; 0017 is the 8.12 format)
+  local v n=${1#REDIS}
+  case "$n" in [0-9][0-9][0-9][0-9]) ;; *) return 1;; esac
+  v=$(printf '%s' "$n" | sed 's/^0*//'); [ "${v:-0}" -le 15 ]
+}
 rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (tube-archivist-redis: key ta:cookie)
   local ns=$1 d=$2 out=$3 key=$4 S PRE POST RSZ LSZ RES SD SK SS LO HI
+  pre_binary_ok $ns $d || return 1        # BEFORE any marker is cleared or any file is written: a refused re-paste leaves the good backup and its markers intact
   proof_clear g2; proof_clear g4rdb       # a new backup invalidates BOTH the old restore proof and any forward-load proof of the old file
   S=$(date -u +%s)
   kx $ns $d redis-cli set __fleet812_sentinel "$S" >/dev/null || { echo BACKUP_FAIL_SENTINEL; return 1; }
@@ -611,6 +622,7 @@ rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (
   LSZ=$(wc -c < "$out.new" | tr -d ' ')
   echo "sentinel=$S dbsize=$PRE remote=$RSZ local=$LSZ magic=$(head -c 9 "$out.new")"
   [ -n "$RSZ" ] && [ "$RSZ" = "$LSZ" ] && [ "$LSZ" -gt 0 ] || { echo BACKUP_FAIL_COPY; return 1; }
+  magic_le15 "$(head -c 9 "$out.new")" || { echo "BACKUP_FAIL_MAGIC_TOO_NEW [$(head -c 9 "$out.new")]: not an 8.10.1-loadable dump; the old good file is untouched"; rm -f "$out.new"; return 1; }
   kxi $ns $d sh -c 'rm -rf /tmp/fleet812-proof; mkdir -p /tmp/fleet812-proof; cat > /tmp/fleet812-proof/pre.rdb' < "$out.new"
   RES=$(kx $ns $d sh -c 'redis-server --port 6390 --dir /tmp/fleet812-proof --dbfilename pre.rdb --save "" --appendonly no --daemonize yes >/dev/null; for i in $(seq 1 30); do [ "$(redis-cli -p 6390 info persistence | grep -c "^loading:0")" = 1 ] && break; sleep 1; done; echo "dbsize=$(redis-cli -p 6390 dbsize) key=$(redis-cli -p 6390 exists '"$key"') sentinel=$(redis-cli -p 6390 get __fleet812_sentinel)"; redis-cli -p 6390 shutdown nosave >/dev/null 2>&1; rm -rf /tmp/fleet812-proof /tmp/fleet812-pre.rdb' | tr -d '\r')
   POST=$(kx $ns $d redis-cli dbsize | tr -d ' \r')
@@ -627,12 +639,14 @@ rdb_backup() {   # rdb_backup <ns> <deploy> <final-file> <must-exist-key>      (
 }
 aof_backup() {   # aof_backup <ns> <deploy> <final-tar>        (databases/redis)
   local ns=$1 d=$2 out=$3 S PRE RES MAGIC
+  pre_binary_ok $ns $d || return 1        # BEFORE any marker is cleared or any file is written
   proof_clear g3; proof_clear g4aof
   S=$(date -u +%s)
   kx $ns $d redis-cli set __fleet812_sentinel "$S" >/dev/null || { echo BACKUP_FAIL_SENTINEL; return 1; }
   sleep 3                                             # appendfsync everysec: let the sentinel reach the incr file
   PRE=$(kx $ns $d redis-cli dbsize | tr -d ' \r')
   MAGIC=$(kx $ns $d sh -c 'head -c 9 /data/appendonlydir/*base.rdb' | tr -d '\r')
+  [ -n "$MAGIC" ] && [ "$(printf '%s\n' "$MAGIC" | grep -c .)" = 1 ] && magic_le15 "$MAGIC" || { echo "BACKUP_FAIL_BASE_MAGIC [$MAGIC]: not exactly one base file at v<=15"; return 1; }   # the .magic sidecar is only ever written from a verified-old base
   kubectl exec -n $ns deploy/$d -- tar -cf - -C /data appendonlydir > "$out.new"
   echo "sentinel=$S dbsize=$PRE base_magic=$MAGIC tar_entries=$(tar -tf "$out.new" | wc -l | tr -d ' ')"
   tar -tf "$out.new" | grep -q 'appendonly.aof.manifest' || { echo BACKUP_FAIL_TAR; return 1; }
@@ -798,7 +812,8 @@ drain_gate() {   # drain_gate <leg 1-9>: prints what it read; returns 1 (= WAIT)
        [ "$(kx office paperless-redis redis-cli zcard unacked_index | tr -d ' \r')" = 0 ] || { echo "paperless: unacked_index non-zero or unreadable"; bad=1; }
        kubectl exec -n office deploy/paperless-ngx -c paperless-ngx -- celery --app paperless inspect active 2>&1 | tail -5 | grep -q -- '- empty -' || { echo "paperless: inspect active not empty"; bad=1; };;
     9) o=$(nc_occ_procs); [ "$o" = "occ_procs=0" ] || bad=1
-       kubectl get jobs -n office -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}' | grep -q nextcloud && { echo "nextcloud: a Job is active"; bad=1; };;
+       c=$(kubectl get jobs -n office -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}') || { echo "nextcloud: kubectl get jobs failed (fail closed)"; bad=1; }
+       printf '%s\n' "$c" | grep -q nextcloud && { echo "nextcloud: a Job is active"; bad=1; };;
     1|4|1b|5b) o="no drain gate for this step (no consumer state, an ephemeral pubsub store, or a config-only follow-up)";;
     *) echo "DRAIN_REFUSED_UNKNOWN_LEG [$leg]"; return 1;;
   esac
@@ -852,6 +867,13 @@ cd /Users/mu/code/cberg-home-nextgen
 # (a paperless consume task, an immich BullMQ job or a sure cron job can start in that gap and is then dropped). leg_commit is LOCAL
 # and harmless; leg_push re-runs the leg's drain_gate (section 2 h) right before the push and refuses (WAIT) on anything non-zero.
 # Residual gap: the seconds between push and webhook apply, which no pre-push check can close.
+index_unchanged() {   # the registry index for the 8.12.0 tag equals the one section 2 b recorded and fwd_proof proved. Fails closed (empty = refuse).
+  local TOKEN NOW GI
+  GI=$(cat /tmp/redis-fleet812-index 2>/dev/null); [ -n "$GI" ] || { echo "LEG_REFUSED_NO_PROVEN_INDEX (section 2 b not run in this window)"; return 1; }
+  TOKEN=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/redis:pull" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])' 2>/dev/null)
+  NOW=$(curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://registry-1.docker.io/v2/library/redis/manifests/8.12.0-alpine | grep -i '^docker-content-digest' | tr -d '\r' | awk '{print $2}')
+  [ -n "$NOW" ] && [ "$NOW" = "$GI" ] || { echo "LEG_REFUSED_INDEX_MOVED_SINCE_PROOF now=[$NOW] proven=[$GI] (re-run section 2 b and fwd_proof)"; return 1; }
+}
 leg_gate() {     # leg_gate <leg>: prints LEG_REFUSED_<reason> and returns 1 unless EVERY proof this leg depends on has a fresh, matching marker.
                  # A follow-up commit ("1b"/"5b", retries_restore) is config-only and exempt from this check (it has its own marker test).
   local leg=$1 n
@@ -863,7 +885,9 @@ leg_gate() {     # leg_gate <leg>: prints LEG_REFUSED_<reason> and returns 1 unl
   case "$leg" in 1) ;; *) proof_fresh leg1-gate || return 1;; esac
   case "$leg" in 6|7|8|9) proof_fresh leg5-gate || return 1;; esac
   case "$leg" in
-    1|5) grep -Eq '^sha256:[0-9a-f]{64}$' "$BK/redis-8.10.1.digest" 2>/dev/null || { echo LEG_REFUSED_NO_ROLLBACK_PIN_DIGEST; return 1; };; esac
+    1|5) grep -Eq '^sha256:[0-9a-f]{64}$' "$BK/redis-8.10.1.digest" 2>/dev/null || { echo LEG_REFUSED_NO_ROLLBACK_PIN_DIGEST; return 1; }
+         proof_fresh pin || return 1                    # rec_pin wrote it only after pin_cached passed on EVERY node
+         index_unchanged || return 1;; esac             # the tag still resolves to the index fwd_proof proved (a re-push after the proof would run untested bytes)
   case "$leg" in
     1) proof_fresh g3 && proof_matches g3 "$BK/redis-aof-pre.tar" && proof_fresh g4aof && proof_matches g4aof "$BK/redis-aof-pre.tar" || return 1;;
     5) proof_fresh g2 && proof_matches g2 "$BK/ta-pre.rdb" && proof_fresh g4rdb && proof_matches g4rdb "$BK/ta-pre.rdb" || return 1;;
@@ -885,10 +909,10 @@ leg_commit() {   # LOCAL commit only. needs LEG, FILE, SUBJ set; message file un
 }
 leg_push() {     # needs LEG (and LEG_MSG from leg_commit). Re-run the leg's drain gate AFTER the commit and the rebase, immediately before the push.
                  # LEG is `local` to leg_run: after LEG<N>_NOT_PUSHED the shell has none, so a bare `leg_push` REFUSES; run `LEG=<n> leg_push`.
-  leg_valid "$LEG" || { echo "LEG_UNSET_REFUSED: nothing pushed; the commit stays LOCAL (run: LEG=<n> leg_push)"; return 1; }
+  leg_valid "$LEG" || { echo "LEG_UNSET_REFUSED: nothing pushed; the commit stays LOCAL (run: LEG=N leg_push)"; return 1; }
   git pull --rebase --autostash -q origin main || { echo PULL_REBASE_FAILED; return 1; }
   leg_gate "$LEG" || { echo "PUSH_REFUSED (LEG_REFUSED_* above): the commit stays LOCAL"; return 1; }
-  drain_gate "$LEG" || { echo "WAIT: NOT pushed; the commit stays LOCAL. Re-run `LEG=<n> leg_push` (LEG is not visible outside leg_run) when the gate reads DRAIN_OK. To abandon: confirm 'git log -1 --format=%s' is YOUR subject, then git reset --soft HEAD~1 and git restore --source=HEAD --staged --worktree -- \"\$FILE\"."; return 1; }
+  drain_gate "$LEG" || { echo "WAIT: NOT pushed; the commit stays LOCAL. Re-run: LEG=N leg_push (replace N with the leg id; LEG is not visible outside leg_run) when the gate reads DRAIN_OK. To abandon: confirm 'git log -1 --format=%s' is YOUR subject, then git reset --soft HEAD~1 and git restore --source=HEAD --staged --worktree -- \"\$FILE\"."; return 1; }
   git push -q origin main && rm -f "$LEG_MSG"
 }
 leg_run() {      # leg_run <leg> <ns> <deploy/obj> <want image> <edit-fn>; needs FILE and SUBJ. ONE function = one chain: every step `return 1`s, so nothing
@@ -899,7 +923,7 @@ leg_run() {      # leg_run <leg> <ns> <deploy/obj> <want image> <edit-fn>; needs
   [ -z "$(git status --porcelain -- "$FILE")" ] || { echo "LEG${LEG}_NOT_APPLIED (LEG_REFUSED_FILE_DIRTY: $FILE already has uncommitted changes; not mine to commit)"; return 1; }
   { "$edit" && [ -n "$(git status --porcelain -- "$FILE")" ]; } || { echo "LEG${LEG}_NOT_APPLIED (edit did not apply cleanly; inspect git diff -- $FILE, undo with git restore -- $FILE)"; return 1; }
   leg_commit || { echo "LEG${LEG}_NOT_APPLIED (commit refused or failed; nothing pushed)"; return 1; }
-  leg_push || { echo "LEG${LEG}_NOT_PUSHED (local commit stays; re-run `LEG=${LEG} leg_push` alone, then wait_img)"; return 1; }
+  leg_push || { echo "LEG${LEG}_NOT_PUSHED (local commit stays; re-run: LEG=${LEG} leg_push (alone), then wait_img)"; return 1; }
   wait_img "$ns" "$obj" "$want" || { echo "LEG${LEG}_PUSHED_NOT_ROLLED (pushed; the rollout did not reach $want)"; return 1; }
   echo "LEG${LEG}_APPLIED"
 }
@@ -915,7 +939,12 @@ wait_img() {   # wait_img <ns> deploy/<name> <expected spec image>   (zsh-safe: 
 ```
 
 Tag edits were dry-run by the plan author on scratch copies of every target file on macOS (BSD sed), 2026-11-30; the diff lines shown are that
-output. NOT re-run in review round 6: residual risk, not a verification. (`rollout status` alone can green-light the old generation; the section 4 floor reads the live pod's image.)
+output. Round 7 reviewer re-ran all nine seds and the two retries 3->0->3 round trips plus the B1 hand-merge path on BSD sed copies of the real files: every result matched the diffs shown. The g2/g3 proofs below still need a live run. (`rollout status` alone can green-light the old generation; the section 4 floor reads the live pod's image.)
+
+**Plan lint (run before every review round; a clean result is empty output; trailing comments are stripped, a backtick in a comment is harmless).** A backtick inside a double-quoted string EXECUTES in `echo`, and neither `bash -n` nor `zsh -n` sees it (round 7 found two):
+```bash
+awk '/^\140\140\140bash/{b=1;next} /^\140\140\140/{b=0} b && !/^[[:space:]]*#/ {sub(/[[:space:]]#.*/,""); print NR": "$0}' runbooks/maintenance/plans/redis-fleet-8.12.0.md | grep "$(printf '\140')"     # PASS: no output
+```
 
 ### Leg 1: databases/redis (canary, AOF-durable, no consumers)
 
@@ -1043,6 +1072,7 @@ revert-in-progress state is ever left in the shared worktree.
 retries_restore() {   # retries_restore <1|5> <file> <label>   (explicit arguments: never a path list in a zsh scalar)
   local LEG=${1}b FILE=$2 SUBJ="chore(redis): $3 restore upgrade.remediation.retries 3 (plan redis-fleet-8.12.0 follow-up $1)"
   [ -s "$BK/proof.leg$1-gate.ok" ] || { echo "RETRIES_RESTORE_REFUSED_NO_LEG_GATE_MARKER (run section 4 leg $1 until its STATE_RESTORED line)"; return 1; }
+  durable_live "${3%/*}" "${3#*/}" || { echo "RETRIES_RESTORE_REFUSED_NOT_LIVE_8_12 (the pod must run the proven 8.12.0 digest and the HelmRelease must be Ready: restoring retries 3 over a pending or failed upgrade re-opens the Helm rollback)"; return 1; }
   [ "$(grep -cE '^[[:space:]]*tag:[[:space:]]*8\.12\.0-alpine$' "$FILE")" = 1 ] || { echo "RETRIES_RESTORE_REFUSED_TAG_NOT_8_12_0 (a rolled-back file must keep retries 0)"; return 1; }
   [ -z "$(git status --porcelain -- "$FILE")" ] || { echo "RETRIES_RESTORE_REFUSED_FILE_DIRTY"; return 1; }
   sed -i '' '/^  upgrade:/,/^  values:/ s/^\([[:space:]]*retries:[[:space:]]*\)0$/\13/' "$FILE" &&
@@ -1169,6 +1199,17 @@ print("FLOOR_OK" if ok else "FLOOR_FAIL"); sys.exit(0 if ok else 1)' \
 }
 # PASS: "PODS 1 ['docker.io/library/redis:8.12.0-alpine']", FLOOR_OK, "redis_version:8.12.0".
 # FAILS as PODS 2 (old pod still serving), an 8.10.x status image, or redis_version:8.10.x.
+hr_ready() { [ "$(kubectl get helmrelease -n $1 $2 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+durable_img() {   # durable_img <ns> <deploy>: the running pod's imageID is the digest section 2 b / fwd_proof proved (index or amd64). Prints what it read.
+  local ns=$1 d=$2 sel id GI
+  sel=$(kubectl get deploy -n $ns $d -o json | python3 -c 'import sys,json; print(",".join(f"{k}={v}" for k,v in json.load(sys.stdin)["spec"]["selector"]["matchLabels"].items()))') || return 1
+  id=$(kubectl get pod -n $ns -l "$sel" -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'); GI=$(cat /tmp/redis-fleet812-index 2>/dev/null)
+  echo "imageID=$id"
+  [ -n "$id" ] && { case "$id" in *"$WANT_INDEX"|*"$WANT_AMD64") return 0;; esac; [ -n "$GI" ] && case "$id" in *"$GI") return 0;; esac; return 1; }
+}
+durable_live() {  # durable_live <ns> <deploy>: the 8.12 pod is the ONLY Running pod (v_floor), runs the proven digest, and the HelmRelease is Ready. A pre-swap or failed-upgrade state fails all of it.
+  v_floor $1 $2 >/dev/null && durable_img $1 $2 && hr_ready $1 $2
+}
 v_rt() { kx $1 $2 sh -c 'redis-cli -n 15 set __plan_verify ok EX 60 >/dev/null; redis-cli -n 15 get __plan_verify; redis-cli -n 15 del __plan_verify >/dev/null'; }
 # Round trip (scratch db 15, 60 s TTL). FAILS as (nil) / NOAUTH / connection refused instead of `ok`.
 # superset, paperless and nextcloud carry REDISCLI_AUTH in the container env, so the same command authenticates there.
@@ -1188,7 +1229,7 @@ kx databases redis sh -c 'redis-cli info persistence | grep -E "^(aof_enabled|lo
 GOT=$(kx databases redis redis-cli get __fleet812_sentinel | tr -d '\r'); DB=$(kx databases redis redis-cli dbsize | tr -d ' \r')
 echo "sentinel want=$S got=$GOT dbsize want=$PRE got=$DB"
 proof_clear leg1-gate
-if [ -n "$S" ] && [ "$GOT" = "$S" ] && [ "$DB" = "$PRE" ] && proof_mark leg1-gate -; then echo AOF_STATE_RESTORED; else proof_clear leg1-gate; echo AOF_STATE_LOST; fi   # the marker is what retries_restore 1 requires
+if durable_live databases redis && [ -n "$S" ] && [ "$GOT" = "$S" ] && [ "$DB" = "$PRE" ] && proof_mark leg1-gate -; then echo AOF_STATE_RESTORED; else proof_clear leg1-gate; echo AOF_STATE_LOST; fi   # the marker is what retries_restore 1 requires
 RW=$(kx databases redis redis-cli info persistence | tr -d '\r' | sed -n 's/^aof_rewrites://p')
 [ "${RW:-x}" = 0 ] && echo AOF_NO_REWRITE_SINCE_START || echo "AOF_REWRITE_SEEN_OR_UNREAD aof_rewrites=${RW:-unread}: treat the base as REWRITTEN, section 5 leg 1 uses the tar"
 ```
@@ -1257,7 +1298,7 @@ POST=$(kx download tube-archivist-redis redis-cli dbsize | tr -d ' \r')
 kx download tube-archivist-redis sh -c 'redis-cli info persistence | grep -E "^(loading|rdb_last_bgsave_status):"; head -c 9 /data/dump.rdb; echo'
 echo "cookie=$C sentinel want=$S got=$GOT pre=$PRE post=$POST floor=$((PRE*7/10))"
 proof_clear leg5-gate
-if [ "$C" = 1 ] && [ -n "$S" ] && [ "$GOT" = "$S" ] && [ "$POST" -ge $((PRE*7/10)) ] && proof_mark leg5-gate -; then echo TA_STATE_RESTORED; else proof_clear leg5-gate; echo TA_STATE_LOST; fi   # the marker is what retries_restore 5 requires
+if durable_live download tube-archivist-redis && [ "$C" = 1 ] && [ -n "$S" ] && [ "$GOT" = "$S" ] && [ "$POST" -ge $((PRE*7/10)) ] && proof_mark leg5-gate -; then echo TA_STATE_RESTORED; else proof_clear leg5-gate; echo TA_STATE_LOST; fi   # the marker is what retries_restore 5 requires
 ```
 PASS: `TA_STATE_RESTORED` (cookie=1, sentinel equal, post >= 70% of pre), `loading:0`, `rdb_last_bgsave_status:ok`. A dump that did NOT
 load leaves ~3-6 fresh celery keys, no cookie and an empty sentinel, so the gate can fail on three independent counts. Record
@@ -1485,6 +1526,7 @@ SHORT=$(printf '%s' "$SHA" | cut -c1-8)
 [ "$CONFIRM" = "$SHORT" ] || { echo "A_PAUSED_REVIEW_STAT: read the stat above, then re-run with CONFIRM=$SHORT"; exit 1; }
 MSG=$(mktemp /tmp/redis-fleet812-revert.XXXXXX)
 printf 'revert: %s\n\n%s\n%s\n' "$S" "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" "Claude-Session: https://claude.ai/code/session_012bXdxrZGGHNy5e4RnF6seD" > "$MSG"
+git diff --cached --quiet || { echo "STAGED_PATHS_PRESENT_STOP (another session has staged paths in the shared index; a revert would sweep them in)"; exit 1; }
 git revert --no-commit "$SHA" || { echo "REVERT_CONFLICT_STOP: aborting the half-done revert"; git revert --abort; exit 1; }
 git commit --only "$FILE" -F "$MSG" || { echo REVERT_COMMIT_FAILED_STOP; exit 1; }
 [ "$(git log -1 --format=%s)" = "$(head -n 1 "$MSG")" ] || { echo SUBJECT_MISMATCH_STOP; exit 1; }     # a concurrent session swapped the message: do not push
@@ -1597,6 +1639,7 @@ else
   MSG=$(mktemp /tmp/redis-fleet812-revert.XXXXXX)
   printf 'revert: %s\n\n%s\n\n%s\n%s\n' "$S" "Restores the 8.10.1 tag; upgrade.remediation.retries stays 0 until a follow-up commit restores 3 (plan redis-fleet-8.12.0 section 5)." \
     "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" "Claude-Session: https://claude.ai/code/session_012bXdxrZGGHNy5e4RnF6seD" > "$MSG"
+  git diff --cached --quiet || { echo "STAGED_PATHS_PRESENT_STOP (another session has staged paths in the shared index)"; exit 1; }
   if ! git revert --no-commit "$SHA"; then
     # a retries_restore follow-up after the swap can make the revert conflict on the neighbouring retries lines: never leave a revert-in-progress state
     echo "REVERT_CONFLICT: aborting the revert, hand-merging the tag line only"
