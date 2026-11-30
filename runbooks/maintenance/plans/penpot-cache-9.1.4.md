@@ -77,6 +77,8 @@ premises:
 sops_refs:
   - docs/sops/application-update.md
 generated: "2026-11-27"
+needs_replan: "premise-fail: live-image-still-9.1.3: got 'valkey/valkey:9.2.1', want exactly 'valkey/valkey:9.1.3'; manifest-pin-still-9.1.3: got '0', want exactly '1'"
+needs_replan_since: "2026-11-30"
 ---
 
 # penpot-cache: valkey 9.1.3 -> 9.2.1 (re-planned in place from 9.1.4; plan_id kept)

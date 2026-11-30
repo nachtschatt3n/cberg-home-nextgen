@@ -218,6 +218,8 @@ premises:
     run: kubectl get deploy -n flux-system kustomize-controller -o jsonpath='{.spec.template.spec.containers[0].image}'
     expect_contains: "ghcr.io/fluxcd/kustomize-controller:v1.9."
 generated: "2026-09-28"
+review_refined: "2026-11-30"   # plan-refine: mechanical-only refresh, premises PASS (full review date unchanged)
+review_refined_base: "2026-11-06"
 ---
 
 # Helm drift detection: fix the SSA-rejected charts -> warn -> ignore rules -> enabled, cluster-wide
