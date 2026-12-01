@@ -63,6 +63,7 @@ Known first-party images and their source repos (extend as they are added):
 | `ghcr.io/nachtschatt3n/gas-price-monitor` | `nachtschatt3n/gas-price-monitor` |
 | `ghcr.io/nachtschatt3n/haarfabrik-extranet` | `nachtschatt3n/haarfabrik-extranet` |
 | `ghcr.io/nachtschatt3n/metaldyne-mini-erp` | `nachtschatt3n/metaldyne-mini-erp` |
+| `ghcr.io/nachtschatt3n/nextcloud-mcp-server` | `nachtschatt3n/nextcloud-mcp-server` (fork, branch `cberg`; upstream release + one calendar patch, see `CBERG.md` there) |
 | `ghcr.io/nachtschatt3n/oc8-backend` | `nachtschatt3n/oc8` |
 | `ghcr.io/nachtschatt3n/oc8-frontend` | `nachtschatt3n/oc8` |
 | `ghcr.io/nachtschatt3n/opencode-web-devcontainer` | `nachtschatt3n/opencode-web-devcontainer` |
@@ -292,6 +293,7 @@ HTTP health probe.**
 | pellet-price-monitor | pellet-price-monitor | S | scheduled-rebuild.yml | manual sha | MANUAL | no probes |
 | harness-home-server / -frontend | ha-ai-harrnes | V | scheduled-rebuild.yml | manual `0.5.4-alpha` | MANUAL | no probes |
 | ai-sre | ai-sre | V (was `weekly-<date>`, not selectable) | scheduled-rebuild.yml | manual `2.1.5` | MANUAL | security tooling with cluster credentials |
+| nextcloud-mcp-server | nextcloud-mcp-server (fork, branch `cberg`) | V-like: `<upstream>-fixN` from tag `cberg-<upstream>-fixN`; weekly rebuild `<upstream>-fixN-b<date>` + `weekly` | cberg-image.yml (push tag + schedule) | manual tag@digest | MANUAL | not Renovate-tracked; rebase onto each upstream release by hand, drop the patch once upstream issue #2023 is fixed (procedure: `runbooks/maintenance/plans/nextcloud-mcp-0.229.1.md` section 0) |
 | oc8-backend / -frontend | oc8 (fork) | S (rebuilds the newest `oc8home-*` tag) | scheduled-rebuild.yml | manual sha@digest | MANUAL | chart and images must describe the same commit |
 | opencode-web-devcontainer | opencode-web-devcontainer | S | scheduled-rebuild.yml | manual sha | MANUAL | live dev sessions; a roll kills them |
 | sweep-dashboard | this repo, `containers/sweep-dashboard` | S (7hex = last commit touching the dir) | `.github/workflows/sweep-dashboard.yaml` | manual sha (plain Deployment) | MANUAL | no Helm rollback gate |

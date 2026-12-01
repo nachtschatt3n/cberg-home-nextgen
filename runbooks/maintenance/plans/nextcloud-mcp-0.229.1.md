@@ -67,14 +67,7 @@ rollback_class: git-revert            # no PVC, no volumes, no DATABASE_URL/TOKE
 finding_refs: [F-80459b23, F-9af9baf7] # `finding list --grep nextcloud-mcp` 2026-12-01: F-9af9baf7 (version, "0.184.5 → 0.229.1"),
                                       # F-80459b23 (security_ref) and F-f02df447 (AR-029 accepted residual, not owned by a plan).
 review: null
-status: blocked                       # 2.7-B measured FAIL (2/4) on v0.229.1 on 2026-12-01, exactly as on 0.213.2 and 0.218.0, and the
-                                      # three predecessors carry `blocked`. A `draft` here would be vetted and scheduled into a window
-                                      # that must then stop at 2.7. Unblock when 2.7-B prints PASS on a target tag.
-                                      # Correction pass 2026-12-01: kept `blocked` ON PURPOSE (a draft would be vetted/scheduled and then STOP at 2.7-B;
-                                      # a blocked plan stays out of the window queue). Unblock = operator picks option B or D (1.7), or upstream fixes
-                                      # and the plan is retargeted + 2.7-B re-measured; machine-checkable upstream probe is in section 2.0.
-                                      # PENDING (outside this file, coordinator): flip 0.218.0 / 0.213.2 / 0.211.1 to `superseded` (+ superseded_by
-                                      # nextcloud-mcp-0.229.1) and re-point coredns-1.50.5 conflicts_with; see 1.6.
+status: superseded                    # RESOLVED 2026-12-01 by running our own build (section 0). The upstream 0.229.1 target below is historical.
 blocked_reason: "upstream bug: nextcloud-mcp _get_calendar_url double-decodes calendar names with a literal %; still present in v0.229.1 (calendar.py:671) and master 3f652d1c (2026-12-01). Stay on 0.184.5; upstream issue filed 2026-12-01: cbcoutinho/nextcloud-mcp-server#2023 (re-test when it is fixed; draft text in 1.7). The open security finding on the live image (F-80459b23) makes the stay-on-0.184.5 choice an operator decision, see 1.7."
 window: null                          # If ever unblocked: attended slot only (sat/sun), never nightly.
 premises:
@@ -142,6 +135,33 @@ sops_refs:
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-01"
 ---
+
+## 0. OUTCOME 2026-12-01: resolved with our own build (operator request "update and fix the bugs locally")
+
+Instead of waiting for upstream (issue cbcoutinho/nextcloud-mcp-server#2023, still open), we run
+**`ghcr.io/nachtschatt3n/nextcloud-mcp-server:0.233.0-fix1`**, digest-pinned in
+`kubernetes/apps/office/nextcloud-mcp/app/helmrelease.yaml`. It is built by CI in the fork
+`nachtschatt3n/nextcloud-mcp-server` (branch `cberg`, tag `cberg-0.233.0-fix1`, workflow `cberg image`):
+upstream `v0.233.0` + one patch (drop the second `unquote()` in `CalendarClient._get_calendar_url`) + regression
+tests + CI workflow + `CBERG.md`. The upstream Dockerfile builds unchanged.
+
+Measured on live after the roll (same harness as section 2.4/4.x): per-calendar event counts `[3, 0, 200, 0]` ==
+the 0.184.5 baseline (0.231.0 upstream gave `[3, 0, 0, 0]`), `get_upcoming_events` 200, gate 2.7-B `PASS 4/4`,
+address books 4 -> 4 and the percent-URI book readable (4.18), mail 4.17 PASS, Talk token set equal, root listing equal,
+contacts has_photo and no inline photos, 0 ERROR/Traceback in the start log, initialize returns `2025-06-18 0.233.0`.
+Tool count is 147 (96 + 51), not 141: 0.230..0.233 add the six document-viewer tools (`open_document`, `preview_changes`,
+`apply_changes`, `detect_personal_data`, `read_document_bytes`, `read_document_chunks`), which DO register without vector sync.
+The 'Feiertage in Hessen' calendar reading 0 is genuine: it holds 12 events, all dated 2006-2007 (outside the 2015-2030 test window);
+a 2006-2008 window returns 12.
+
+**Re-basing when upstream moves** (the fork patch is the only thing we carry):
+1. `cd ~/code/nextcloud-mcp-server && git fetch upstream --tags`; check whether the fix landed
+   (`grep -n 'unquote(calendar_name)' packages/nextcloud-client/src/nextcloud_client/calendar.py` on the new tag).
+2. Fix landed: stop carrying it; point the HelmRelease back at `ghcr.io/cbcoutinho/nextcloud-mcp-server:<tag>` (Renovate then tracks it again).
+   Not landed: `git rebase --onto vNEW vOLD cberg`, run `uv run pytest tests/unit/client`, tag `cberg-NEW-fix1`, push the tag (CI publishes),
+   read the new image digest from the run, bump tag@digest in the HelmRelease, and re-run 2.4/2.7-B/4.x of this file against it.
+3. Renovate does NOT track the fork image: silence does not mean up to date. The weekly `-b<date>` rebuild keeps the OS layer fresh
+   (self-built-image SOP). Rollback: revert the HelmRelease commit to the upstream `0.184.5` tag.
 
 ## 1. Summary & why held
 
