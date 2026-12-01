@@ -59,7 +59,9 @@ spec:
                 memory: 16Mi
               limits:
                 cpu: 100m
-                memory: 64Mi
+                # 64Mi -> 128Mi 2026-12-01: OOMKilled 3x in 28 days at 64Mi (steady state ~22Mi,
+                # nginx worker + cache bursts); F-886f5cd9.
+                memory: 128Mi
     defaultPodOptions:
       imagePullSecrets:
         - name: ghcr-rainbow-rescue
