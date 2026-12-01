@@ -243,6 +243,8 @@ sops_refs:
 generated: "2026-11-14"
 replanned: "2026-12-01"           # needs_replan cleared: premise talos-roll-has-happened is the policy gate (Talos roll not yet run, kept
                                   # as the sequencing premise); the real drift was PR #501 closed and the target moving 93.3.0 -> 94.3.0.
+needs_replan: "premise-fail: talos-roll-has-happened: got '0', want exactly '3'"
+needs_replan_since: "2026-12-01"
 ---
 
 # kube-prometheus-stack: chart 92.22.0 -> 94.3.0 (operator 0.94.2 -> 0.95.2, Alertmanager 0.34.2 -> 0.35.1, node-exporter 1.12.1 -> 1.13.1, CRD schema update)

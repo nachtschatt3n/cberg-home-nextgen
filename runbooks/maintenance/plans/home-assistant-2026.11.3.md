@@ -65,6 +65,8 @@ premises:
     run: >-
       kubectl get volume home-assistant-config -n storage -o jsonpath='{.status.robustness}'
     expect_exact: "healthy"
+needs_replan: "premise-fail: live-2026-11-2-recreate: got 'ghcr.io/home-assistant/home-assistant:2026.11.3 Recreate', want exactly 'ghcr.io/home; git-pins-twice: got '0', want exactly '2'"
+needs_replan_since: "2026-12-01"
 ---
 
 # home-assistant 2026.11.2 -> 2026.11.3
