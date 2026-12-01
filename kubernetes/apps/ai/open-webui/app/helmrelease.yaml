@@ -201,6 +201,9 @@ spec:
     # goes in a SOPS secret like we did for openclaw). Note: extraEnvVars take
     # precedence over extraEnvFrom, so the AUDIO_TTS_OPENAI_* keys must NOT be
     # duplicated above.
+    # WEBUI_SECRET_KEY (JWT/session signing) also comes from this secret. Without
+    # it the app generates a key into the container filesystem on every start and
+    # logs everyone out on each restart.
     extraEnvFrom:
       - secretRef:
           name: open-webui-tts-secret
