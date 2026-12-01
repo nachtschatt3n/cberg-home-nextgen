@@ -11,7 +11,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: oc8-db-init-v1a
+  name: oc8-db-init-v1b  # pgvector digest re-pin only (PR #463, 2026-12-01); rename forces recreate (Job spec immutable)
   namespace: databases
   labels:
     app.kubernetes.io/name: oc8-db

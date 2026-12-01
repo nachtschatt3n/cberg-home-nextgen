@@ -83,7 +83,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: sweep-history-init-v9a  # v9->v9a: pgvector 0.8.7 image only. Rename forces recreate (Job spec immutable).
+  name: sweep-history-init-v9b  # pgvector digest re-pin only (PR #463, 2026-12-01); rename forces recreate (Job spec immutable)
   namespace: databases
   labels:
     app.kubernetes.io/name: sweep-history
