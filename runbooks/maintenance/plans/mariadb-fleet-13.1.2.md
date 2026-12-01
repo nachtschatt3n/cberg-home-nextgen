@@ -48,7 +48,7 @@ backup_gate: "per-leg logical dump taken in-window with --default-character-set=
 finding_refs: [F-8b45a23d, F-c537e5d5, F-300aef18, F-08042915, F-ce55f7fd]   # F-8b45a23d security (13.0.2 image); F-c537e5d5 paperless-db 13.0.2->13.1.2; F-300aef18 / F-08042915 / F-ce55f7fd = db-dump-paperless-db / -nextcloud-mariadb / -mariadb client images. Listed via policy-cli finding list --grep mariadb on 2026-12-01.
 review: ready-for-go@2026-12-01   # plan-reviewer 2026-12-01 (independent reviewer, premises re-run live)
 status: vetted
-window: null
+window: "now:2026-12-01"   # ON-DEMAND NOW run 2026-12-01 (run-now.py stamp; was None)
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/mariadb-major-upgrade.md
