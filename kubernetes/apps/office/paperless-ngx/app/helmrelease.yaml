@@ -76,6 +76,12 @@ spec:
             name: paperless-ngx-secret
             key: PAPERLESS_KEY
       PAPERLESS_URL: "https://paperless.${SECRET_DOMAIN}"
+      # With PAPERLESS_URL set, Django ALLOWED_HOSTS is ONLY the public host
+      # (+ localhost), so in-cluster callers (OpenClaw's paperless skill, the
+      # health-check) got HTTP 400 DisallowedHost. A leading dot allows the
+      # in-cluster service names of any namespace (Host header only; the public
+      # host is appended automatically from PAPERLESS_URL).
+      PAPERLESS_ALLOWED_HOSTS: ".svc.cluster.local,.svc,paperless-ngx"
       PAPERLESS_CONSUMER_DELETE_DUPLICATES: true
       PAPERLESS_CONSUMER_RECURSIVE: true
       PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: true
