@@ -86,6 +86,8 @@ premises:
     why: "Section 1.2b: the 3.10.2 CORS change is harmless only because RI_CORS_ORIGIN is unset (same-origin UI). If someone sets it, re-read 1.2b."
     run: "git show HEAD:kubernetes/apps/databases/redisinsight/app/deployment.yaml | grep -c RI_CORS"
     expect_exact: "0"
+needs_replan: "premise-fail: live-image-is-3.8.0: got 'redis/redisinsight:3.10.2', want exactly 'redis/redisinsight:3.8.0'; git-pin-is-3.8.0-once: got '0', want exactly '1'"
+needs_replan_since: "2026-12-01"
 ---
 
 # redisinsight 3.8.0 -> 3.10.2

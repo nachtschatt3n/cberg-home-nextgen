@@ -99,7 +99,6 @@ conflicts_with:                   # Built 2026-11-14 from every non-terminal pla
   # re-sync 2026-12-01: added the plans whose own files name this plan (cilium, flux, postgres, redis, restic read Prometheus); dropped terminal/dead refs (superseded: redis-fleet-8.10.3, icloud-drive-fleet-2.3.0, nextcloud-35.0.2-digest-d88929d, nextcloud-mcp-0.203.0, nextcloud-mcp-0.204.0; anythingllm-1.19 -> 1.20)
   - adguard-home-1.0.0
   - cilium-1.20.5
-  - dashcast-1.6.57
   - external-dns-1.24.0
   - flux-fleet-0.63.0
   - flux-fleet-0.63.1
@@ -115,6 +114,7 @@ conflicts_with:                   # Built 2026-11-14 from every non-terminal pla
   - restic-fleet-0.20.0
   - traccar-6.18
   # plan-refine 2026-11-28: dead ref(s) unpoller-5.9.5, music-assistant-skill-b1ef33a, tube-archivist-0.6.0, tube-archivist-elasticsearch-9.5.5, immich-server-3.4.1, immich-machine-learning-3.4.1, nextcloud-9.4.3, python-fleet-3.15.2 pruned
+  # plan-refine 2026-12-01: dead ref(s) dashcast-1.6.57 pruned
 exclusive: true                   # "its own slot, when no plan is mid-flight" is the policy rule's own wording; exclusive also
                                   # covers plans not written yet.
 security_ref: null                # no security evidence is attached to this group

@@ -100,6 +100,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-01"
+needs_replan: "premise-fail: live-image-still-6.17.0: got 'traccar/traccar:6.18.0@sha256:6fcefa27e42e9a1ecc1834776e82bfdb88e42a9ee71ab5dc29389eb; manifest-pin-still-6.17.0: got '0', want exactly '1'"
+needs_replan_since: "2026-12-01"
 ---
 
 # traccar 6.17.0 to 6.18.0 (pinned by digest)

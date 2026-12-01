@@ -98,6 +98,8 @@ premises:
     why: "Baseline for 4.3: an `opentelemetry-operator` entry means the deadlock is already live; a missing collector entry means the baseline moved."
     run: kubectl get networkpolicy -n monitoring -o jsonpath='{.items[*].metadata.name}'
     expect_exact: "otel-operator-daemon-collector-networkpolicy"
+needs_replan: "premise-fail: live-chart-is-0.27.0: got '0.28.1', want exactly '0.27.0'; last-release-deployed-0.27.0: got '0.28.1/deployed', want exactly '0.27.0/deployed'"
+needs_replan_since: "2026-12-01"
 ---
 
 # otel-operator — opentelemetry-kube-stack 0.27.0 → 0.27.2
