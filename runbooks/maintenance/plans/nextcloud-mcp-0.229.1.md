@@ -75,7 +75,7 @@ status: blocked                       # 2.7-B measured FAIL (2/4) on v0.229.1 on
                                       # and the plan is retargeted + 2.7-B re-measured; machine-checkable upstream probe is in section 2.0.
                                       # PENDING (outside this file, coordinator): flip 0.218.0 / 0.213.2 / 0.211.1 to `superseded` (+ superseded_by
                                       # nextcloud-mcp-0.229.1) and re-point coredns-1.50.5 conflicts_with; see 1.6.
-blocked_reason: "upstream bug: nextcloud-mcp _get_calendar_url double-decodes calendar names with a literal %; still present in v0.229.1 (calendar.py:671) and master 3f652d1c (2026-12-01). Stay on 0.184.5; upstream issue still unfiled (text in 1.7). The open security finding on the live image (F-80459b23) makes the stay-on-0.184.5 choice an operator decision, see 1.7."
+blocked_reason: "upstream bug: nextcloud-mcp _get_calendar_url double-decodes calendar names with a literal %; still present in v0.229.1 (calendar.py:671) and master 3f652d1c (2026-12-01). Stay on 0.184.5; upstream issue filed 2026-12-01: cbcoutinho/nextcloud-mcp-server#2023 (re-test when it is fixed; draft text in 1.7). The open security finding on the live image (F-80459b23) makes the stay-on-0.184.5 choice an operator decision, see 1.7."
 window: null                          # If ever unblocked: attended slot only (sat/sun), never nightly.
 premises:
   - id: image-is-still-0.184.5
