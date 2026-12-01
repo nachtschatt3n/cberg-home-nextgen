@@ -44,6 +44,12 @@ spec:
               value: mealie
             - name: POSTGRES_DB
               value: mealie
+            # PG19 cutover 2026-12-01: the 19 image refuses to initdb at its DEFAULT
+            # PGDATA (19/docker) while another major's datadir (18/docker) sits on the
+            # volume. An explicit non-default PGDATA bypasses that guard and keeps the
+            # old 18/docker datadir untouched as the rollback floor.
+            - name: PGDATA
+              value: /var/lib/postgresql/19/data
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
