@@ -38,6 +38,21 @@ spec:
       storage: 20Gi
   storageClassName: longhorn
 ---
+# Postgres 16 data: fresh volume for the 14->16 major move (dump/restore
+# 2026-12-01). The PG14 PVC above is intentionally KEPT (not pruned) as the
+# rollback copy until the 16 cluster is verified; remove it in a later commit.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: immich-pg-data-16
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: longhorn
+---
 # Machine-learning model cache (CLIP + face-detection + OCR ONNX models, plus
 # OpenVINO compiled-kernel/cl_cache blobs). The OpenVINO cache grows per unique
 # OCR input shape — the initial 54k-asset scan pushed /cache/ocr to ~8GB (57k
