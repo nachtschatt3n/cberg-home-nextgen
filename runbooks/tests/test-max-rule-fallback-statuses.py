@@ -57,11 +57,11 @@ def documented_statuses(doc: str) -> set:
     lines = (doc or "").splitlines()
     out = set()
     for i, line in enumerate(lines):
-        m = re.match(r"\s{4,}([a-z][a-z0-9-]*)\s{2,}—", line)
+        m = re.match(r"\s+([a-z][a-z0-9-]*)\s{2,}—", line)
         if m:
             out.add(m.group(1))
             continue
-        m = re.match(r"\s{4,}([a-z][a-z0-9-]*)\s*$", line)
+        m = re.match(r"\s+([a-z][a-z0-9-]*)\s*$", line)
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
         if m and re.match(r"\s+—", nxt):
             out.add(m.group(1))
