@@ -1233,6 +1233,13 @@ def s2_sensitive_exposure() -> tuple[str, Findings, str]:
                 continue
             if _ref2.search(next_ln):
                 continue
+            # A *_FILE/*_PATH/*_DIR/*_URL env var, or a value that is an absolute
+            # filesystem path, names WHERE a secret is mounted, not the secret
+            # (F-79cbb488: TOKEN_FILE=/secrets/token/GITHUB_TOKEN false positive).
+            if re.search(r"_(FILE|PATH|DIR|URL)$", nm.group(1), re.IGNORECASE):
+                continue
+            if vm.group(1).startswith("/") and not re.search(r"[A-Za-z0-9+/]{32,}", vm.group(1).replace("/", "")):
+                continue
             entry = f"`{fpath}:{i+2}` — env `{nm.group(1)}` = `{redact(vm.group(1)[:60])}`"
             env_hits.append(entry)
 
