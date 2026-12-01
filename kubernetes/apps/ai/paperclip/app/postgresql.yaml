@@ -64,7 +64,7 @@ spec:
     spec:
       containers:
       - name: postgresql
-        image: postgres:18.7-alpine@sha256:68e33adb18d9962952f00d5e3b8644305e10e375f98dd652bf6ee6a1836314ba
+        image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
         ports:
         - containerPort: 5432
         env:
@@ -105,7 +105,7 @@ spec:
           # deliberately LEFT ON THE PVC as the rollback floor — reverting this
           # file restores the 17.11 image and this subPath in one step, with no
           # data movement. Do not delete `postgres/`.
-          subPath: postgres18
+          subPath: postgres19  # PG19 cutover 2026-12-01; old postgres18 subdir kept as rollback
         readinessProbe:
           exec:
             command:
