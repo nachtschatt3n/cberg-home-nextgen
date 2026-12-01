@@ -168,8 +168,13 @@ spec:
               # node (2026-10-12); the scheduler places against requests, so a
               # full node just leaves a pod Pending (ci-low never preempts).
               # Browser jobs use the separate GPU scale set.
-              requests: { cpu: 1500m, memory: 2Gi, ephemeral-storage: 2Gi }
-              limits: { cpu: "6", memory: 6Gi, ephemeral-storage: 16Gi }
+              # 2026-12-02 memory 2Gi/6Gi -> 6Gi/10Gi: the "Check & test" unit
+              # step (vitest ~7100 tests + Postgres) peaks at 5.6-6.0 GiB; 15
+              # runner OOMKills in 7d at the 6Gi limit (GitHub "lost
+              # communication"). Request = real working set; limit = the
+              # LimitRange max. Quota raised in the same commit.
+              requests: { cpu: 1500m, memory: 6Gi, ephemeral-storage: 2Gi }
+              limits: { cpu: "6", memory: 10Gi, ephemeral-storage: 16Gi }
             volumeMounts:
               - { name: runner, mountPath: /runner }
               - { name: home, mountPath: /home/pwuser }

@@ -19,6 +19,9 @@
 # monitoring/.../ci-runner-alerts.yaml). 62 holds 8 runners (12.8) + the
 # browser runner (2) + 23.6 shard pods at 2 CPU, far more than the nodes can
 # place (about 23 CPU free for CI in total).
+# 2026-12-02: runner container memory 2Gi/6Gi -> 6Gi/10Gi (OOMKills in the
+# unit step): +8 x 4Gi requests.memory and limits.memory. Sum of hard memory
+# quotas ~1.29x allocatable, below the KubeMemoryQuotaOvercommit 1.5x.
 # Rollback: docs/sops/ci-runner.md §11 Rollback Plan.
 apiVersion: v1
 kind: ResourceQuota
@@ -29,10 +32,10 @@ spec:
   hard:
     pods: "33"
     requests.cpu: "62"
-    requests.memory: 173312Mi # 165Gi + 2 x 2176Mi
+    requests.memory: 206080Mi # 165Gi + 2 x 2176Mi + 8 x 4Gi (2026-12-02)
     requests.ephemeral-storage: 225792Mi # 216Gi + 2 x 2304Mi
     limits.cpu: "154"
-    limits.memory: 306Gi
+    limits.memory: 338Gi # 306Gi + 8 x 4Gi (2026-12-02)
     limits.ephemeral-storage: 552Gi
     services: "0"
     services.loadbalancers: "0"
