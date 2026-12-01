@@ -63,7 +63,6 @@ spec:
       - --gateway-name=envoy-external
       - --gateway-namespace=network
       - --metrics-address=0.0.0.0:7979
-      - --dry-run
     policy: sync
     # `ingress` dropped 2026-09-08: the Envoy Gateway migration is complete and
     # the cluster holds zero Ingress objects, so no DNS record can be derived
