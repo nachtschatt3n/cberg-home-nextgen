@@ -383,14 +383,14 @@ monitored off-site copy. Manifests: `kubernetes/apps/backup/offsite-backup/`
 **Privacy rule (public repo):** hosts, accounts, share names, folder lists and
 repository paths exist ONLY inside the SOPS Secrets `offsite-backup-write`,
 `offsite-backup-prune` and `offsite-backup-sources`. Plaintext manifests use
-neutral names (`backup-src-1..9`, `offsite-backup-{core,apps,prune,check}`);
+neutral names (`backup-src-1..10`, `offsite-backup-{core,apps,prune,check}`);
 PV sources are Flux postBuild variables read from `offsite-backup-sources`.
 
 **Coverage (categories only):**
 
 | Tier | Repository | Contents |
 |---|---|---|
-| `core` | 1 restic repo | Longhorn backup store (all cluster PV data), phone-cloud backups, other backup folders, document and app-data shares, the two Mac Time Machine sparsebundle images (since 2026-11-16), the monthly GitHub mirror directory (see "GitHub Mirror"), the weekly UniFi autobackup copies (see "UniFi Controller Backup"), and the small curated media trees: music, books, audiobooks, archive (since 2026-11-16) |
+| `core` | 1 restic repo | Longhorn backup store (all cluster PV data), phone-cloud backups, other backup folders, document and app-data shares, the two Mac Time Machine sparsebundle images (since 2026-11-16), the monthly GitHub mirror directory (see "GitHub Mirror"), the weekly UniFi autobackup copies (see "UniFi Controller Backup"), the small curated media trees: music, books, audiobooks, archive (since 2026-11-16), and the Ninth Banner game data share (since 2026-12-02) |
 | `apps` | 1 restic repo | Small application data shares |
 
 Deliberately NOT covered (operator decisions 2026-11-15/16): the bulk media
@@ -402,6 +402,12 @@ The media share is not mounted whole: `backup-src-6..9` are four read-only PVs
 whose SMB source is a SUBPATH of that share (one per included tree), so the
 excluded trees are not even visible to the job. Their share paths live in
 `offsite-backup-sources` as `OFFSITE_SRC_6..9`; no PV uses subdir `/`.
+`backup-src-10` (added 2026-12-02, operator decision) is the same pattern for a
+subpath of the documents share: the Ninth Banner game data share (about 66 GB:
+media and art that must be backed up, plus CI output directories). The WHOLE
+subpath is included; nothing is excluded because the CI workflows were not
+verified to rebuild any directory, and when unsure the rule is include. Its
+source path is `OFFSITE_SRC_10`.
 
 **First run after the 2026-11-16 extension.** The Time Machine images add
 about 1.9 TiB, so the first nightly core run uploads roughly 2 TiB (about 15 h

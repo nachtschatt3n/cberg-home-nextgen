@@ -136,6 +136,9 @@ spec:
                 - name: src-9
                   mountPath: /src/9
                   readOnly: true
+                - name: src-10
+                  mountPath: /src/10
+                  readOnly: true
           volumes:
             - name: scripts
               configMap:
@@ -195,5 +198,9 @@ spec:
             - name: src-9
               persistentVolumeClaim:
                 claimName: backup-src-9
+                readOnly: true
+            - name: src-10
+              persistentVolumeClaim:
+                claimName: backup-src-10
                 readOnly: true
 
