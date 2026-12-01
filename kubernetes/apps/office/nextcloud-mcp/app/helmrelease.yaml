@@ -30,8 +30,13 @@ spec:
         containers:
           main:
             image:
-              repository: ghcr.io/cbcoutinho/nextcloud-mcp-server
-              tag: 0.184.5
+              # Built by our fork's CI (nachtschatt3n/nextcloud-mcp-server, branch
+              # `cberg`): upstream v0.233.0 + a one-line calendar fix (upstream
+              # issue #2023: list_events double-decoded names with a literal %).
+              # Digest-pinned because GHCR does not enforce tag immutability.
+              # Re-base procedure: docs/sops/self-built-image-rebuild.md.
+              repository: ghcr.io/nachtschatt3n/nextcloud-mcp-server
+              tag: 0.233.0-fix1@sha256:1fa5630891131fd58420e4023ef5c5845a7f73f80547e8a93fd4b6501cac8c2a
             envFrom:
               - secretRef:
                   name: nextcloud-mcp-config
