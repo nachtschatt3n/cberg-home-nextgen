@@ -41,6 +41,8 @@ cifs:
       reason: Large lower-priority tree; deliberately not backed up (backup.md, Deliberately NOT covered). Specific rationale lives in the encrypted Secret notes; operator to confirm
     - storageclass: cifs-frigate-media
       reason: Large lower-priority tree (camera recordings); deliberately not backed up (backup.md, Deliberately NOT covered). Operator to confirm
+    - storageclass: cifs-memory-machine-output
+      reason: Derived photo-sort output (about 61 GB, 2026-12-01), regenerated nightly from the iCloud backup tree, which IS in the off-site include list; docs/applications.md records it as derived, not off-site
 
 databases:
   # Datastore workloads (<namespace>/<workload>) that do NOT need a db-dump
