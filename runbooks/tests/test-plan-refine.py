@@ -103,8 +103,14 @@ cfg, plans, texts, reports, new_texts, degraded, ok, el = run(d, [row])
 r = reports[0]
 digest_blocked = r["outcome"] == "needs-replan" and r["replan"]["code"] == "digest-pinned-target"
 retargeted = any(a["type"] == "retarget-patch" for a in r["actions"])
-check("paperless: either retargeted cleanly or refused on a digest pin (never silent)",
-      digest_blocked or retargeted, json.dumps(r.get("replan")))
+# The fixture is the LIVE plan file, which a re-plan may already have moved past
+# 3.5.0 (the 3.5.0 -> 3.5.1 drift this row simulates then no longer exists). Accept
+# that ONLY when the plan's own target is no longer 3.5.0 and nothing was refused;
+# a plan still at 3.5.0 must be retargeted or refused, never silently left.
+_live = pr.fm_parse(pr.split_plan(texts[r["path"]])[0])
+already_current = str(_live.get("target")) != "3.5.0" and r.get("replan") is None
+check("paperless: either retargeted cleanly, refused on a digest pin, or already past 3.5.0 (never silent)",
+      digest_blocked or retargeted or already_current, json.dumps({"o": r["outcome"], "p": r.get("replan")})[:300])
 if retargeted:
     t = new_texts[r["path"]]
     fm, body = pr.split_plan(t)
