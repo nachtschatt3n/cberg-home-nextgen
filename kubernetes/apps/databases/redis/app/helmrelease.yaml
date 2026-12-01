@@ -20,7 +20,7 @@ spec:
   upgrade:
     cleanupOnFail: true
     remediation:
-      retries: 0
+      retries: 3
   values:
     controllers:
       redis:
