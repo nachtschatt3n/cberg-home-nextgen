@@ -32,8 +32,12 @@ spec:
            main:
              image:
                repository: postgres
-               tag: "18.7"
+               tag: "19.0"
              env:
+               # PG19 cutover 2026-12-01: explicit non-default PGDATA - the 19 image refuses to
+               # initdb at its default 19/docker while 18/docker exists. Old datadir kept untouched.
+               - name: PGDATA
+                 value: /var/lib/postgresql/19/data
                - name: POSTGRES_USER
                  valueFrom:
                    secretKeyRef:
