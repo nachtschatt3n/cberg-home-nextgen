@@ -43,7 +43,7 @@ spec:
     # Bitnami's free-tier catalog publishes NO versioned tags for this image —
     # only a floating `latest` plus sha256-* digest tags. An unpinned `latest`
     # silently changed the server major underneath this release, so the image is
-    # pinned BY DIGEST. This digest is MariaDB 13.1.1 (built 2026-09-30).
+    # pinned BY DIGEST. This digest is MariaDB 13.1.2 (built 2026-11-29).
     # Trade-off: the pin also freezes patching at that build. Re-pin to a newer
     # digest deliberately (check the target's version label first) rather than
     # ever letting the tag float again.
@@ -57,7 +57,7 @@ spec:
     image:
       registry: registry-1.docker.io
       repository: bitnami/mariadb
-      digest: "sha256:354e5aec20455bce931a05fa791c51e4a45879015bee09591295c76fe88c037e"
+      digest: "sha256:fc2433a4a070678e0806ccde650a03a481375fc82c57c13bb6da4b5dbc789f59"
     auth:
       usePasswordFiles: false
     primary:
