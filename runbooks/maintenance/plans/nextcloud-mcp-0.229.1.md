@@ -200,6 +200,14 @@ in this area. The fix will not come by itself.
   Per-calendar event counts on 0.184.5 today: `[3, 0, 200, 0]` (matches the
   2026-10-21 baseline).
 
+**Live test 2026-12-01 (operator-requested, 0.184.5 -> 0.231.0 applied via PR #258, then reverted in `0cba9b7d`).**
+With names exactly as `list_calendars` hands them out: per-calendar `list_events` on 0.184.5 = `[3, 0, 200, 0]`,
+on 0.231.0 = `[3, 0, 0, 0]` (`isError=false`); `nc_calendar_get_upcoming_events` (all calendars) 200 events -> 0.
+`calurl_gate.py` on v0.231.0 = `FAIL 2/4`. Confirmed a real regression for us; rolled back to the 0.184.5 digest and
+counts returned to `[3, 0, 200, 0]`. Side note: 0.231.0 hands out `Uhl+Family+%28...%29` where 0.184.5 hands out
+`Uhl%2bFamily%2b%2528...%2529`; feeding the old double-encoded spelling to 0.231.0 does return events, but no consumer does that.
+Upstream issue still unfiled (draft kept outside the repo). `status: blocked` stands.
+
 Mechanism (unchanged; derived from source in the 0.199.1..0.218.0 plans,
 re-confirmed by the run above): `list_calendars()` gives callers the href
 segment decoded once. Here that segment contains a literal `%`
