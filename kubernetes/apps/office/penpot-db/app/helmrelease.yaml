@@ -38,13 +38,13 @@ spec:
           app:
             image:
               repository: postgres
-              tag: "18.7"
+              tag: "19.0"
             env:
               POSTGRES_USER: penpot
               POSTGRES_DB: penpot
               # PGDATA in a subdir so the volume's lost+found doesn't trip
               # initdb's "directory not empty" check.
-              PGDATA: /var/lib/postgresql/data/pgdata
+              PGDATA: /var/lib/postgresql/data/pgdata19  # PG19 cutover 2026-12-01; old PG18 .../pgdata kept for rollback
               POSTGRES_PASSWORD:
                 valueFrom:
                   secretKeyRef:
