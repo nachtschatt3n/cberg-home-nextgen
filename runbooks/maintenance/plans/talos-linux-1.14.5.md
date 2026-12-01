@@ -142,7 +142,6 @@ conflicts_with:                       # exclusive: true already keeps everything
                                       # freeze-sha gate reads origin/main and Flux must be quiet (names no talos plan back)
   - envoy-proxy-config-distroless-v1.40.0  # same surface (blocked)
   - envoy-proxy-config-distroless-v1.40.2  # same surface (blocked)
-  - tube-archivist-elasticsearch-9.5.5     # reciprocal (Longhorn)
   - frigate-reolink-go2rtc-flv        # reciprocal (igpu-i915)
   # - grafana-chart-14.4.0  (dead ref: plan retired; removed 2026-11-16 by plan review)                    # reciprocal (monitoring)
   - authentik-web-max-requests        # reciprocal; its premise is "no etcd leader change in 1h" (F-98043e32)

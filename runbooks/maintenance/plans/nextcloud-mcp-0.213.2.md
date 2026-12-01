@@ -39,7 +39,6 @@ supersedes:                           # this plan replaces every open/blocked pr
 conflicts_with:
   - nextcloud-mcp-0.211.1             # SUPERSEDED BY THIS PLAN; same PR, same deployment, never both.
   - nextcloud-12.0.2                  # draft; quiesces Nextcloud (every section 4 contents gate is a live call into it).
-  - nextcloud-9.4.3                   # vetted; chart + image roll of deployment/nextcloud (replaced nextcloud-35.0.2-digest-d88929d).
   - redis-fleet-8.10.3                # vetted, sun-attended:2026-11-29; restarts nextcloud-redis and deployment/nextcloud.
   - bitnamilegacy-exit-nextcloud-db   # blocked; quiesces Nextcloud if revived.
   - kube-prometheus-stack-93.3.0      # draft, exclusive: restarts Prometheus, which this plan's gates read.
