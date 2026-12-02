@@ -59,6 +59,8 @@ sops_refs:
   - docs/sops/auto-update.md
   - docs/sops/flux-upgrade.md
 generated: "2026-11-09"
+needs_replan: "premise-fail: pins-still-current: got '1', want exactly '3'"
+needs_replan_since: "2026-12-02"
 ---
 
 # mac-tooling-pins-2026-11

@@ -281,6 +281,8 @@ premises:
       Leg 3's sed is anchored on 8.10.2-alpine, so the affine file must hold exactly one line ENDING in it.
     run: grep -c "8\.10\.2-alpine$" kubernetes/apps/office/affine/app/redis-helmrelease.yaml
     expect_matches: '(?s)^1$'
+needs_replan: "premise-fail: databases-images-current: got 'redis:8.12.0-alpine redis:8.12.0-alpine', want exactly 'redis:8.10.1-alpine redis:8.1; office-images-current: got 'redis:8.12.0-alpine redis:8.12.0-alpine redis:8.12.0-alpine redis:8.12.0-alpine', wan; immich-redis-image-current: got 'redis:8.12.0-alpine'"
+needs_replan_since: "2026-12-02"
 ---
 
 # redis fleet to 8.12.0-alpine: all nine consumers in one pass (supersedes redis-fleet-8.10.3 and 8.10.2)

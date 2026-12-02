@@ -104,7 +104,6 @@ conflicts_with:                   # Built 2026-11-14 from every non-terminal pla
   - flux-fleet-0.63.1
   - flux-fleet-0.64.0
   - home-assistant-2026.11.3
-  - mariadb-fleet-13.1.2
   - nextcloud-mcp-0.218.0
   - otbr-0.5.0
   - paperless-ngx-fleet-3.5.0
@@ -115,6 +114,7 @@ conflicts_with:                   # Built 2026-11-14 from every non-terminal pla
   - traccar-6.18
   # plan-refine 2026-11-28: dead ref(s) unpoller-5.9.5, music-assistant-skill-b1ef33a, tube-archivist-0.6.0, tube-archivist-elasticsearch-9.5.5, immich-server-3.4.1, immich-machine-learning-3.4.1, nextcloud-9.4.3, python-fleet-3.15.2 pruned
   # plan-refine 2026-12-01: dead ref(s) dashcast-1.6.57 pruned
+  # plan-refine 2026-12-02: dead ref(s) mariadb-fleet-13.1.2 pruned
 exclusive: true                   # "its own slot, when no plan is mid-flight" is the policy rule's own wording; exclusive also
                                   # covers plans not written yet.
 security_ref: null                # no security evidence is attached to this group

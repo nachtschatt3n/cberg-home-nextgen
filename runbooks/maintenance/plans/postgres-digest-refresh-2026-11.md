@@ -153,6 +153,8 @@ sops_refs:
   - docs/sops/postgres-major-upgrade.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-11-08"
+needs_replan: "premise-fail: shared-image-current: got 'pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d; office-pg-images-current: got 'pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d; superset-image-current: got 'postgres:19.0-alpine@sha2"
+needs_replan_since: "2026-12-02"
 ---
 
 # postgres-digest-refresh-2026-11

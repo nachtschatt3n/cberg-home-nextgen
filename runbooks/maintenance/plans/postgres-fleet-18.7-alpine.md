@@ -82,6 +82,8 @@ premises:
     why: Section 4 creates Jobs named pg187-*; a leftover from an aborted run would be mistaken for this run's evidence.
     run: kubectl get jobs -n kube-system -o name | grep -c pg187-
     expect_exact: "0"
+needs_replan: "premise-fail: cronjobs-on-current-image: got 'postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068; main-probe-still-old-pin: got '0', want exactly '1'; main-cleanup-still-old-pin: got '0', want exactly '1'"
+needs_replan_since: "2026-12-02"
 ---
 
 # postgres 18.6-alpine -> 18.7-alpine on the two Authentik helper CronJobs
