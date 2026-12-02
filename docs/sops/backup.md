@@ -390,7 +390,7 @@ PV sources are Flux postBuild variables read from `offsite-backup-sources`.
 
 | Tier | Repository | Contents |
 |---|---|---|
-| `core` | 1 restic repo | Longhorn backup store (all cluster PV data), phone-cloud backups, other backup folders, document and app-data shares, the two Mac Time Machine sparsebundle images (since 2026-11-16), the monthly GitHub mirror directory (see "GitHub Mirror"), the weekly UniFi autobackup copies (see "UniFi Controller Backup"), the small curated media trees: music, books, audiobooks, archive (since 2026-11-16), and the Ninth Banner game data share (since 2026-12-02) |
+| `core` | 1 restic repo | Longhorn backup store (all cluster PV data), phone-cloud backups, other backup folders, document and app-data shares, the laptop Time Machine sparsebundle image (since 2026-11-16; the Mac mini image was dropped 2026-12-02, operator decision, to free quota), the monthly GitHub mirror directory (see "GitHub Mirror"), the weekly UniFi autobackup copies (see "UniFi Controller Backup"), the small curated media trees: music, books, audiobooks, archive (since 2026-11-16), and the Ninth Banner game data share (since 2026-12-02) |
 | `apps` | 1 restic repo | Small application data shares |
 
 Deliberately NOT covered (operator decisions 2026-11-15/16): the bulk media
