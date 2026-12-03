@@ -1,0 +1,26 @@
+---
+# Longhorn Volume for the Phonon model + voice catalog (~100 MB), populated ONCE
+# with `kubectl cp` (the model is gated on Hugging Face, so no token ever enters
+# the cluster). RWO is enough: one pod, two containers.
+#
+# Owned by its OWN Flux Kustomization (phonon-tts-volume, ks.yaml) WITHOUT a
+# targetNamespace: the app Kustomization's targetNamespace (ai) would rewrite
+# `namespace: storage` and create a broken duplicate Longhorn ignores. This
+# directory's kustomization.yaml must not set `namespace:` either.
+# prune is disabled so removing this file from git can never delete the data.
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: phonon-tts-model
+  namespace: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  size: "2147483648"  # 2Gi in bytes
+  numberOfReplicas: 2
+  staleReplicaTimeout: 30
+  dataEngine: v1
+  accessMode: rwo
+  frontend: blockdev
+  migratable: false
+  encrypted: false
