@@ -789,13 +789,15 @@ Quick agent rules (anything more, read the SOP):
   StatefulSet `volumeClaimTemplates` (one PVC per replica, generated at
   scale time — you cannot pre-create PVs for replicas that do not exist
   yet), or genuinely ephemeral/recreatable scratch data.
-- **Cost you must accept for a static volume:** the Longhorn `Volume` CR
-  takes ONE manual `kubectl apply` — Flux cannot own it, because the app
-  Kustomization's `targetNamespace` silently overrides the CR's
-  `namespace: storage` and creates a broken duplicate Longhorn ignores.
-  Keep `longhorn-volume.yaml` in the app folder as version-controlled
-  source, apply it by hand, and let Flux manage only `pv.yaml` + the PVC.
-  Skipping the apply leaves the PVC `Pending` — that is the expected
+- **The Longhorn `Volume` CR needs its OWN Flux Kustomization** (no
+  `targetNamespace`): the app Kustomization's `targetNamespace` silently
+  overrides the CR's `namespace: storage` and creates a broken duplicate
+  Longhorn ignores. Preferred pattern (since 2026-12-03, `ai/phonon-tts`): a
+  second `Kustomization` in `ks.yaml` pointing at a `volume/` directory, the
+  Volume annotated `kustomize.toolkit.fluxcd.io/prune: disabled`, the app
+  Kustomization `dependsOn` it — fully GitOps, no manual apply. Older apps
+  still keep `longhorn-volume.yaml` out of the app kustomization and apply it by
+  hand. A missing Volume leaves the PVC `Pending` — that is the expected
   failure, not a reason to fall back to dynamic.
 - Storage Debugging entry point:
   ```bash
