@@ -1,0 +1,85 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: openwakeword
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    # Wyoming openWakeWord: the wake-word ENGINE for Home Assistant pipelines
+    # (the voice-support app only double-checks wake words, it is not an engine).
+    # Added for the TECHO5 "Confirm wake with Home Assistant" test on one Show.
+    # Built-in models (okay_nabu, hey_jarvis, ...) ship in the image; no volume.
+    #
+    # ClusterIP ONLY: the Wyoming stream is unencrypted microphone audio, so no
+    # route and no LoadBalancer. Home Assistant (hostNetwork, cluster DNS) is
+    # added by hand as a Wyoming integration pointing at the Service name.
+    defaultPodOptions:
+      automountServiceAccountToken: false
+    controllers:
+      openwakeword:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: rhasspy/wyoming-openwakeword
+              tag: 2.1.0
+            args:
+              - --uri
+              - tcp://0.0.0.0:10400
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10400
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10400
+                  periodSeconds: 10
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10400
+                  periodSeconds: 5
+                  failureThreshold: 24
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+    service:
+      app:
+        controller: openwakeword
+        type: ClusterIP
+        ports:
+          wyoming:
+            port: 10400
