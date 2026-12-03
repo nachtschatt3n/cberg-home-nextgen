@@ -15,15 +15,17 @@ set -uo pipefail
 log() { echo "[ci $(date -u +%H:%M:%S) clipgate ${SHARD}/${N}] $*"; }
 
 # Same allow-list as the trigger (scripts/ninth-banner-test.sh): flags that
-# only choose WHAT is gated. Never a path, never --out/--pics/--fit-solve
-# (it writes fit files) or anything that reads a file named by the caller.
+# only choose WHAT is gated (--headgear: the gate mounts each calling's
+# candidate headgear from the game's own committed files). Never a path,
+# never --out/--pics/--fit-solve (it writes fit files) or anything that
+# reads a file named by the caller.
 read -r -a words <<<"${CLIP_ARGS:-}"
 rigs=""; hands=""; pass=()
 i=0
 while [ "$i" -lt "${#words[@]}" ]; do
     w="${words[$i]}"; v="${words[$((i + 1))]:-}"
     case "$w" in
-        --items|--kit|--no-skirt|--raw-aim|--aim) pass+=("$w"); i=$((i + 1)); continue ;;
+        --items|--headgear|--kit|--no-skirt|--raw-aim|--aim) pass+=("$w"); i=$((i + 1)); continue ;;
         --rigs|--only|--hands|--level|--item-level|--step|--pair|--knee|--whole-alt) ;;
         *) log "CLIP_ARGS: '$w' is not an allowed flag"; exit 2 ;;
     esac

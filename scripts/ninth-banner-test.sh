@@ -27,7 +27,7 @@
 # Job for every parallelism the admission may pick and print its deadlines;
 # nothing is created).
 # clipgate (cpu lane): the game's PoC 3D clipping gate (tools/poc3d-clipgate.mjs),
-# CLIP_ARGS="--rigs <figure,...> [--only <clip,...>] [--items] [--kit]
+# CLIP_ARGS="--rigs <figure,...> [--only <clip,...>] [--items] [--headgear] [--kit]
 # [--hands fist|open|fist,open] [--level n] ..." (allow-listed: no path, no
 # --out/--pics/--fit-solve); the figures are dealt round-robin over the shards,
 # each gates its share with --pics 0; parallelism up to 12 by free CPU. Each
@@ -122,9 +122,9 @@ if [ "$suite" = clipgate ]; then
     read -r -a cw <<<"$clip_args"; nrigs=0; ci=0
     while [ "$ci" -lt "${#cw[@]}" ]; do
         case "${cw[$ci]}" in
-            --items|--kit|--no-skirt|--raw-aim|--aim) ci=$((ci + 1)); continue ;;
+            --items|--headgear|--kit|--no-skirt|--raw-aim|--aim) ci=$((ci + 1)); continue ;;
             --rigs|--only|--hands|--level|--item-level|--step|--pair|--knee|--whole-alt) ;;
-            *) echo "CLIP_ARGS: '${cw[$ci]}' is not allowed (--rigs --only --items --kit --hands --level --item-level --step --pair --knee --whole-alt --no-skirt --raw-aim --aim; never --out, --pics, --fit-solve or a path)"; exit 2 ;;
+            *) echo "CLIP_ARGS: '${cw[$ci]}' is not allowed (--rigs --only --items --headgear --kit --hands --level --item-level --step --pair --knee --whole-alt --no-skirt --raw-aim --aim; never --out, --pics, --fit-solve or a path)"; exit 2 ;;
         esac
         cv="${cw[$((ci + 1))]:-}"
         [[ "$cv" =~ ^[A-Za-z0-9_@,.-]+$ && "$cv" != -* ]] || { echo "CLIP_ARGS: ${cw[$ci]} needs a value of letters, digits and _@,.-"; exit 2; }
