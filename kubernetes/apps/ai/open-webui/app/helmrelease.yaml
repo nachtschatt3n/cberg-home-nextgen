@@ -166,22 +166,23 @@ spec:
         # logs (~4.9 GiB of 13.4 GiB), almost entirely aiosqlite statement
         # tracing with no operational value (F-d03bf70c).
         value: "INFO"
-      # --- Text-to-Speech: self-hosted mini OpenAI-compatible TTS server ---
+      # --- Text-to-Speech: in-cluster Phonon (ai/phonon-tts, German instance :8000) ---
       # These AUDIO_TTS_* settings are Open WebUI "PersistentConfig" (ConfigVar)
       # values: env seeds the DB on FIRST boot only. With PersistentConfig left
       # ON (we do NOT set ENABLE_PERSISTENT_CONFIG=false), the DB value wins on
       # subsequent boots. The user already set TTS in the UI, so the live value
       # is correct today; this env block is the DECLARATIVE SEED so a fresh PVC
-      # comes up pointed at the mini instead of falling back to browser TTS.
+      # comes up pointed at Phonon instead of falling back to browser TTS.
+      # Switched from the Mac mini Qwen server 2026-12-03: the live DB value was
+      # changed in the admin UI (Settings > Audio) as well.
       # Non-sensitive values live here; the base URL + key live in the
       # open-webui-tts-secret (wired via extraEnvFrom below).
       - name: AUDIO_TTS_ENGINE
         value: "openai"
-      # Model is ignored server-side (mini fixes the voice) but Open WebUI
-      # requires a non-empty value.
+      # Model is ignored server-side but Open WebUI requires a non-empty value.
       - name: AUDIO_TTS_MODEL
         value: "qwen3-tts"
-      # Voice is ignored server-side (German voice is fixed) but required.
+      # Phonon maps OpenAI's stock names (alloy) to Anton (PTTS_OPENAI_VOICES).
       - name: AUDIO_TTS_VOICE
         value: "alloy"
       # valueFrom:
