@@ -126,7 +126,7 @@ kubernetes/apps/home-automation/voice-support/
 1. Reconcile and wait for the pod: `curl http://voice-support.home-automation.svc.cluster.local:10900/info` from a throwaway pod (or port-forward) must list `okay_nabu`, `hey_jarvis`, `hey_mycroft`, and the log must show the model ready.
 2. **Settings, System, Labs: turn on "Next-generation voice" before connecting.** On a Container install HA does not install anything. If the app was already running, restart HA or add the integration manually.
 3. **Add the integration manually:** Add integration, "Voice support", host `voice-support.home-automation.svc.cluster.local`, port 10900 (HA is hostNetwork with cluster DNS; fall back to the Service ClusterIP if the name is rejected). The app and HA must be on matching protocol versions (0.2.2 against 2026.12.0, api_version 1).
-4. **Voice PE:** on the device page enable the **beta firmware channel** (required so the satellite sends the audio from just before the wake word) and let it update. Then set the on-device wake word, replacing `no_wake_word`: slot 1 **"Okay Nabu"**, slot 2 **"Hey Jarvis"** (the two the household used before; "Hey Mycroft" also verifies). **Any other active wake word on that satellite makes HA verify none of its wake words**, so do not leave a custom or unlisted wake word active on either slot. A wake-word slot change on the PE needs a device reboot to load the second model (known quirk from `voice-pipeline-setup.md`).
+4. **Voice PE:** on the device page enable the **beta firmware channel** (required so the satellite sends the audio from just before the wake word) and let it update. Then set the on-device wake word, replacing `no_wake_word`: slot 1 **"Okay Nabu"** (English assistant, Household EN), slot 2 **"Hey Jarvis"** (German assistant, Household DE); see section 10. **Any other active wake word on that satellite makes HA verify none of its wake words**, so do not leave a custom or unlisted wake word active on either slot. A wake-word slot change on the PE needs a device reboot to load the second model (known quirk from `voice-pipeline-setup.md`).
 5. **Verify the satellite sends pre-wake audio** (section 7, test 3) before declaring it working.
 6. Show/Echo satellites: not ESPHome wake-word-audio senders, so they are unaffected and stay as they are.
 7. Leave pipelines, STT/TTS and the OpenClaw agent unchanged.
@@ -153,14 +153,16 @@ kubernetes/apps/home-automation/voice-support/
 - Do the HA-side steps outside an HA roll window; changing the satellite wake word reboots the PE, so do it when nobody is talking (a PE holding a stream wedges if a voice server restarts, per `voice-pipeline-setup.md`).
 - Security: raw microphone audio crosses the pod network in clear HTTP from HA to the app. ClusterIP only, no route, optional NetworkPolicy. The image runs as root and downloads one model from Hugging Face at start; the image tag is pinned. Third-party image: bump tags, never rebuild.
 
-## 10. Open decisions for the operator
+## 10. Decisions (operator answers, 2026-12-03)
 
-1. **Go on Voice Support at all** given the English-phrase verifier in a German-speaking household (reversible by one toggle; acceptance gate in test 6)?
-2. **Wake words to enable on the Voice PE**: "Okay Nabu" slot 1 and "Hey Jarvis" slot 2 (recommended, as before), or only one? Confirm no custom wake word stays active.
-3. **Voice PE beta firmware** acceptable on the production satellite?
-4. **Model storage**: `emptyDir` (recommended) or a static Longhorn volume `voice-support-data`?
-5. **Leave the CPU limit off** on this pod (recommended)?
-6. GPU: confirm closed (CPU only, no fork).
+Status stays `draft` (awaiting go). Nothing is rolled out.
+
+1. **Go on Voice Support: yes, with the German acceptance gate kept.** Voice PE has two lanes: slot 1 = English assistant ("Household EN") with wake word **"Okay Nabu"**; slot 2 = German assistant ("Household DE") with wake word **"Hey Jarvis"**. Both are on the supported list, so Voice Support verifies both lanes. This replaces the earlier proposal (Okay Nabu = German, Hey Jarvis = English) in section 6 step 4; no other wake word may stay active on either slot.
+2. **Beta firmware on the Voice PE: accepted** (it is the operator's test device).
+3. **Model storage: `emptyDir`** (accepted); no Longhorn volume.
+4. **No CPU limit: accepted.**
+5. **GPU question closed: CPU only, leave as is.**
+6. **German acceptance gate stays:** about 90 percent accepted over 20 real attempts, otherwise turn the Labs flag "Next-generation voice" off (section 8).
 
 ## Appendix A. OUT OF SCOPE: benchmark if we ever go fully local
 
