@@ -181,10 +181,11 @@ spec:
         value: "openai"
       # Model is ignored server-side but Open WebUI requires a non-empty value.
       - name: AUDIO_TTS_MODEL
-        value: "qwen3-tts"
-      # Phonon maps OpenAI's stock names (alloy) to Anton (PTTS_OPENAI_VOICES).
+        value: "phonon"
+      # Anton = German catalog voice; Phonon also maps OpenAI's stock names (alloy)
+      # to it (PTTS_OPENAI_VOICES).
       - name: AUDIO_TTS_VOICE
-        value: "alloy"
+        value: "Anton"
       # valueFrom:
       #   secretKeyRef:
       #     name: pipelines-api-key
