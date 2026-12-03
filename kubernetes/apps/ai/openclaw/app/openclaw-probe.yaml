@@ -1,6 +1,6 @@
 ---
 # Real-time, laptop-independent voice probe for OpenClaw. Checks the local
-# Qwen3-TTS server (the only voice provider) and fires/resolves an alert
+# Phonon TTS server (in-cluster, kubernetes/apps/ai/phonon-tts; the only voice provider) and fires/resolves an alert
 # via the Alertmanager v2 API so it flows through the existing Telegram receiver.
 # HTTP-only — no kubectl/exec, so the Job needs no RBAC/ServiceAccount perms.
 apiVersion: v1
@@ -50,15 +50,16 @@ data:
             print("alertmanager POST", r.status, "firing=%s severity=%s" % (firing, severity))
 
     def main():
-        # ElevenLabs was removed 2026-08-18, so the self-hosted Qwen3-TTS server
-        # is the ONLY voice provider: if it is unreachable there is no fallback
+        # ElevenLabs was removed 2026-08-18, so the in-cluster Phonon TTS server
+        # (since 2026-12-03; the Mac mini Qwen3-TTS is only a manual fallback) is
+        # the ONLY voice provider: if it is unreachable there is no fallback
         # and the morning briefing has no audio at all. That makes it critical
         # rather than the old "degrade to the paid provider" warning.
         ok = tts_ok()
         print("local_tts_ok=%s" % ok)
         if not ok:
             post_alert(True, "critical",
-                       "OpenClaw voice down: local Qwen3-TTS unreachable — "
+                       "OpenClaw voice down: Phonon TTS unreachable — "
                        "morning briefing voice will fail (no fallback provider)")
         else:
             post_alert(False, "critical", "OpenClaw voice healthy")

@@ -1656,8 +1656,8 @@ spec:
                     }
                   } catch (e) { /* discord block absent — nothing to repair */ }
 
-                  // Voice notes are produced by the `say` skill (self-hosted Qwen3-TTS on
-                  // the Mac mini). ElevenLabs was removed 2026-08-18 — it was metered,
+                  // Voice notes are produced by the `say` skill (self-hosted Phonon TTS in
+                  // the cluster, ai/phonon-tts; the Mac mini Qwen3-TTS is the manual fallback). ElevenLabs was removed 2026-08-18 — it was metered,
                   // effectively unused, and its budget guard once blocked a whole morning
                   // briefing. No cfg.talk provider is configured.
 
@@ -1870,7 +1870,7 @@ spec:
                   // the operator's standing rule lived in USER.md and was
                   // ignored 8 times in one drive, and the built-in tts tool
                   // failed (no provider configured). auto 'inbound' speaks
-                  // every reply to a voice message via the local Qwen3-TTS
+                  // every reply to a voice message via the in-cluster Phonon TTS
                   // (tts-local wraps `say`'s synthesis: same pinned voice).
                   cfg.messages.tts = {
                     ...(cfg.messages.tts || {}),
@@ -2607,6 +2607,13 @@ spec:
               # have it — 2026-09-15).
               - name: OPERATION_SESSION
                 value: "ai-server-ops"
+              # TTS voice for `say` / `tts-local` (Phonon, in-cluster). The URL is
+              # OPENCLAW_TTS_FALLBACK_URL in openclaw-secret. Phonon takes a catalog
+              # voice NAME (a Qwen design prompt gets a 400). Anton = de-DE male; the
+              # server is German-only on this URL (:8000), English would be :8001.
+              # Plan: runbooks/maintenance/plans/phonon-tts-service.md
+              - name: OPENCLAW_TTS_VOICE
+                value: "Anton"
               # Playwright browsers were installed into the PVC during init —
               # point @playwright/mcp at the same location at runtime.
               - name: PLAYWRIGHT_BROWSERS_PATH
