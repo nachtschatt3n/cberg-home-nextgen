@@ -17,3 +17,4 @@ resources:
   - ./oc8/ks.yaml
   - ./gods-eye-view/ks.yaml
   - ./camofox-browser/ks.yaml
+  - ./phonon-tts/ks.yaml

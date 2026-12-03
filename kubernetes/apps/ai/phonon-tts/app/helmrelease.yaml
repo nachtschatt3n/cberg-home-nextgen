@@ -1,0 +1,170 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: phonon-tts
+  namespace: ai
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    # Phonon TTS (gradium 40m multilingual, CPU, q8) -- replaces the Mac mini
+    # Qwen3-TTS server. ONE pod, TWO containers (one per language: the server
+    # takes a single --lang), same model volume. Plan:
+    # runbooks/maintenance/plans/phonon-tts-service.md, SOP docs/sops/phonon-tts.md.
+    #
+    # ClusterIP ONLY. Home Assistant (hostNetwork + cluster DNS) speaks Wyoming
+    # to 10401/10402, OpenClaw and Open WebUI use the OpenAI endpoint on 8000
+    # (German) / 8001 (English). Weights are CC-BY-NC-4.0: private use only.
+    defaultPodOptions:
+      automountServiceAccountToken: false
+    controllers:
+      phonon-tts:
+        # RWO Longhorn volume + single replica: must not surge (Multi-Attach).
+        strategy: Recreate
+        containers:
+          de:
+            image:
+              repository: ghcr.io/gradium-ai/ptts-openai-server
+              tag: 0.8.0@sha256:0656fcbdc3e47e567a09e98fe9b1971cd86c2d686aadc17230c649c359c88629
+            env:
+              PTTS_MODEL: /models/model
+              PTTS_LANG: de
+              PTTS_QUANT: q8
+              PTTS_VOICE: Anton
+              PTTS_VOICE_CATALOG: /models/voices/voices.jsonl
+              PTTS_ADDR: 0.0.0.0:8000
+              PTTS_WYOMING_ADDR: 0.0.0.0:10401
+              # 4 parallel syntheses per language; further requests get a 429
+              # that clients retry (see docs/sops/phonon-tts.md).
+              PTTS_MAX_CONCURRENT_REQUESTS: "4"
+              HF_HUB_OFFLINE: "1"
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8000
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8000
+                  periodSeconds: 5
+                  failureThreshold: 36
+            # No CPU limit on purpose: synthesis is a short multi-core burst
+            # and throttling would directly lengthen time-to-first-audio.
+            resources:
+              requests:
+                cpu: 150m
+                memory: 512Mi
+              limits:
+                memory: 1536Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+          en:
+            image:
+              repository: ghcr.io/gradium-ai/ptts-openai-server
+              tag: 0.8.0@sha256:0656fcbdc3e47e567a09e98fe9b1971cd86c2d686aadc17230c649c359c88629
+            env:
+              PTTS_MODEL: /models/model
+              PTTS_LANG: en
+              PTTS_QUANT: q8
+              PTTS_VOICE: Juniper
+              PTTS_VOICE_CATALOG: /models/voices/voices.jsonl
+              PTTS_ADDR: 0.0.0.0:8001
+              PTTS_WYOMING_ADDR: 0.0.0.0:10402
+              # 4 parallel syntheses per language; further requests get a 429
+              # that clients retry (see docs/sops/phonon-tts.md).
+              PTTS_MAX_CONCURRENT_REQUESTS: "4"
+              HF_HUB_OFFLINE: "1"
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8001
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8001
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8001
+                  periodSeconds: 5
+                  failureThreshold: 36
+            # No CPU limit on purpose: synthesis is a short multi-core burst
+            # and throttling would directly lengthen time-to-first-audio.
+            resources:
+              requests:
+                cpu: 150m
+                memory: 512Mi
+              limits:
+                memory: 1536Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+    service:
+      app:
+        controller: phonon-tts
+        type: ClusterIP
+        ports:
+          http-de:
+            port: 8000
+          http-en:
+            port: 8001
+          wyoming-de:
+            port: 10401
+          wyoming-en:
+            port: 10402
+    persistence:
+      models:
+        existingClaim: phonon-tts-model
+        globalMounts:
+          - path: /models
+            readOnly: true
