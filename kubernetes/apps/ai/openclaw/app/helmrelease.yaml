@@ -2609,11 +2609,11 @@ spec:
                 value: "ai-server-ops"
               # TTS voice for `say` / `tts-local` (Phonon, in-cluster). The URL is
               # OPENCLAW_TTS_FALLBACK_URL in openclaw-secret. Phonon takes a catalog
-              # voice NAME (a Qwen design prompt gets a 400). Anton = de-DE male; the
+              # voice NAME (a Qwen design prompt gets a 400). Jette = de-DE female (operator choice 2026-12-03; was Anton); the
               # server is German-only on this URL (:8000), English would be :8001.
               # SOP: docs/sops/phonon-tts.md
               - name: OPENCLAW_TTS_VOICE
-                value: "Anton"
+                value: "Jette"
               # Playwright browsers were installed into the PVC during init —
               # point @playwright/mcp at the same location at runtime.
               - name: PLAYWRIGHT_BROWSERS_PATH

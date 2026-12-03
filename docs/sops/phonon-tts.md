@@ -28,7 +28,7 @@ Consumers and how each selects its voice:
 
 | Consumer | Setting | Notes |
 |---|---|---|
-| OpenClaw `say` / `tts-local` | secret `openclaw-secret` key `OPENCLAW_TTS_FALLBACK_URL` = Service `phonon-tts` in `ai` (port 8000, path `/v1`); env `OPENCLAW_TTS_VOICE=Anton` (helmrelease) | German only on this URL. `seed`/`temperature`/`model` in the request are accepted and ignored. A Qwen "design prompt" as voice gets a 400. |
+| OpenClaw `say` / `tts-local` | secret `openclaw-secret` key `OPENCLAW_TTS_FALLBACK_URL` = Service `phonon-tts` in `ai` (port 8000, path `/v1`); env `OPENCLAW_TTS_VOICE=Jette` (helmrelease; was Anton until 2026-12-03) | German only on this URL. `seed`/`temperature`/`model` in the request are accepted and ignored. A Qwen "design prompt" as voice gets a 400. |
 | `openclaw-probe` CronJob | same URL, checks `<base>/health` | `OpenClawVoiceProviderDown` (critical) |
 | Open WebUI | secret `open-webui-tts-secret` `AUDIO_TTS_OPENAI_API_BASE_URL` (seed only) + **live admin UI value** (PersistentConfig: the DB wins) | `alloy` is mapped to Anton/Juniper by `PTTS_OPENAI_VOICES` |
 | Home Assistant | UI-managed (not in git): two Wyoming entries (de `:10401`, en `:10402`), pipeline TTS + `tts.speak` automations | done by the Home Assistant session; HA is hostNetwork and reaches the Service through cluster DNS |
