@@ -264,21 +264,27 @@ kubectl -n ai logs "$OC" -c app --tail=400 | grep "model-fallback/decision"
 # "next=none" means NO fallbacks are configured — the chain is missing.
 ```
 
-**Voice / TTS:** `say.py` uses the local **Qwen3-TTS** (mlx-audio,
-OpenAI-compatible) on the mini (`192.168.30.111`, port 8000) as the **only**
-provider. ElevenLabs was removed on 2026-08-18 (operator decision): it was
-metered, effectively unused (318 of 59k chars), and its budget guard silently
-refused a 4366-char morning briefing so no voice note was sent at all. The base
-URL comes from the `OPENCLAW_TTS_FALLBACK_URL` key (name is legacy, from when
-Qwen3 was the fallback) in the `openclaw-secret` SOPS secret. Qwen3 returns WAV,
-converted to OGG/Opus via ffmpeg — the `sendVoice` flow is unchanged.
+**Voice / TTS:** `say.py` uses the in-cluster **Phonon TTS** (`ai/phonon-tts`,
+OpenAI-compatible, CPU, German voice **Anton** on `:8000`, English **Juniper** on
+`:8001`) as the **only** provider since 2026-12-03; see `docs/sops/phonon-tts.md`.
+It replaced the Mac mini Qwen3-TTS (mlx-audio, `192.168.30.111:8000`), which stays
+untouched as a manual fallback for a few weeks. ElevenLabs was removed on
+2026-08-18 (operator decision): it was metered, effectively unused (318 of 59k
+chars), and its budget guard silently refused a 4366-char morning briefing so no
+voice note was sent at all. The base URL comes from the `OPENCLAW_TTS_FALLBACK_URL`
+key (name is legacy, from when Qwen3 was the fallback) in the `openclaw-secret`
+SOPS secret (Service `phonon-tts` in `ai`, port 8000, path `/v1`) and the voice name
+from the env `OPENCLAW_TTS_VOICE=Anton` (helmrelease). Phonon returns WAV,
+converted to OGG/Opus via ffmpeg: the `sendVoice` flow is unchanged. Synthesis
+runs at ~0.2x real time (a 1200-char chunk in ~15 s versus ~58 s on Qwen3).
 
-Because Qwen3-TTS is a VoiceDesign model, `say` pins `voice` + `seed` on every
-request: without them each chunk of a multi-chunk briefing generated a
-different random voice, and unlucky generations padded dead air (97s of audio
-for 874 chars). A dead-air guard re-synthesises any chunk whose speech rate
-falls below 70% of the batch median. With no cloud fallback left, the
-`openclaw-probe` CronJob treats an unreachable local server as **critical**.
+Phonon takes a catalog voice NAME; the old Qwen "design prompt" voice gets an
+HTTP 400. `say` still sends `seed`/`temperature` and the pinned chunking (1200
+chars) and dead-air guard; the server ignores the former and the guard is
+harmless. (Historical note: Qwen3-TTS was a VoiceDesign model, so `voice` + `seed`
+had to be pinned or every chunk of a briefing got a different voice.) With no
+cloud fallback left, the `openclaw-probe` CronJob treats an unreachable TTS
+server as **critical** (`OpenClawVoiceProviderDown`).
 
 **HA Assist fallback (conversation agent):** The gateway's OpenAI-compatible
 `/v1/chat/completions` endpoint is enabled (config-guard block in
@@ -671,7 +677,9 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
 
 **HA voice STT/TTS (Mac Mini):** In addition to Ollama, the Mac Mini
 (`192.168.30.111`) runs two host-managed (launchd) Wyoming services for the
-HA voice pipeline:
+HA voice pipeline (the in-cluster Phonon TTS, `docs/sops/phonon-tts.md`, now
+offers Wyoming TTS per language on `phonon-tts.ai:10401` (de) / `:10402` (en);
+`wyoming-piper` stays as an independent fallback):
 
 | Service | Port | Purpose |
 |---------|------|---------|

@@ -149,14 +149,16 @@ which is roughly 2–3× slower than `gpt-5.6-terra` (measured 2026-08-18: 489 s
 `timeoutSeconds: 1200`, but a job with a tighter timeout would start failing on
 fallback only — check the margin before clearing a pin elsewhere.
 
-### TTS topology (changed 2026-08-18)
+### TTS topology (changed 2026-08-18; provider switched to in-cluster Phonon 2026-12-03)
 
 - **ElevenLabs is gone.** Removed by operator decision: metered, effectively
   unused (318 of 59k chars), and its budget guard silently killed a whole
   briefing. There is now **one** provider.
-- **Self-hosted Qwen3-TTS** on the Mac mini, `OPENCLAW_TTS_FALLBACK_URL`
-  (`…:8000/v1`, `POST /audio/speech`). The env var keeps its historical
-  "fallback" name; it is the primary and only path. If it is unreachable the
+- **Self-hosted Phonon TTS, in-cluster** (`ai/phonon-tts`, `docs/sops/phonon-tts.md`),
+  `OPENCLAW_TTS_FALLBACK_URL` (Service `phonon-tts` in `ai` (port 8000, path `/v1`),
+  `POST /audio/speech`; German voice Anton via `OPENCLAW_TTS_VOICE`). The env var keeps
+  its historical "fallback" name; it is the primary and only path. The former Mac mini
+  Qwen3-TTS server stays untouched as a manual fallback (restore its URL in the secret). If it is unreachable the
   error propagates loudly — there is no silent second provider.
 - **The 4000-char ElevenLabs budget guard is retired.** It was the cause of the
   2026-08-18 morning failure (`say: refused — text length 4366 > 4000 chars`).
@@ -166,14 +168,17 @@ fallback only — check the margin before clearing a pin elsewhere.
   **Do not reintroduce a TTS-side length guard below the briefing cap** — length
   is bounded at the source, in `morning_briefing.py`.
 - **Chunk and stitch.** The model truncates above ~1500 chars, so text is split
-  at sentence boundaries into ≤1200-char chunks, synthesized serially (~58 s
-  each) and concatenated with `ffmpeg`. `ffmpeg` is therefore a hard dependency
+  at sentence boundaries into ≤1200-char chunks, synthesized serially (~15 s
+  each on Phonon; ~58 s on the old Qwen3 server) and concatenated with `ffmpeg`. `ffmpeg` is therefore a hard dependency
   of stage 4b.
-- **Voice and seed are pinned** (`OPENCLAW_TTS_VOICE`, `OPENCLAW_TTS_SEED`,
-  `OPENCLAW_TTS_TEMPERATURE`). Qwen3-TTS here is a VoiceDesign model: unpinned,
-  every chunk generated a *different* voice and an unlucky chunk padded dead air.
-  A dead-air guard re-synthesises any chunk whose chars/sec collapses below
-  `DEADAIR_RATIO` of the batch median. **Keep these pinned.**
+- **Voice is pinned** (`OPENCLAW_TTS_VOICE=Anton`, a Phonon catalog voice NAME; a
+  Qwen design prompt gets an HTTP 400). Phonon voices are fixed embeddings, so every
+  chunk sounds the same; `OPENCLAW_TTS_SEED`/`_TEMPERATURE` are still sent but ignored.
+  (Under Qwen3-TTS, a VoiceDesign model, unpinned chunks got different voices and an
+  unlucky chunk padded dead air, hence the dead-air guard that re-synthesises any
+  chunk whose chars/sec collapses below `DEADAIR_RATIO` of the batch median; it is
+  harmless with Phonon. **Keep the voice pinned.**) English text on this URL is
+  spoken by the German instance (accent); an English endpoint exists on `:8001`.
 
 ## 3) Blueprints
 

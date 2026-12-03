@@ -2611,7 +2611,7 @@ spec:
               # OPENCLAW_TTS_FALLBACK_URL in openclaw-secret. Phonon takes a catalog
               # voice NAME (a Qwen design prompt gets a 400). Anton = de-DE male; the
               # server is German-only on this URL (:8000), English would be :8001.
-              # Plan: runbooks/maintenance/plans/phonon-tts-service.md
+              # SOP: docs/sops/phonon-tts.md
               - name: OPENCLAW_TTS_VOICE
                 value: "Anton"
               # Playwright browsers were installed into the PVC during init —

@@ -133,15 +133,15 @@ in `workspace_chats.response`, not configuration.
 - Google Generative AI: conversation, TTS, AI task, STT
 - Google Translate: TTS
 
-**OpenClaw voice synthesis (say.py):** self-hosted **Qwen3-TTS** (mlx-audio)
-on the Mac mini, Trusted VLAN. The base URL comes from the
+**OpenClaw voice synthesis (say.py):** self-hosted **Phonon TTS** in the cluster
+(`ai/phonon-tts`, `docs/sops/phonon-tts.md`; the Mac mini Qwen3-TTS is the manual
+fallback). The base URL comes from the
 `OPENCLAW_TTS_FALLBACK_URL` key (name is legacy) in the `openclaw-secret` SOPS
 secret — never hard-code it here. This is the **only** provider — ElevenLabs was removed on
 2026-08-18 (metered, effectively unused, and its character guard once blocked a
-whole morning briefing). Qwen3 returns WAV, which say.py converts to OGG/Opus
-via ffmpeg before `sendVoice`. Voice/seed are pinned so multi-chunk briefings
-keep one consistent voice; a dead-air guard re-synthesises any chunk whose
-speech rate collapses. If the local server is down there is NO fallback — the
+whole morning briefing). Phonon returns WAV, which say.py converts to OGG/Opus
+via ffmpeg before `sendVoice`. The voice (a Phonon catalog name) is pinned so multi-chunk briefings
+keep one consistent voice. If the TTS server is down there is NO fallback — the
 openclaw-probe CronJob pages critical.
 
 ### Testing Endpoints

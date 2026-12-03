@@ -24,8 +24,7 @@ spec:
   values:
     # Phonon TTS (gradium 40m multilingual, CPU, q8) -- replaces the Mac mini
     # Qwen3-TTS server. ONE pod, TWO containers (one per language: the server
-    # takes a single --lang), same model volume. Plan:
-    # runbooks/maintenance/plans/phonon-tts-service.md, SOP docs/sops/phonon-tts.md.
+    # takes a single --lang), same model volume. SOP: docs/sops/phonon-tts.md.
     #
     # ClusterIP ONLY. Home Assistant (hostNetwork + cluster DNS) speaks Wyoming
     # to 10401/10402, OpenClaw and Open WebUI use the OpenAI endpoint on 8000

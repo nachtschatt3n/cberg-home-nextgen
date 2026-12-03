@@ -47,10 +47,14 @@ Declarative source-of-truth:
 
 1. Default to `longhorn-static` with a speaking name; use `longhorn` only
    where a name is impossible (StatefulSet volumeClaimTemplates).
-2. Apply the PV + PVC through GitOps. The Longhorn `Volume` CR must be applied
-   MANUALLY (`kubectl apply -f .../longhorn-volume.yaml`) and kept OUT of
-   `app/kustomization.yaml` — Flux's `targetNamespace` would override its
-   `namespace: storage` and create a broken duplicate.
+2. Apply the PV + PVC through GitOps. The Longhorn `Volume` CR lives in
+   namespace `storage`, so it must NOT share a Flux Kustomization that sets
+   `targetNamespace` (it would rewrite the namespace and create a broken
+   duplicate). Give it its OWN Kustomization without `targetNamespace` (pattern:
+   `kubernetes/apps/ai/phonon-tts/ks.yaml` + `volume/`, annotation
+   `kustomize.toolkit.fluxcd.io/prune: disabled` so removing the file never
+   deletes data; the app Kustomization `dependsOn` it). Older apps still keep
+   `longhorn-volume.yaml` out of `app/kustomization.yaml` and apply it by hand.
 3. Validate attachment, mount, and workload readiness.
 4. Verify backups and health before major upgrades.
 
@@ -199,12 +203,16 @@ and only here.
 
 ### The one cost of a static volume — do not let it push you back to dynamic
 
-The Longhorn `Volume` CR needs **one manual `kubectl apply`**. Flux cannot own
-it: the app Kustomization's `targetNamespace` silently overrides the CR's
-`namespace: storage`, producing a duplicate in the app namespace that Longhorn
-does not manage. Keep `longhorn-volume.yaml` in the app folder as
-version-controlled source, apply it by hand once, and let Flux manage `pv.yaml`
-and the PVC.
+The Longhorn `Volume` CR cannot live in the app Kustomization: its
+`targetNamespace` silently overrides the CR's `namespace: storage`, producing a
+duplicate in the app namespace that Longhorn does not manage. Two ways out:
+**(preferred, since 2026-12-03)** a second Flux Kustomization WITHOUT
+`targetNamespace` that owns only the Volume (`phonon-tts-volume`; set
+`kustomize.toolkit.fluxcd.io/prune: disabled` on the Volume, and no `namespace:`
+in that directory's `kustomization.yaml`), with the app Kustomization
+`dependsOn` it; or the older manual route: keep `longhorn-volume.yaml` in the
+app folder as version-controlled source, apply it by hand once, and let Flux
+manage `pv.yaml` and the PVC.
 
 If you skip it the PVC sits `Pending` — that is the expected failure mode and a
 prompt to apply the Volume, **not** a reason to switch to dynamic provisioning.

@@ -33,6 +33,14 @@ Version: 2026.07.12 · Status: **live** · Owner: Mathias + Claude session log
 > ha-mcp gives every OpenClaw agent house control; the gemma agent is unused
 > by voice but available.
 >
+> **2026-12-03 update:** the Qwen3-TTS on the Mac mini described below has been
+> replaced in-cluster by Phonon TTS (`docs/sops/phonon-tts.md`; Wyoming TTS per
+> language on `phonon-tts.ai:10401` de / `:10402` en). OpenClaw and Open WebUI
+> already use it; the HA pipelines/automations that still name
+> `tts.openai_tts_qwen3_voice` are being repointed by the Home Assistant session
+> (the Qwen entity stays as fallback until then). Sections below that mention
+> Qwen3 are historical.
+>
 > **Bilingual (2026-07-12 late):** the Voice PE runs TWO wake words:
 > **"Okay Nabu" → "Local + OpenClaw" (German)** and **"Hey Jarvis" →
 > "Local + OpenClaw EN" (English)**. Same OpenClaw agent + Qwen3-TTS

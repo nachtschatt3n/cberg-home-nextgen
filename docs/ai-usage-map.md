@@ -67,6 +67,16 @@ the GGUF `gemma4:26b` unless its own owner has changed it.**
 
 ---
 
+## Text-to-Speech (in-cluster Phonon, since 2026-12-03)
+
+| Consumer | Config | Voice |
+|----------|--------|-------|
+| OpenClaw `say` / `tts-local` | `openclaw-secret` `OPENCLAW_TTS_FALLBACK_URL` + env `OPENCLAW_TTS_VOICE` | Anton (de) |
+| Open WebUI read-aloud | `open-webui-tts-secret` (seed) + admin UI (PersistentConfig) | `alloy` mapped to Anton |
+| Home Assistant | UI Wyoming entries `phonon-tts.ai:10401` (de) / `:10402` (en) | Anton / Juniper |
+
+Service `ai/phonon-tts` (SOP `docs/sops/phonon-tts.md`). The Mac mini Qwen3-TTS (`:8000`) is a manual fallback, not a consumer-facing default any more.
+
 ## AI Infrastructure (No Direct Model Inference)
 
 | App | Namespace | Role | Config Location |
