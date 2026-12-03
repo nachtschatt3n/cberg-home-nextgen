@@ -100,7 +100,7 @@ Logs reach Elasticsearch automatically (`logs-generic-default`, pod prefix `phon
 - `runbooks/health-check.sh` (openclaw voice section) probes `<OPENCLAW_TTS_FALLBACK_URL minus /v1>/health` from the OpenClaw pod.
 - Synthetic canary CronJob `phonon-tts-canary` (every 5 min): real German and English synthesis, pushes `phonon_canary_{success,ttfa_seconds,rtf,last_run_timestamp_seconds}{lang}` to the Pushgateway (job `phonon-tts-canary`).
 - Alerts (`phonon-tts-alerts.yaml`, all `category=ai component=phonon-tts`): `PhononTTSPodNotReady` (critical, 5 m), `PhononTTSPodCrashLooping` (critical), `PhononTTSPodRestarted` (warning), `PhononTTSMemoryNearLimit` (warning), `PhononTTSCanaryFailing` (warning 10 m) and `PhononTTSCanaryFailingLong` (critical 30 m), `PhononTTSSlow` (RTF > 0.5, 15 m), `PhononTTSCanaryStale`, `PhononTTSCanaryAbsent`. `OpenClawVoiceProviderDown` remains the consumer-side alert. CPU throttling is deliberately not alerted (see `node-hardware-alerts.yaml`).
-- No SLO entry yet (optional follow-up: a canary-based availability SLO needs a DB row, hand-written burn-rate rules in `slo-burn-rate-alerts.yaml` and a row in `docs/sops/sli-catalog.md`).
+- SLO `phonon-tts-availability` (99% / 7d, from the canary): DB row via `policy-cli.py slo`, recording + `absent()` rules in `slo-burn-rate-alerts.yaml`, row 11 in `docs/sops/sli-catalog.md`.
 
 ## 10) Security Check
 

@@ -6,6 +6,8 @@
 # to nothing between two sweeps with no page.
 #
 # CONTRACT WITH THE DB (read it, do not paraphrase it):
+#   (2026-12-03: a sixth SLO, phonon-tts-availability, was added on the
+#   same pattern; wherever "five" appears below read six.)
 #   * The five `slo:sli_ratio` expressions below are the `query_json`
 #     numerator/denominator of the DB rows VERBATIM, combined exactly as
 #     runbooks/lib/slo/clients.py:windowed_ratio() combines them:
@@ -122,6 +124,18 @@ spec:
         - record: slo:target
           labels:
             slo: unifi-device-availability
+          expr: vector(0.99)
+
+        - record: slo:sli_ratio
+          labels:
+            slo: phonon-tts-availability
+          expr: |
+            ((count(phonon_canary_success == 1) or on() (count(phonon_canary_success) * 0)))
+            /
+            ((count(phonon_canary_success) or on() vector(0)))
+        - record: slo:target
+          labels:
+            slo: phonon-tts-availability
           expr: vector(0.99)
 
         # Burn rates over each window the DB names. Generic over the `slo`
@@ -247,6 +261,20 @@ spec:
               15 minutes. Every SloErrorBudgetBurnRate* alert for this SLO is
               INERT while this fires. Source metric: probe_success with
               probe_class="http" (check BlackboxProbesAbsent).
+        - alert: SloSliAbsent
+          expr: absent(slo:sli_ratio{slo="phonon-tts-availability"})
+          for: 15m
+          labels:
+            severity: warning
+            category: slo
+            component: slo-burn-rate
+          annotations:
+            summary: "SLO {{ $labels.slo }} has no SLI samples — its burn-rate alerts are blind"
+            description: >-
+              slo:sli_ratio{slo="{{ $labels.slo }}"} has produced no sample for
+              15 minutes. Every SloErrorBudgetBurnRate* alert for this SLO is
+              INERT while this fires. Source metric: phonon_canary_success
+              (Pushgateway, CronJob ai/phonon-tts-canary; see PhononTTSCanaryAbsent).
         - alert: SloSliAbsent
           expr: absent(slo:sli_ratio{slo="longhorn-volume-health"})
           for: 15m
