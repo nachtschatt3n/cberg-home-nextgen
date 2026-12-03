@@ -446,7 +446,10 @@ delete data). Proven 2026-11-15 on a throwaway repo: with the append-only key,
 `forget --prune` and snapshot removal return HTTP 403 and all data remains
 (`check --read-data` clean); with the admin key prune works. Only the weekly
 prune/check jobs hold the admin key. The provider's own snapshots are the
-second safeguard. NOTE: restic itself appends `serve restic --stdio` to the
+second safeguard (weekly, Monday 02:30, 3 kept since 2026-12-03). They COUNT toward the
+box quota and hold deleted data: on 2026-12-03 ten daily snapshots kept a deleted
+5 TB repo counted and the box stayed at `disk quota exceeded`; check
+`stats.size_snapshots` in the provider API (`/v1/storage_boxes/<id>`) before blaming restic. NOTE: restic itself appends `serve restic --stdio` to the
 `rclone.program` command, so the program string must end at `user@host` (append
 key) or at `user@host rclone` (admin key, repo `rclone:<dir>`).
 

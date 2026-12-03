@@ -28,8 +28,12 @@ resource "hcloud_storage_box" "backup" {
 
   # Hetzner snapshots are the ransomware safeguard: they are managed through
   # the console/API, not over SFTP, so a stolen backup key cannot delete them.
+  # Weekly, 3 kept (changed 2026-12-03 from 10 daily): restic rewrites packs,
+  # so daily snapshots pinned ~10 days of churn and the deleted repo itself,
+  # which filled the quota. Monday 02:30 falls after the Sunday prune.
   snapshot_plan = {
-    max_snapshots = 10
+    max_snapshots = 3
+    day_of_week   = 1
     hour          = 2
     minute        = 30
   }
