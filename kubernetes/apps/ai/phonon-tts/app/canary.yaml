@@ -1,0 +1,105 @@
+---
+# Synthetic canary: really synthesizes a short DE and EN phrase every 5 minutes
+# and pushes the result to the Pushgateway. Catches "pod Ready but cannot
+# synthesize" which readiness probes never see. Alert rules:
+# kubernetes/apps/monitoring/kube-prometheus-stack/app/phonon-tts-alerts.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phonon-tts-canary-script
+data:
+  canary.py: |
+    import json, struct, sys, time, urllib.request
+    HOST = "phonon-tts.ai.svc.cluster.local"
+    PUSH = "http://prometheus-pushgateway.monitoring.svc.cluster.local:9091/metrics/job/phonon-tts-canary/lang/%s"
+    CASES = {
+        "de": (8000, "Anton", "Guten Morgen, das Licht in der Küche ist an."),
+        "en": (8001, "Juniper", "Good morning, the kitchen light is on."),
+    }
+    rc = 0
+    for lang, (port, voice, text) in CASES.items():
+        ok, ttfa, rtf = 0, 0.0, 0.0
+        try:
+            req = urllib.request.Request(
+                "http://%s:%d/v1/audio/speech" % (HOST, port),
+                data=json.dumps({"model": "canary", "input": text, "voice": voice, "response_format": "wav"}).encode(),
+                headers={"Content-Type": "application/json"})
+            t0 = time.time()
+            r = urllib.request.urlopen(req, timeout=60)
+            first = r.read(2048)
+            ttfa = time.time() - t0
+            body = first + r.read()
+            total = time.time() - t0
+            ch = struct.unpack("<H", body[22:24])[0]
+            rate = struct.unpack("<I", body[24:28])[0]
+            pcm = body[body.find(b"data") + 8:]
+            n = len(pcm) // 2
+            samples = struct.unpack("<%dh" % n, pcm[: n * 2]) if n else ()
+            dur = n / ch / rate if n else 0.0
+            rms = (sum(s * s for s in samples) / n) ** 0.5 if n else 0.0
+            # a silent or truncated answer is a failure, not a pass
+            if r.status == 200 and body[:4] == b"RIFF" and dur > 1.0 and rms > 200:
+                ok = 1
+                rtf = total / dur
+        except Exception as e:
+            print("canary %s failed: %r" % (lang, e))
+        metrics = (
+            "phonon_canary_success %d\n"
+            "phonon_canary_ttfa_seconds %.4f\n"
+            "phonon_canary_rtf %.4f\n"
+            "phonon_canary_last_run_timestamp_seconds %d\n" % (ok, ttfa, rtf, time.time())
+        )
+        try:
+            urllib.request.urlopen(urllib.request.Request(PUSH % lang, data=metrics.encode(), method="PUT"), timeout=10)
+        except Exception as e:
+            print("push %s failed: %r" % (lang, e))
+            rc = 1
+        print("canary %s ok=%d ttfa=%.3f rtf=%.3f" % (lang, ok, ttfa, rtf))
+    sys.exit(rc)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: phonon-tts-canary
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 150
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: canary
+              image: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+              command: ["python", "/canary/canary.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 96Mi
+              volumeMounts:
+                - name: canary-script
+                  mountPath: /canary
+                  readOnly: true
+          volumes:
+            - name: canary-script
+              configMap:
+                name: phonon-tts-canary-script

@@ -1,0 +1,145 @@
+---
+# Phonon TTS (kubernetes/apps/ai/phonon-tts). The upstream server exposes NO
+# /metrics, so signals are: kube-state-metrics / cAdvisor for the pod, plus a
+# synthetic canary CronJob (kubernetes/apps/ai/phonon-tts/app/canary.yaml) that
+# really synthesizes DE and EN every 5 min and pushes to the Pushgateway.
+# Readiness alone cannot see "Ready but cannot synthesize".
+# CPU throttling is deliberately NOT alerted (removed 2026-11-28, see
+# node-hardware-alerts.yaml); slow synthesis shows up as canary RTF instead.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+  name: phonon-tts-alerts
+  namespace: monitoring
+spec:
+  groups:
+  - interval: 30s
+    name: phonon-tts.pods.health
+    rules:
+    - alert: PhononTTSPodNotReady
+      annotations:
+        description: Phonon TTS pod {{ $labels.pod }} has been not ready for more
+          than 5 minutes. OpenClaw voice notes, Open WebUI read-aloud and Home
+          Assistant Wyoming TTS are unavailable (Mac mini Qwen is still the fallback).
+        summary: Phonon TTS pod {{ $labels.pod }} is not ready
+      expr: |
+        sum by (namespace, pod) (
+          kube_pod_status_ready{namespace="ai", pod=~"phonon-tts-.*", condition="true"}
+        ) == 0
+      for: 5m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: critical
+    - alert: PhononTTSPodCrashLooping
+      annotations:
+        description: Phonon TTS container {{ $labels.container }} restarted {{ $value
+          | printf "%.0f" }} times in the last 15 minutes (model volume missing or
+          memory limit hit?).
+        summary: Phonon TTS {{ $labels.container }} is crash looping
+      expr: |
+        rate(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-.*"}[15m]) * 900 > 2
+      for: 5m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: critical
+    - alert: PhononTTSPodRestarted
+      annotations:
+        description: Phonon TTS container {{ $labels.container }} restarted at least
+          once in the last 15 minutes.
+        summary: Phonon TTS {{ $labels.container }} restarted
+      expr: |
+        increase(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-.*"}[15m]) > 0
+      for: 1m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning
+    - alert: PhononTTSMemoryNearLimit
+      annotations:
+        description: Phonon TTS container {{ $labels.container }} is at {{ $value |
+          humanizePercentage }} of its memory limit.
+        summary: Phonon TTS {{ $labels.container }} near its memory limit
+      expr: |
+        max by (container) (container_memory_working_set_bytes{namespace="ai",pod=~"phonon-tts-.*",container=~"de|en"})
+        /
+        max by (container) (kube_pod_container_resource_limits{namespace="ai",pod=~"phonon-tts-.*",container=~"de|en",resource="memory"})
+        > 0.85
+      for: 10m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning
+  - interval: 30s
+    name: phonon-tts.canary
+    rules:
+    - alert: PhononTTSCanaryFailing
+      annotations:
+        description: The synthetic canary could not synthesize speech for language
+          {{ $labels.lang }} (HTTP error, empty or silent audio) for 10 minutes
+          although the pod may look Ready. Check `kubectl -n ai logs deploy/phonon-tts
+          -c {{ $labels.lang }}`.
+        summary: Phonon TTS canary failing for {{ $labels.lang }}
+      expr: |
+        phonon_canary_success{job="phonon-tts-canary"} == 0
+      for: 10m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning
+    - alert: PhononTTSCanaryFailingLong
+      annotations:
+        description: Phonon TTS synthesis for {{ $labels.lang }} has been failing for
+          30 minutes. Consumers fall back to nothing (OpenClaw) or must be repointed
+          to the Mac mini Qwen fallback.
+        summary: Phonon TTS ({{ $labels.lang }}) down for 30 minutes
+      expr: |
+        phonon_canary_success{job="phonon-tts-canary"} == 0
+      for: 30m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: critical
+    - alert: PhononTTSSlow
+      annotations:
+        description: Canary real-time factor for {{ $labels.lang }} is {{ $value |
+          printf "%.2f" }} (idle baseline 0.1, gate 0.3). The node is probably
+          CPU-starved.
+        summary: Phonon TTS ({{ $labels.lang }}) synthesis is slow
+      expr: |
+        phonon_canary_rtf{job="phonon-tts-canary"} > 0.5
+      for: 15m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning
+    - alert: PhononTTSCanaryStale
+      annotations:
+        description: The Phonon canary has not reported for {{ $labels.lang }} in
+          over 15 minutes (CronJob suspended, failing or Pushgateway down). A silent
+          canary is not a healthy service.
+        summary: Phonon TTS canary stopped reporting ({{ $labels.lang }})
+      expr: |
+        time() - phonon_canary_last_run_timestamp_seconds{job="phonon-tts-canary"} > 900
+      for: 5m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning
+    - alert: PhononTTSCanaryAbsent
+      annotations:
+        description: No phonon_canary_* series exist at all. The canary CronJob never
+          ran or its Pushgateway series expired; the rules above are blind.
+        summary: Phonon TTS canary metrics absent
+      expr: |
+        absent(phonon_canary_success{job="phonon-tts-canary"})
+      for: 15m
+      labels:
+        category: ai
+        component: phonon-tts
+        severity: warning

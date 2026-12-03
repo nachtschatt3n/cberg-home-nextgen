@@ -30,6 +30,7 @@ resources:
   - ./openclaw-alerts.yaml
   # - ./librechat-alerts.yaml  # DISABLED 2026-10-04 (operator: decommissioned, storage backed up on NAS)
   - ./next-ai-draw-io-alerts.yaml
+  - ./phonon-tts-alerts.yaml
   - ./paperclip-alerts.yaml
   - ./platform-alerts.yaml
   - ./node-hardware-alerts.yaml

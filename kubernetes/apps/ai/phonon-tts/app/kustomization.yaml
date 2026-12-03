@@ -5,3 +5,5 @@ resources:
   - ./pv.yaml
   - ./pvc.yaml
   - ./helmrelease.yaml
+  - ./canary.yaml
+  - ./grafana-dashboard.yaml

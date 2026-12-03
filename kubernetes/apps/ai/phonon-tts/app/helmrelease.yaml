@@ -53,6 +53,11 @@ spec:
               # that clients retry (see docs/sops/phonon-tts.md).
               PTTS_MAX_CONCURRENT_REQUESTS: "4"
               HF_HUB_OFFLINE: "1"
+              # Without a CPU limit the server sizes its thread pool to the HOST
+              # cores (18) and fights other pods: RTF 0.75. Measured on a busy
+              # node 2026-12-03: 8 threads 0.28, 6 threads 0.21, 4 threads 0.23.
+              RAYON_NUM_THREADS: "6"
+              OMP_NUM_THREADS: "6"
             probes:
               liveness:
                 enabled: true
@@ -109,6 +114,11 @@ spec:
               # that clients retry (see docs/sops/phonon-tts.md).
               PTTS_MAX_CONCURRENT_REQUESTS: "4"
               HF_HUB_OFFLINE: "1"
+              # Without a CPU limit the server sizes its thread pool to the HOST
+              # cores (18) and fights other pods: RTF 0.75. Measured on a busy
+              # node 2026-12-03: 8 threads 0.28, 6 threads 0.21, 4 threads 0.23.
+              RAYON_NUM_THREADS: "6"
+              OMP_NUM_THREADS: "6"
             probes:
               liveness:
                 enabled: true

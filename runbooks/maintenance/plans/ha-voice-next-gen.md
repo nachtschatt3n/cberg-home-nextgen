@@ -46,7 +46,8 @@ premises:
     expect_exact: "0"
   - id: image-tag-exists
     why: The standalone image publishes 0.2.0, 0.2.1, 0.2.2 and latest; a pinned tag that vanished breaks the pull.
-    run: curl -s -H "Authorization: Bearer $(curl -s 'https://ghcr.io/token?scope=repository:ohf-voice/app-voice-support-standalone:pull' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')" https://ghcr.io/v2/ohf-voice/app-voice-support-standalone/tags/list
+    run: |-
+      curl -s -H "Authorization: Bearer $(curl -s 'https://ghcr.io/token?scope=repository:ohf-voice/app-voice-support-standalone:pull' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')" https://ghcr.io/v2/ohf-voice/app-voice-support-standalone/tags/list
     expect_contains: "0.2.2"
   - id: no-bench-namespace-left
     why: The investigation used a scratch namespace voice-bench; it must be gone.
