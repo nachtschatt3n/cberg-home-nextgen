@@ -4,6 +4,8 @@
 # synthetic canary CronJob (kubernetes/apps/ai/phonon-tts/app/canary.yaml) that
 # really synthesizes DE and EN every 5 min and pushes to the Pushgateway.
 # Readiness alone cannot see "Ready but cannot synthesize".
+# Pod selectors match only the Deployment pods (phonon-tts-<rs>-<id>), NOT the
+# phonon-tts-canary-* job pods, which are Completed (never ready) by design.
 # CPU throttling is deliberately NOT alerted (removed 2026-11-28, see
 # node-hardware-alerts.yaml); slow synthesis shows up as canary RTF instead.
 apiVersion: monitoring.coreos.com/v1
@@ -28,7 +30,7 @@ spec:
         summary: Phonon TTS pod {{ $labels.pod }} is not ready
       expr: |
         sum by (namespace, pod) (
-          kube_pod_status_ready{namespace="ai", pod=~"phonon-tts-.*", condition="true"}
+          kube_pod_status_ready{namespace="ai", pod=~"phonon-tts-[a-z0-9]{9,10}-[a-z0-9]{5}", condition="true"}
         ) == 0
       for: 5m
       labels:
@@ -42,7 +44,7 @@ spec:
           memory limit hit?).
         summary: Phonon TTS {{ $labels.container }} is crash looping
       expr: |
-        rate(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-.*"}[15m]) * 900 > 2
+        rate(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-[a-z0-9]{9,10}-[a-z0-9]{5}"}[15m]) * 900 > 2
       for: 5m
       labels:
         category: ai
@@ -54,7 +56,7 @@ spec:
           once in the last 15 minutes.
         summary: Phonon TTS {{ $labels.container }} restarted
       expr: |
-        increase(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-.*"}[15m]) > 0
+        increase(kube_pod_container_status_restarts_total{namespace="ai", pod=~"phonon-tts-[a-z0-9]{9,10}-[a-z0-9]{5}"}[15m]) > 0
       for: 1m
       labels:
         category: ai
@@ -66,9 +68,9 @@ spec:
           humanizePercentage }} of its memory limit.
         summary: Phonon TTS {{ $labels.container }} near its memory limit
       expr: |
-        max by (container) (container_memory_working_set_bytes{namespace="ai",pod=~"phonon-tts-.*",container=~"de|en"})
+        max by (container) (container_memory_working_set_bytes{namespace="ai",pod=~"phonon-tts-[a-z0-9]{9,10}-[a-z0-9]{5}",container=~"de|en"})
         /
-        max by (container) (kube_pod_container_resource_limits{namespace="ai",pod=~"phonon-tts-.*",container=~"de|en",resource="memory"})
+        max by (container) (kube_pod_container_resource_limits{namespace="ai",pod=~"phonon-tts-[a-z0-9]{9,10}-[a-z0-9]{5}",container=~"de|en",resource="memory"})
         > 0.85
       for: 10m
       labels:
