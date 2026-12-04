@@ -479,8 +479,8 @@ executed exactly as PROC says, with the §3.0 table applied row by row (the tabl
 .venv/bin/python3 runbooks/plan-premises.py talos-linux-1.14.6 --require-premises
 ```
 **PASS:** every premise passes. **Run it at the operator GO and once at window start, NEVER mid-roll:** the premises describe the
-PRE-roll world (`nodes-on-v1.14.1`, etcd `3.7.1` x3, the 2 h/24 h election premises, `kubelets-on-1.36.0`) and several of them
-legitimately FAIL after the canary reboots. **At 2026-11-27 ~09:00Z it prints FAIL for exactly two premises:** `etcd-elections-24h-below-6` (got `11.003820771101076`) and
+PRE-roll world (`nodes-on-v1.14.1`, etcd `3.7.1` x3, `kubelets-on-1.36.0`) and several of them
+[2026-12-04 correction: the election and off-site gates are no longer premises; `plan-premises.py --require-premises` must print PASS for ALL 19 premises. The election and off-site gates run as section 2.1a (window agent, at the GO and at window start) and are enforced by 2.2/2.3. The 2026-11 FAIL history below is retained as history only.] legitimately FAIL after the canary reboots. **At 2026-11-27 ~09:00Z it prints FAIL for exactly two premises:** `etcd-elections-24h-below-6` (got `11.003820771101076`) and
 `etcd-elections-last-2h-zero` (got `1.00418410041841`); `offsite-restic-seed-not-running` passes (`0`). History: **At 2026-11-16 07:05Z it prints FAIL for exactly two premises:**
 `etcd-elections-24h-below-6` (54.02) and `offsite-restic-seed-not-running` (2) - each a gate that can and does fail on live data.
 (Earlier the same day `etcd-elections-last-2h-zero` and `etcd-wal-fsync-p99-below-50ms-10m` also failed; by 07:00Z both read clean, which is
@@ -490,12 +490,13 @@ why section 2.2 demands two reads 15 minutes apart.) The factory premise can tak
 
 ```bash
 Q='/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query='
-kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))" | jq -r '.data.result[0].value[1]'   # PASS: matches ^[0-5](\.[0-9]+)?$ ; FAIL (NO-GO): 12.0042 on 2026-12-04, null (no data) also fails
+kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))" | jq -r '.data.result[0].value[1]'   # PASS: value <= 5.5 (same limit etcdquiet.py enforces; NOT merely < 6) ; FAIL (NO-GO): 12.0042 on 2026-12-04, null (no data) also fails
 kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B2h%5D))" | jq -r '.data.result[0].value[1]'    # PASS: exactly 0 ; FAIL: any non-zero float or null
 kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite                                 # PASS: exactly 0 ; FAIL: 1 on 2026-12-04 (offsite-backup-core-29939080)
 ```
 Any FAIL = NO-GO for the day (not a waiver). These are the former premises `etcd-elections-24h-below-6`, `etcd-elections-last-2h-zero` and
 `offsite-restic-seed-not-running`, verbatim. The 24 h and 2 h reads are also what `etcdquiet.py` start mode (2.2) reports per member.
+**Execution hook (2026-12-04 review): the window agent runs all three 2.1a lines at the GO and again at window start, and section 3.1 item 1 re-runs them before the canary; any FAIL = NO-GO. 2.1a is prose by design: the scripted enforcement is 2.2 (`etcdquiet.py`) and 2.3 (`offsite_fence.py`).**
 
 ### 2.2 The etcd-quiet HARD gate (new; reads Prometheus through the apiserver service proxy, no port-forward to die)
 
@@ -621,7 +622,7 @@ for b in bad: print("  -", b)
 sys.exit(1 if bad else 0)
 PY
 .venv/bin/python3 "$SCR/offsite_fence.py"                      # GATE: VERDICT CLEAR
-kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite     # second reader: must print 0 (this is premise offsite-restic-seed-not-running)
+kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite     # second reader: must print 0 (this is gate 2.1a line 3, formerly premise offsite-restic-seed-not-running)
 ```
 **Handles "no such Job".** The script lists Jobs (`kubectl get jobs -n backup`) instead of reading `job/offsite-seed-core` by name, so a seed Job that already
 finished and was garbage-collected (`ttlSecondsAfterFinished: 604800`) or was never re-created reads as "no active job" = no fence, not as a `NotFound` error
@@ -751,7 +752,7 @@ Execute PROC Phase A and Phase B **step by step as written**, with §3.0 substit
    §2.3 re-run (CLEAR, `0`). The previous node's `returned-<node>.epoch` is written at the first line of PROC 3.10 (`date +%s`, node seen `Ready`). A FAIL with a node
    already on v1.14.7 = STOP part-rolled (PROC §3.11 split rule; PROC §5.2). Never roll a second node into an etcd that has elected since the last node returned.
 3. **After each node returns:** run CA8 (§4.1) on that node, in addition to PROC §4.1.
-4. **Never re-run `plan-premises.py` mid-roll** (§2.1): `nodes-on-v1.14.1`, the etcd `3.7.1` group and both election premises are pre-roll facts.
+4. **Never re-run `plan-premises.py` mid-roll** (§2.1): `nodes-on-v1.14.1`, the etcd `3.7.1` group and the etcd election gates (2.1a/2.2) are pre-roll facts.
 5. **Skip PROC §3.7b (the Kubernetes 1.36.6 image pre-pull)** and take PROC §3.K0's DEFER branch without running its clock (section 3.2). Nothing is pre-pulled onto the nodes for Phase K in this plan.
 
 ### 3.2 Phase K — DEFERRED (changed 2026-11-27; PROC §3.7b and §3.K1–§3.K7 are NOT executed)
