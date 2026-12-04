@@ -128,7 +128,7 @@ rollback_class: git-revert        # one commit revert. The two forward-moving su
 finding_refs: [F-f1e564f2]        # RE-QUERIED 2026-11-16 (`policy-cli.py finding list --grep kube-prometheus-stack`): F-f1e564f2
                                   # "kube-prometheus-stack: chart 92.22.0 -> 93.3.0 (major)", severity critical, status unchanged
                                   # (filed after 2026-11-14, when no such finding existed and this field read []).
-status: draft
+status: superseded                    # 2026-12-04: ALREADY APPLIED: HelmRelease at 94.4.0 (PR #618, 2fd8db112, 2026-12-01; Helm rev 52). Open follow-up: Renovate #661 94.4.0->94.4.2 held by the time-boxed *kube-prometheus-stack* deny rule (revisit by 2026-12-31).
 window: null
 premises:
   # Re-checked at EXECUTION time. Re-run live 2026-12-01 (retarget to 94.3.0). `talos-roll-has-happened` FAILS today BY DESIGN

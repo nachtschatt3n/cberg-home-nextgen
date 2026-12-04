@@ -117,7 +117,7 @@ finding_refs: [F-7fcaa999, F-49bd6dc8, F-e3d69562, F-23bcd941, F-6d091215, F-abb
                                         # nextcloud-redis; policy-cli finding list --grep redis, 2026-11-30) plus F-8792dba3 (lockstep scope,
                                         # resolved by carrying all nine here) and F-4072d262 (persistent redis on 8.12 needs backup +
                                         # rollback, section 2 g and section 5). Not security-driven; no vulnerability detail is recorded here.
-status: draft
+status: superseded                    # 2026-12-04: ALREADY APPLIED: all nine consumers run redis:8.12.0-alpine (Renovate #590 merged 2026-11-24 + legs commits). Backup/forward-load proofs for the durable legs and the retries restore were not verified.
 review: null
 window: null                            # the scheduler slots it. NEEDS a Sunday attended slot (135 min > sat-attended 70). Do not use
                                         # sun-attended:2026-12-13 (flux-oci-chart-sources) or sun-attended:2026-12-20 (postgres-digest-refresh-2026-11).
