@@ -63,7 +63,11 @@ finding_refs: [F-c9119797]            # "traccar: image traccar/traccar 6.17.0@s
                                       # with policy-cli finding list --grep traccar. F-aa844d04 is cited via security_ref
                                       # (a citation), not claimed here; F-36eb4b81 (FindMy feeder, plan section) is unrelated and stays open.
 review: ready-for-go@2026-12-01   # plan-reviewer 2026-12-01 (independent reviewer, premises re-run live)
-status: vetted
+status: superseded                    # 2026-12-04: 6.18.0 LANDED via Renovate #644 (bce140a65, 2026-12-01) before a window ran this plan; live runs
+                                      # traccar/traccar:6.18.0@sha256:6fcefa27... (verified 2026-12-04). The Liquibase 6.18.0 changelog already ran. The next step
+                                      # is the patch 6.18.1 (published 2026-12-03): no schema step expected for a patch; it is G5-cooldown HELD (24 h) and will be
+                                      # taken by window Step 0 / coverage.py once eligible, so it needs no plan of its own. Verify the post-bump state with the
+                                      # section 4 checks only if a regression shows.
 window: null
 premises:
   - id: live-image-still-6.17.0
