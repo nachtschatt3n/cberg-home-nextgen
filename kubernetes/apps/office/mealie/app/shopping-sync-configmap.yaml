@@ -10,32 +10,31 @@ data:
   # variable would be silently blanked. Python reads its config from os.environ.
   sync.py: |
     #!/usr/bin/env python3
-    """Push Mealie shopping-list items onto the household's Home Assistant list.
+    """Two-way sync between the Mealie shopping list and the household's Home
+    Assistant (Alexa-backed) shopping list.
 
-    The family already keeps its shopping list on an Alexa-backed HA todo entity
-    and asks Alexa for it out loud. Mealie planning a week of meals is only useful
-    if the ingredients land on THAT list, so this syncs into the existing entity
-    rather than introducing a second list nobody would look at.
+    Home Assistant is the source of truth (it is what the family sees, hears and
+    ticks off in the shop). Mealie is a mirror that also feeds it:
 
-    Deliberately ADD-ONLY
-    ---------------------
-    Items are pushed to Home Assistant and never removed by this job. Two reasons,
-    both learned rather than assumed:
+      Mealie -> HA   new unchecked Mealie items are added to HA (as before).
+      HA -> Mealie   open HA items Mealie does not know yet (voice, Alexa, shoplist)
+                     are added to Mealie.
+      Status         ticking off / reopening on EITHER side follows to the other.
+                     Removal on HA ticks the Mealie item off (bought or dropped).
 
-      * The Alexa integration normalises item text to sentence case, so
-        `todo.remove_item` matched on the string we SENT returns HTTP 500. Removal
-        has to match the stored summary or uid, which makes it fragile.
-      * The list is shared with voice input. A sync that deletes could delete an
-        item somebody added by speaking, which is far worse than leaving a stale
-        entry that a human can tick off.
+    Deliberately never DELETES anything on either side. The Alexa integration
+    rewrites text to sentence case, so removal by text is fragile, and a sync that
+    deletes could delete something somebody just said out loud. Ticking is
+    reversible; deleting is not.
 
-    Checking things off stays where the household already does it -- on Alexa.
+    State lives in Mealie, on each item's `extras` (no database, no volume):
+      ha_synced  ISO time the item was first linked / pushed
+      ha_uid     uid of the matching Home Assistant item
+      ha_state   last agreed state, "open" or "done"; tells us WHICH side changed
+      ha_exclude skip the item permanently (staples like water)
 
-    State lives in Mealie
-    ---------------------
-    Each pushed item is stamped `extras.ha_synced`, so nothing is sent twice and
-    the job needs no database or volume of its own. Set `extras.ha_exclude` on an
-    item (staples like water) to have it skipped permanently.
+    NOTE: no shell-style dollar-brace anywhere in this script. Cluster-wide Flux
+    postBuild substitution rewrites those inside ConfigMap data.
     """
 
     import json
@@ -43,7 +42,7 @@ data:
     import sys
     import urllib.error
     import urllib.request
-    from datetime import datetime, timezone
+    from datetime import datetime, timezone, timedelta
 
     MEALIE_URL = os.environ["MEALIE_URL"].rstrip("/")
     MEALIE_TOKEN = os.environ["MEALIE_TOKEN"]
@@ -51,12 +50,19 @@ data:
     HA_TOKEN = os.environ["HA_TOKEN"]
     HA_ENTITY = os.environ["HA_TODO_ENTITY"]
     DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
+    # A text-matched (legacy, uid-less) item that is missing on HA is only treated as
+    # gone once it is older than this, so a just-pushed item cannot be mistaken for
+    # a removed one while Alexa is still propagating it.
+    GONE_GRACE = timedelta(minutes=15)
+
+    stats = {"pushed": 0, "ha_to_mealie": 0, "mealie_ticked": 0, "ha_ticked": 0,
+             "ha_reopened": 0, "mealie_reopened": 0, "linked": 0}
 
 
-    def request(url, token, method="GET", payload=None, scheme="Bearer"):
+    def request(url, token, method="GET", payload=None):
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", scheme + " " + token)
+        req.add_header("Authorization", "Bearer " + token)
         if data:
             req.add_header("Content-Type", "application/json")
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -68,27 +74,32 @@ data:
         return request(MEALIE_URL + path, MEALIE_TOKEN, method, payload)
 
 
-    def home_assistant(service, payload):
-        return request(
-            HA_URL + "/api/services/todo/" + service, HA_TOKEN, "POST", payload
-        )
+    def ha_service(service, payload, response=False):
+        path = "/api/services/todo/" + service + ("?return_response=true" if response else "")
+        return request(HA_URL + path, HA_TOKEN, "POST", payload)
+
+
+    def norm(text):
+        return " ".join((text or "").split()).casefold()
+
+
+    def ha_items():
+        resp = ha_service("get_items", {"entity_id": HA_ENTITY}, response=True)
+        items = []
+        for entity in ((resp or {}).get("service_response") or {}).values():
+            items.extend(entity.get("items", []))
+        return items
 
 
     def item_text(item):
-        """What the shopping list should say.
-
-        The HA todo entity backing this list reports supported_features=7 --
-        create, delete and update only. There is no quantity field, no due date
-        and no description, so the amount has to be folded into the single line of
-        text or it is simply lost.
-        """
+        """The single line of text the HA list can hold (no quantity/note fields)."""
         display = (item.get("display") or "").strip()
         if display:
             return display
         parts = []
         quantity = item.get("quantity")
         if quantity:
-            parts.append(("%g" % quantity))
+            parts.append("%g" % quantity)
         unit = (item.get("unit") or {}).get("name")
         if unit:
             parts.append(unit)
@@ -101,64 +112,203 @@ data:
         return " ".join(parts).strip()
 
 
-    def already_on_list(existing, text):
-        """Alexa rewrites item text to sentence case, so equality has to ignore it."""
-        return text.strip().casefold() in existing
+    def parse_time(value):
+        try:
+            t = datetime.fromisoformat(value)
+            return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+
+
+    def save_item(item, **extra_updates):
+        """PUT an item back with updated extras / checked state."""
+        if DRY_RUN:
+            return
+        current = mealie("/api/households/shopping/items/" + item["id"])
+        current["extras"] = dict(current.get("extras") or {})
+        for key, value in extra_updates.pop("extras", {}).items():
+            current["extras"][key] = value
+        for key, value in extra_updates.items():
+            current[key] = value
+        mealie("/api/households/shopping/items/" + item["id"], "PUT", current)
 
 
     def main():
-        response = home_assistant("get_items?return_response=true", {"entity_id": HA_ENTITY})
-        existing = set()
-        for entity in (response or {}).get("service_response", {}).values():
-            for entry in entity.get("items", []):
-                existing.add((entry.get("summary") or "").strip().casefold())
-        print("home assistant list holds %d item(s)" % len(existing))
+        ha = ha_items()
+        by_uid = {i["uid"]: i for i in ha}
+
+        def find_by_text(text, want_open_first=True):
+            hits = [i for i in ha if norm(i.get("summary")) == norm(text)]
+            hits.sort(key=lambda i: 0 if i.get("status") == "needs_action" else 1)
+            return hits[0] if hits else None
+
+        print("home assistant list holds %d item(s), %d open"
+              % (len(ha), sum(1 for i in ha if i.get("status") == "needs_action")))
 
         lists = mealie("/api/households/shopping/lists?perPage=100")["items"]
-        pushed = skipped = excluded = 0
+        linked_uids = set()
+        mealie_open_text = {}  # norm(text) -> (list, item) for unchecked, unlinked items
+        details = []
 
         for shopping_list in lists:
             detail = mealie("/api/households/shopping/lists/" + shopping_list["id"])
+            details.append(detail)
+            for item in detail.get("listItems") or []:
+                uid = (item.get("extras") or {}).get("ha_uid")
+                if uid:
+                    linked_uids.add(uid)
+
+        # 1) Mealie -> HA: push new unchecked items.
+        for detail in details:
             for item in detail.get("listItems") or []:
                 extras = item.get("extras") or {}
-                if item.get("checked"):
+                if item.get("checked") or extras.get("ha_exclude") or extras.get("ha_synced"):
                     continue
-                if extras.get("ha_exclude"):
-                    excluded += 1
-                    continue
-                if extras.get("ha_synced"):
-                    skipped += 1
-                    continue
-
                 text = item_text(item)
                 if not text:
                     print("  ! item %s has no text to send, skipping" % item["id"])
                     continue
-
-                if not already_on_list(existing, text):
-                    if DRY_RUN:
-                        print("  would push: %s" % text)
-                    else:
-                        home_assistant("add_item", {"entity_id": HA_ENTITY, "item": text})
-                        print("  pushed: %s" % text)
-                    pushed += 1
+                match = find_by_text(text)
+                if match is not None and match.get("status") == "needs_action":
+                    print("  already present on HA, linking: %s" % text)
+                    uid = match["uid"]
                 else:
-                    print("  already present: %s" % text)
+                    print("  %spush to HA: %s" % ("would " if DRY_RUN else "", text))
+                    stats["pushed"] += 1
+                    uid = None
+                    if not DRY_RUN:
+                        ha_service("add_item", {"entity_id": HA_ENTITY, "item": text})
+                        fresh = ha_items()
+                        new = [i for i in fresh if i["uid"] not in by_uid
+                               and norm(i.get("summary")) == norm(text)]
+                        for i in fresh:
+                            by_uid.setdefault(i["uid"], i)
+                        ha = fresh
+                        uid = new[0]["uid"] if new else None
+                stats["linked"] += 1
+                save_item(item, extras={
+                    "ha_synced": datetime.now(timezone.utc).isoformat(),
+                    "ha_uid": uid, "ha_state": "open"})
+                if uid:
+                    linked_uids.add(uid)
+                item.setdefault("extras", {})["ha_synced"] = "now"
+                item["extras"]["ha_uid"] = uid
+                item["extras"]["ha_state"] = "open"
 
+        # 2) Status follows in both directions for every linked item.
+        for detail in details:
+            for item in detail.get("listItems") or []:
+                extras = item.get("extras") or {}
+                if not extras.get("ha_synced") or extras.get("ha_exclude"):
+                    continue
+                text = item_text(item)
+                uid = extras.get("ha_uid")
+                match = by_uid.get(uid) if uid else None
+                by_text = False
+                if match is None and not uid:
+                    match = find_by_text(text)
+                    by_text = True
+                if match is None:
+                    ha_state = "gone"
+                else:
+                    ha_state = "open" if match.get("status") == "needs_action" else "done"
+                mealie_state = "done" if item.get("checked") else "open"
+                last = extras.get("ha_state")
+
+                if last is None:
+                    # First time we see this item's state (legacy, pushed before the
+                    # two-way sync): HA decides. Never complete anything on HA here.
+                    synced_at = parse_time(extras.get("ha_synced") or "")
+                    old_enough = (synced_at is None
+                                  or datetime.now(timezone.utc) - synced_at > GONE_GRACE)
+                    if mealie_state == "open" and (ha_state == "done"
+                                                   or (ha_state == "gone" and old_enough)):
+                        print("  %stick off in Mealie (HA: %s): %s"
+                              % ("would " if DRY_RUN else "", ha_state, text))
+                        stats["mealie_ticked"] += 1
+                        save_item(item, checked=True, extras={
+                            "ha_state": "done",
+                            **({"ha_uid": match["uid"]} if match and by_text else {})})
+                    elif ha_state != "gone" or old_enough:
+                        save_item(item, extras={
+                            "ha_state": mealie_state if mealie_state == "done" else (
+                                "open" if ha_state == "open" else "done"),
+                            **({"ha_uid": match["uid"]} if match and by_text else {})})
+                    continue
+
+                if mealie_state != last:
+                    # Mealie side changed (ticked / unticked in the Mealie app).
+                    if match is not None and uid:
+                        want = "completed" if mealie_state == "done" else "needs_action"
+                        print("  %s%s on HA: %s" % (
+                            "would " if DRY_RUN else "",
+                            "tick off" if mealie_state == "done" else "reopen", text))
+                        stats["ha_ticked" if mealie_state == "done" else "ha_reopened"] += 1
+                        if not DRY_RUN:
+                            ha_service("update_item", {"entity_id": HA_ENTITY,
+                                                       "item": match["uid"], "status": want})
+                        save_item(item, extras={"ha_state": mealie_state})
+                    elif match is None and mealie_state == "open":
+                        # Unticked in Mealie but HA no longer has it: put it back.
+                        print("  %sre-add to HA: %s" % ("would " if DRY_RUN else "", text))
+                        stats["pushed"] += 1
+                        if not DRY_RUN:
+                            ha_service("add_item", {"entity_id": HA_ENTITY, "item": text})
+                        save_item(item, extras={"ha_state": "open", "ha_uid": None})
+                    else:
+                        save_item(item, extras={"ha_state": mealie_state})
+                elif ha_state != last and not (ha_state == "gone" and last == "done"):
+                    # HA side changed (ticked / reopened / removed there).
+                    target_checked = ha_state != "open"
+                    if target_checked != bool(item.get("checked")):
+                        print("  %s%s in Mealie (HA: %s): %s" % (
+                            "would " if DRY_RUN else "",
+                            "tick off" if target_checked else "reopen", ha_state, text))
+                        stats["mealie_ticked" if target_checked else "mealie_reopened"] += 1
+                        save_item(item, checked=target_checked, extras={
+                            "ha_state": "done" if target_checked else "open"})
+
+        # 3) HA -> Mealie: open HA items Mealie does not know about yet.
+        target = lists[0] if lists else None
+        name = os.environ.get("MEALIE_LIST_NAME")
+        for candidate in lists:
+            if name and candidate.get("name") == name:
+                target = candidate
+        if target is not None:
+            unlinked_text = {}
+            for detail in details:
+                for item in detail.get("listItems") or []:
+                    if not item.get("checked") and not (item.get("extras") or {}).get("ha_uid"):
+                        unlinked_text.setdefault(norm(item_text(item)), item)
+            for entry in ha:
+                if entry.get("status") != "needs_action" or entry["uid"] in linked_uids:
+                    continue
+                key = norm(entry.get("summary"))
+                if key in unlinked_text:
+                    # Same text already on the Mealie list without a link: link it.
+                    print("  %slink existing Mealie item to HA: %s"
+                          % ("would " if DRY_RUN else "", entry.get("summary")))
+                    stats["linked"] += 1
+                    save_item(unlinked_text[key], extras={
+                        "ha_synced": datetime.now(timezone.utc).isoformat(),
+                        "ha_uid": entry["uid"], "ha_state": "open"})
+                    continue
+                print("  %sadd to Mealie: %s" % ("would " if DRY_RUN else "", entry.get("summary")))
+                stats["ha_to_mealie"] += 1
                 if not DRY_RUN:
-                    # Stamp it even when it was already present, so a manually
-                    # added duplicate does not get pushed on every single run.
-                    current = mealie("/api/households/shopping/items/" + item["id"])
-                    current["extras"] = dict(current.get("extras") or {})
-                    current["extras"]["ha_synced"] = datetime.now(timezone.utc).isoformat()
-                    mealie(
-                        "/api/households/shopping/items/" + item["id"], "PUT", current
-                    )
+                    mealie("/api/households/shopping/items", "POST", {
+                        "shoppingListId": target["id"],
+                        "note": entry.get("summary"),
+                        "quantity": 0,
+                        "isFood": False,
+                        "checked": False,
+                        "extras": {"ha_synced": datetime.now(timezone.utc).isoformat(),
+                                   "ha_uid": entry["uid"], "ha_state": "open",
+                                   "ha_origin": "ha"},
+                    })
 
-        print(
-            "done: pushed=%d already-synced=%d excluded=%d lists=%d"
-            % (pushed, skipped, excluded, len(lists))
-        )
+        print("done: " + " ".join("%s=%d" % kv for kv in stats.items())
+              + (" (DRY RUN)" if DRY_RUN else ""))
 
 
     if __name__ == "__main__":
@@ -167,9 +317,9 @@ data:
         except urllib.error.HTTPError as exc:
             body = exc.read().decode()[:500]
             # Home Assistant's aiohttp answers a transient 500 "Server got itself in
-            # trouble" on roughly 0.1% of runs (2 of 2017 in 7d). It is HA, not Mealie,
-            # and the next run succeeds; failing the Job for it only pages. ONLY that
-            # exact shape exits clean -- every other HTTP error stays loud (F-e0f13069).
+            # trouble" on roughly 0.1% of runs. It is HA, not Mealie, and the next
+            # run succeeds; failing the Job for it only pages. ONLY that exact shape
+            # exits clean -- every other HTTP error stays loud (F-e0f13069).
             if exc.code == 500 and "Server got itself in trouble" in body:
                 print("HTTP 500 (transient HA aiohttp, tolerated): %s" % body, file=sys.stderr)
                 sys.exit(0)
