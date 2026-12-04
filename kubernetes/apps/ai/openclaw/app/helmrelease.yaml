@@ -2795,8 +2795,13 @@ spec:
                 enabled: true
                 custom: true
                 spec:
-                  tcpSocket:
-                    port: 8791
+                  # exec, not tcpSocket: the kubelet dials the POD IP, but family-mcp
+                  # binds 127.0.0.1 only, so a tcpSocket probe always fails.
+                  exec:
+                    command:
+                      - python3
+                      - -c
+                      - "import urllib.request as u; u.urlopen('http://127.0.0.1:8791/healthz', timeout=4)"
                   initialDelaySeconds: 5
                   periodSeconds: 30
                   timeoutSeconds: 5
