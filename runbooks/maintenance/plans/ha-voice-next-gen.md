@@ -53,6 +53,8 @@ premises:
     why: The investigation used a scratch namespace voice-bench; it must be gone.
     run: kubectl get ns --no-headers | grep -c voice-bench
     expect_exact: "0"
+needs_replan: "premise-fail: no-voice-support-yet: got '1', want exactly '0'; image-tag-exists: REFUSED: command contains ';' \u2014 premises must be a simple pipeline"
+needs_replan_since: "2026-12-04"
 ---
 
 # Home Assistant "Next-generation voice" = the Voice Support app (plan, NOT rolled out)
