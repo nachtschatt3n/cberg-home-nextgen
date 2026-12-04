@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.11.30"
+version: "2026.12.04"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -189,6 +189,17 @@ breaking_ack:
 # `max` (optional): the highest update_type still allowed for a match. Omit to
 # block the component entirely. e.g. max: patch  → allow patch, hold minor+.
 deny:
+  - match: "*intel-device-plugin*"
+    lane: plan
+    reason: >-
+      Operator-owned DaemonSet drift (upstream #2416): 0.37.1 -> 0.37.2 zeroed
+      gpu.intel.com/i915 allocatable on all nodes (merged + reverted 2026-12-01,
+      88aa03efc). 0.37.3 fixes it upstream but is ORDER-SENSITIVE: gpu+npu charts
+      must land before the operator, or the new operator's -prefix=/host meets a
+      0.37.1 plugin and zeroes allocatable again. A batch merge cannot honour that
+      order. Plan: intel-fleet-0.37.3. Added by sweep d27eee11 (2026-12-04) because
+      G3 was the only thing holding PRs #650-#652 and the notes are now readable.
+      Lift after one chart bump lands green WITHOUT a manual DaemonSet recreate.
   - match: "*authentik*"
     lane: plan
     reason: >-
