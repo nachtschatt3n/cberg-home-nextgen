@@ -36,8 +36,8 @@ security_ref: F-5988252e               # citation only: the AR-112-accepted regi
 capability_change: false               # same PostgreSQL major, client-only use (psql + busybox sh/wget); no feature, route, permission or exposure change
 rollback_class: git-revert             # nothing forward-only: no server binary, no data directory, no migration. The old digest is still pullable.
 finding_refs: [F-e0cef03a, F-87b5a6a0]  # version rows opened 2026-11-14 (PLAN lane, held by *authentik*): authentik-db-probe and authentik-channels-cleanup 18.6-alpine -> 18.7-alpine. Closed in 4.6.
-review: ready-for-go@2026-11-16
-status: vetted
+status: superseded                     # 2026-12-04 re-plan check - work landed OUTSIDE this plan. 18.6->18.7 via Renovate #504 merge (6bb1e2e5e, 2026-12-01), then 18.7->19.0 via 7149d6dff (2026-12-01, PG19 lane, #576). Live - both CronJobs postgres:19.0-alpine@sha256:cac45fb4..., authentik-pg postgres:19.0-bookworm (client major == server major), Jobs Complete. Both finding_refs resolved by the sweep 2026-12-02.
+superseded_by: null                    # superseded by commit 7149d6dff, not by a plan (postgres-fleet-19.0 covers the db-dump initContainers, not these two CronJobs)
 window: null
 sops_refs:
   - docs/sops/application-update.md
@@ -82,9 +82,19 @@ premises:
     why: Section 4 creates Jobs named pg187-*; a leftover from an aborted run would be mistaken for this run's evidence.
     run: kubectl get jobs -n kube-system -o name | grep -c pg187-
     expect_exact: "0"
-needs_replan: "premise-fail: cronjobs-on-current-image: got 'postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068; main-probe-still-old-pin: got '0', want exactly '1'; main-cleanup-still-old-pin: got '0', want exactly '1'"
-needs_replan_since: "2026-12-02"
 ---
+
+> **SUPERSEDED 2026-12-04 — do not run.** Both CronJobs were moved past this
+> plan's 18.7 target before it executed: Renovate #504 was merged as a whole
+> (`6bb1e2e5e`, 18.6 -> 18.7, 2026-12-01 19:41) and the PG19 cutover lane then
+> bumped them to `postgres:19.0-alpine@sha256:cac45fb4...` (`7149d6dff`,
+> 2026-12-01 20:43) after moving `authentik-pg` itself to `postgres:19.0-bookworm`
+> (`c56dd3e28`). Live 2026-12-04: both CronJobs carry the 19.0-alpine digest,
+> the server is 19.0, and the latest `authentik-db-probe` / `authentik-channels-cleanup`
+> Jobs are Complete (probe pushed to the pushgateway). Client major == server
+> major, so the psql/pg_dump version relationship holds. F-e0cef03a and
+> F-87b5a6a0 were resolved by the sweep on 2026-12-02. The body below is kept
+> as the historical record of the 18.7 plan only.
 
 # postgres 18.6-alpine -> 18.7-alpine on the two Authentik helper CronJobs
 

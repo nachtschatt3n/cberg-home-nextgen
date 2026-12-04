@@ -27,18 +27,14 @@ conflicts_with:
   - nextcloud-9.4.5                    # edits helmrelease/nextcloud (same namespace); a pod roll mid-gate looks like an app regression and can stick maintenance mode
   - nextcloud-12.0.2                   # MariaDB sidecar major + datadir conversion under this app: never while occ runs
   - bitnamilegacy-exit-nextcloud-db    # replaces the DB the occ app update writes to
-  - bitnamilegacy-exit-nextcloud-redis # restarts nextcloud-redis (file locks) during occ
-  - nextcloud-mcp-0.203.0              # Nextcloud clients whose own gates read Nextcloud
-  - nextcloud-mcp-0.204.0
-  - nextcloud-mcp-0.211.1
+  - redis-fleet-8.12.0                 # restarts office/nextcloud-redis (file locks) during occ
+  - nextcloud-mcp-0.211.1              # Nextcloud clients whose own gates read Nextcloud
   - nextcloud-mcp-0.218.0
   - flux-oci-chart-sources             # re-sources the HelmReleases in office incl. nextcloud (rolls deployment/nextcloud)
   - helm-drift-detection               # adds a spec field to every HelmRelease incl. helmrelease/nextcloud
   - coredns-1.50.5                     # 4.x probes resolve nextcloud-whiteboard.office.svc by DNS from the nextcloud pod
   - longhorn-1.13.0                    # the 2.x backup-freshness reads and the nextcloud-config volume that holds custom_apps
-  - envoy-gateway-1.10.0               # public edge carries the websocket upgrade; a gateway roll mid-gate looks like a whiteboard failure
-  - talos-linux-1.14.5                 # a node reboot mid-gate can stick maintenance mode
-  - talos-linux-1.14.6
+  - talos-linux-1.14.6                 # a node reboot mid-gate can stick maintenance mode
   - postgres-fleet-19.0                # restarts DB engines in office (noise/baseline)
 exclusive: false
 capability_change: false              # same-behaviour patch: hardening + recording fixes, no new route/permission/exposure on this install
@@ -46,7 +42,8 @@ rollback_class: git-revert            # server image: git revert. App half: manu
 security_ref: F-c48e4db7              # accepted AR-029 image-CVE record for the 2.1.2 image; detail lives on the finding only. Do NOT close it
                                       # on this plan; the next security sweep re-scans the running 2.1.3.
 finding_refs: []                      # re-queried 2026-12-04 (policy-cli finding list --grep whiteboard): only the security-section F-c48e4db7 exists
-status: draft
+status: vetted
+review: ready-for-go@2026-12-04   # plan-reviewer 2026-12-04 (sweep d27eee11; premises PASS live; corrections applied: imageID digest gate, 3.0 backup, 5.2 move-aside outside app paths, conflicts_with refreshed)
 window: null                          # requested: nightly acceptable (nobody collaborates at 03:30); sat-attended if the operator wants the Mail gate looked at by eye
 premises:
   - id: live-server-image-is-v2.1.2
@@ -142,6 +139,13 @@ keeps serving; `occ app:update` does not take it into maintenance mode.
 
 ## 3. Steps
 
+**3.0 Back up the app tree before writing (CLAUDE.md in-pod rule).**
+```bash
+TS=$(date +%Y%m%d_%H%M%S)
+kubectl exec deploy/nextcloud -n office -c nextcloud -- cp -a /var/www/html/custom_apps/whiteboard /var/www/html/data/whiteboard.backup.$TS
+```
+Outside both app paths, so Nextcloud does not load it. Record the path for 5.2.
+
 **3.1 Update the Nextcloud app (in-pod, no GitOps path; ~1 min).**
 ```bash
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update whiteboard
@@ -175,8 +179,9 @@ is irrelevant here (the tag change itself rolls the pod).
 **3.3 Wait for the roll.** `kubectl rollout status deploy/nextcloud-whiteboard -n office --timeout=300s`, THEN verify the
 live pod, not rollout status alone (it green-lights the old generation):
 `kubectl get pods -n office -l app=nextcloud-whiteboard -o jsonpath='{.items[*].spec.containers[0].image}{"\n"}{.items[*].status.containerStatuses[0].imageID}{"\n"}'`
-must show `...whiteboard:v2.1.3` and an imageID containing `7707215c` is NOT required (imageID shows the platform
-manifest, not the index digest); require the tag and exactly one pod.
+must show `...whiteboard:v2.1.3`, exactly one pod, AND an imageID containing `7707215ccdec3e6e` (the reviewed v2.1.3
+INDEX digest; reviewer 2026-12-04 measured that this node runtime reports the index digest, e.g. the live v2.1.2 pod's
+imageID is the v2.1.2 index digest `fd714528...`). A different digest = the tag was re-pushed: STOP and roll back (5.1).
 
 ## 4. Verification (contents, not shape; each gate states its failure)
 
@@ -220,8 +225,11 @@ in-memory `lru` plus files in Nextcloud.
 is the documented-safe skew, so it is an acceptable stopping point and often the right one. To return the APP to 2.1.2:
 the app store only serves the latest, so download the `v2.1.2` app release tarball from GitHub (`nextcloud-releases`
 / `nextcloud/whiteboard` releases), `occ app:disable whiteboard`, replace `/var/www/html/custom_apps/whiteboard`
-(on `pvc/nextcloud-config`) with the extracted 2.1.2 tree (move the 2.1.3 tree aside as `whiteboard.213`), then
-`occ app:enable whiteboard`. If the app misbehaves earlier than that and the cause is data, restore from the Longhorn
+(on `pvc/nextcloud-config`) with the extracted 2.1.2 tree (move the 2.1.3 tree OUTSIDE both app paths, e.g.
+`/var/www/html/data/whiteboard.213`, never inside `custom_apps/`, which Nextcloud scans as an app path), then
+`occ app:enable whiteboard`. Faster path when the 3.0 backup exists: restore `custom_apps/whiteboard` from that copy
+instead of downloading. Unverified: how Nextcloud 35 treats 2.1.2 code while `installed_version` reads 2.1.3, so
+5.1 (server-only rollback, documented-safe skew) stays the default. If the app misbehaves earlier than that and the cause is data, restore from the Longhorn
 backup of `nextcloud-config` / the `db-dump-nextcloud-mariadb` dump named in 2.3 (docs/sops/backup.md); note a Longhorn
 revert of `nextcloud-config` rewinds ALL of custom_apps and config.php, so prefer the tarball path.
 

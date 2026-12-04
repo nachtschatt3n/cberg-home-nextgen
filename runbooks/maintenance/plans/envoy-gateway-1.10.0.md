@@ -82,8 +82,13 @@ finding_refs:
   - F-dd4736a3                        # section doc, docs/applications.md:225 says gateway-helm 1.9.2, live is 1.9.3; fixed by the optional line in §3.3
                                       # (F-10b4fee2, data-plane 1.40.2 row, is already RESOLVED. F-88de0e3b was the OLDER 1.9.0 -> 1.9.2 doc row,
                                       # resolved 2026-11-14 in 3fbded01; it exists but is not this change's finding, so it is not referenced.)
-review: ready-for-go@2026-11-15      # plan-reviewer 2nd pass 2026-11-15: ready-for-go, 0 blocking (1st pass needs-fix, all 3 blockers fixed + verified live)
-status: awaiting-go
+status: executed                      # EXECUTED 2026-12-01 21:36 CET in a4f69de20 (one direct commit on main,
+                                      # operator GO 2026-12-01, Pre-change-HEAD fe1e14a5). All three edits
+                                      # (chart 1.10.0, CRDs re-vendored from gateway-crds-helm:1.10.0, data plane
+                                      # distroless-v1.40.2@sha256:09ca6f21...) landed together; PRs #496 and #545
+                                      # closed 21:42 UTC. Verified live 2026-12-04 by the re-plan pass, see
+                                      # "§0 Execution record" below. Per plans/README.md this file is now due for
+                                      # deletion; the premises below are the PRE-change state and fail by design.
 window: null
 sops_refs:
   - docs/sops/application-update.md
@@ -135,11 +140,54 @@ premises:
     why: "The DNS restart gate rolls k8s-gateway twice under PDB minAvailable 2; it must start at 3/3."
     run: kubectl get deploy k8s-gateway -n network -o jsonpath='{.status.readyReplicas}'
     expect_exact: "3"
-needs_replan: "premise-fail: hr-chart-is-1.9.3: got '1.10.0', want exactly '1.9.3'; live-controller-v1.9.3: got 'docker.io/envoyproxy/gateway:v1.10.0', want exactly 'docker.io/envoyproxy/gateway:v1.; repo-pin-is-1.39.5: got 'envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f91"
-needs_replan_since: "2026-12-02"
 ---
 
 # envoy-gateway: chart 1.9.3 -> 1.10.0 (+ EG CRDs + Envoy data plane 1.39.5 -> 1.40.2, one commit)
+
+## 0. Execution record (EXECUTED; added 2026-12-04 by the re-plan pass)
+
+plan-refine flagged `premise-fail` on 2026-12-02 because every "before" premise now
+reads the "after" state. That is not drift: this plan was run, fully, on 2026-12-01.
+The plan is NOT re-planned. Its body below is kept unchanged as the record of what
+was run.
+
+**Git.** `a4f69de20` ("feat(envoy-gateway): chart 1.9.3 -> 1.10.0 + re-vendor EG CRDs +
+data plane distroless-v1.39.5 -> v1.40.2", 2026-12-01 22:36 +0100, body: "Operator GO
+2026-12-01. Plan: runbooks/maintenance/plans/envoy-gateway-1.10.0.md",
+Pre-change-HEAD `fe1e14a5`). It touches exactly the four files §1.1 names:
+`app/helmrelease.yaml`, `app/gatewayclass.yaml`, `crds/envoy-gateway.yaml` and
+`crds/gateway-api-standard.yaml` (header only). No later commit touches
+`kubernetes/apps/network/envoy-gateway/`. Renovate PR #496 (1.10.0) and PR #545 (1.9.4)
+were both CLOSED at 2026-12-01 21:42 UTC.
+
+**Live (read 2026-12-04):**
+
+| Check | Reads |
+|---|---|
+| HR `network/envoy-gateway` chart / Ready / lastAttemptedRevision | `1.10.0` / `True` / `1.10.0` |
+| `deploy/envoy-gateway` | 3/3, `docker.io/envoyproxy/gateway:v1.10.0` |
+| `deploy/envoy-internal`, `deploy/envoy-external` | 3/3 each, envoy `distroless-v1.40.2@sha256:09ca6f21…eded` + shutdown-manager `gateway:v1.10.0`. All 6 pods started 21:38:38 to 21:39:01Z on 12-01, and their imageIDs match the pinned digest |
+| `envoyproxy/network/envoy-proxy-config` image | `distroless-v1.40.2@sha256:09ca6f21…eded` (same as git) |
+| Gateways `Programmed` | `envoy-external=True envoy-internal=True` |
+| Vendored CRDs `# Source:` | `oci://docker.io/envoyproxy/gateway-crds-helm:1.10.0` (both files) |
+| Flux Kustomizations `envoy-gateway`, `envoy-gateway-crds` | Ready, applied at HEAD `cee9d7ea` |
+| `deploy/k8s-gateway` (§3.6 DNS gate) | 3/3, pods restarted 21:39:40 to 21:40:04Z on 12-01, after the proxy roll |
+
+**Findings.** `F-6b98d1ef` (the version row) is `resolved` (2026-12-02 02:09 UTC). Its
+`resolved_commit` is set to `154e6694`, an unrelated paperless commit, presumably HEAD
+when the sweep auto-closed the row. The real landing commit is `a4f69de20`.
+`F-10b4fee2` was already resolved. **`F-dd4736a3` is still `new`.** `docs/applications.md:231`
+still says `gateway-helm 1.9.2`, but the live chart is 1.10.0. The optional §3.3 doc
+line was evidently not applied.
+
+**Bookkeeping still owed (outside this file; not done by the re-plan pass):**
+1. `docs/applications.md:231`: change `1.9.2` to `1.10.0`, then close `F-dd4736a3` with that commit.
+2. `envoy-proxy-config-distroless-v1.40.2.md` and `envoy-proxy-config-distroless-v1.40.0.md`
+   are still `status: blocked`. Their UNBLOCK condition was met, and this plan delivered
+   the pin. Set both to `status: superseded` with `superseded_by: envoy-gateway-1.10.0`,
+   or delete them.
+3. Per `plans/README.md` ("delete the file in the same commit that lands the upgrade"),
+   this file should now be deleted. It was missed in `a4f69de20`.
 
 ## 1. Summary & why held
 

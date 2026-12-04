@@ -73,9 +73,9 @@ security_ref: F-ae6a4cbf               # accepted-risk register entries for thes
 capability_change: false               # same PostgreSQL minor, same pgvector tag: behaviour identical, only the image base layers are rebuilt
 rollback_class: git-revert             # in-place same-major digest swap; the revert is complete. The Longhorn backup + pg_dumpall are the floor for a data fault.
 finding_refs: [F-ae6a4cbf, F-2a076950]
-review: ready-for-go@2026-11-08   # plan-reviewer 2026-11-08: needs-fix (G5/3b policy-table loss undetectable, contradictory restore-proof rule on 20Gi volumes, absence-only gates), fixed with live negative controls, final blocking-only review ready-for-go; HUMAN-GATED; the three 20Gi restore proofs (2.5a) must be PROVEN before the window
-status: vetted
-window: "sun-attended:2026-12-20"      # coordinator-assigned 2026-11-08: free Sunday, validator-clean. Fallback: sun-attended:2026-12-27.
+status: superseded   # 2026-12-04 re-plan: ALREADY APPLIED / overtaken, never run by a window. pgvector leg: Renovate #463 merged 2026-12-01 (7aab91854, digest 7b822b0 -> 484e838, not this plan's 0dd3149 - Renovate re-resolved) + init-Job renames 2807a8a45 (oc8 v1b, ninth-banner-feedback v1b, sweep-history v9b); live imageID 484e838 on postgresql/affine-pg/sure-pg, PG 16.16. postgres:18.6-alpine leg: #227 CLOSED unmerged 2026-12-01, overtaken by 18.7 (#504, 6bb1e2e5e) then the PG19 major moves superset-pg18 (d34925a55, pgdata19) and paperclip-postgresql (74b9d5ec6, subPath postgres19), CronJob clients 7149d6dff; live 19.0-alpine@cac45fb on both. Remaining postgres work belongs to postgres-fleet-18.7-bookworm / postgres-fleet-19.0.
+superseded_by: null
+window: null                           # was sun-attended:2026-12-20; released 2026-12-04 (plan superseded)
                                        # Do NOT stack with 2026-12-06 (n8n-fleet-2.46.6 + vaultwarden). NOT nightly: the 04:00 sweep and the
                                        # 07:30 retro read sweep_history, and this restarts it. Keep nocodb #426 (one-way knex migrations INTO the
                                        # shared server), kube-prometheus-stack #428 / #501 and any other DB-touching bump out of the same night.
@@ -153,11 +153,16 @@ sops_refs:
   - docs/sops/postgres-major-upgrade.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-11-08"
-needs_replan: "premise-fail: shared-image-current: got 'pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d; office-pg-images-current: got 'pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d; superset-image-current: got 'postgres:19.0-alpine@sha2"
-needs_replan_since: "2026-12-02"
 ---
 
 # postgres-digest-refresh-2026-11
+
+> **SUPERSEDED 2026-12-04 - do not run.** Every leg is live without this plan: pgvector `0.8.7-pg16@484e838` on
+> `databases/postgresql`, `office/affine-pg`, `office/sure-pg` and the init Jobs (`7aab91854`, `2807a8a45`, Renovate #463);
+> `superset-pg18` and `paperclip-postgresql` are no longer on 18.6-alpine at all but on PostgreSQL 19.0 (`d34925a55`,
+> `74b9d5ec6`, both with the old data dir kept beside the new one). The body below is the 2026-11-08 plan, kept only until the
+> file is retired. Overlapping open work: `postgres-fleet-18.7-bookworm`, `postgres-fleet-19.0` (and `postgres-fleet-18.7-alpine`,
+> itself needs_replan for the same reason).
 
 ## 1. Summary & why held
 
