@@ -70,6 +70,7 @@ spec:
               - /scripts/fetch_models.py
             env:
               STT_MODELS: sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06,sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06
+              PYTHONPATH: /usr/src
             resources:
               requests:
                 cpu: 100m
@@ -95,6 +96,7 @@ spec:
               WYO_WHISPER_DEBUG: 'true'
               STT_WARMUP_LANGS: de,en
               WYO_WHISPER_CPU_THREADS: '2'
+              PYTHONPATH: /usr/src
             probes:
               startup:
                 enabled: true
@@ -155,6 +157,7 @@ spec:
               WYO_WHISPER_DEBUG: 'true'
               STT_WARMUP_LANGS: de,en
               WYO_WHISPER_CPU_THREADS: '4'
+              PYTHONPATH: /usr/src
             probes:
               startup:
                 enabled: true
@@ -215,6 +218,7 @@ spec:
               WYO_WHISPER_DEBUG: 'true'
               STT_WARMUP_LANGS: de,en
               WYO_WHISPER_CPU_THREADS: '8'
+              PYTHONPATH: /usr/src
             probes:
               startup:
                 enabled: true
