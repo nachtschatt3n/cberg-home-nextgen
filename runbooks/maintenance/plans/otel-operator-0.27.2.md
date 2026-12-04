@@ -60,7 +60,7 @@ finding_refs: [F-e918a007]             # RE-VERIFIED 2026-11-16 07:00Z (`policy-
                                        # NOT referenced, on purpose: F-51ed9a3a (AR-124, collector-k8s 0.162.0 CVEs: the image does
                                        # not move), F-76387378 (edot ES drops, a baseline in 4.4), and the RESOLVED F-60ebcdb5
                                        # (0.26.1 -> 0.27.0, already deployed rev 73), F-c01269d5, F-97c88a5c, F-61e4d5b6.
-status: draft   # 2026-11-19: re-issued from otel-operator-0.27.1 (PR #513 retargeted to 0.27.2, b4a62281). Render delta, release notes and gate re-measured for 0.27.2; review: null until a fresh plan-reviewer runs
+status: superseded   # 2026-12-04 re-plan check: ALREADY APPLIED and overtaken. PR 595 (0.27.0 -> 0.28.1, 4d532122f) merged 2026-11-24; helm rev 74 opentelemetry-kube-stack-0.28.1 deployed 2026-12-01 08:13, HR spec 0.28.1, 3/3 collectors on chart label 0.28.1, appVersion 0.162.0 unchanged, operator.networkpolicy gate pin present, monitoring netpols exactly the collector one. PR 513 (0.27.x) CLOSED. 0.27.2 is a skipped version; no further work.
 superseded_by: null
 window: null
 sops_refs:
@@ -98,8 +98,6 @@ premises:
     why: "Baseline for 4.3: an `opentelemetry-operator` entry means the deadlock is already live; a missing collector entry means the baseline moved."
     run: kubectl get networkpolicy -n monitoring -o jsonpath='{.items[*].metadata.name}'
     expect_exact: "otel-operator-daemon-collector-networkpolicy"
-needs_replan: "premise-fail: live-chart-is-0.27.0: got '0.28.1', want exactly '0.27.0'; last-release-deployed-0.27.0: got '0.28.1/deployed', want exactly '0.27.0/deployed'"
-needs_replan_since: "2026-12-01"
 ---
 
 # otel-operator — opentelemetry-kube-stack 0.27.0 → 0.27.2
