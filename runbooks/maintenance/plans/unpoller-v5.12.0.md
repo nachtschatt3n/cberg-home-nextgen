@@ -28,7 +28,7 @@ finding_refs: [F-464c9d8b]            # open version finding for this exact bump
 security_ref: null
 review: ready-for-go@2026-12-04   # plan-reviewer 2026-12-04 (sweep 43bbfdc7): needs-fix verdict, all 4 blocking + nonblocking items applied (finding_refs, V3 selector, V6 pod-scoped, V7 429-only trigger)
 status: vetted
-window: null
+window: "nightly:2026-12-05"   # AUTO-ASSIGNED 2026-12-04 by window-scheduler (AUTO-NIGHT; pre-approved (SD-10 low-risk or SD-11 interruption-tolerant, reviewed ready-for-go) — runs in the nightly window without a GO)
 generated: '2026-12-04'
 generated_by: plan-generate stateless@1
 generated_inputs:

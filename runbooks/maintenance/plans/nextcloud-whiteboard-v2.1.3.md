@@ -44,7 +44,7 @@ security_ref: F-c48e4db7              # accepted AR-029 image-CVE record for the
 finding_refs: []                      # re-queried 2026-12-04 (policy-cli finding list --grep whiteboard): only the security-section F-c48e4db7 exists
 status: vetted
 review: ready-for-go@2026-12-04   # plan-reviewer 2026-12-04 (sweep d27eee11; premises PASS live; corrections applied: imageID digest gate, 3.0 backup, 5.2 move-aside outside app paths, conflicts_with refreshed)
-window: null                          # requested: nightly acceptable (nobody collaborates at 03:30); sat-attended if the operator wants the Mail gate looked at by eye
+window: "nightly:2026-12-05"   # AUTO-ASSIGNED 2026-12-04 by window-scheduler (AUTO-NIGHT; pre-approved (SD-10 low-risk or SD-11 interruption-tolerant, reviewed ready-for-go) — runs in the nightly window without a GO)
 premises:
   - id: live-server-image-is-v2.1.2
     why: "current/rollback assume v2.1.2 serves; a Step 0 direct-bump or hand edit would invalidate the baseline."
