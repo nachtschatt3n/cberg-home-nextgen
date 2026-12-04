@@ -26,6 +26,7 @@ resources:
  - ./traccar/ks.yaml
  - ./trmnl-ha/ks.yaml
  - ./voice-support/ks.yaml
+ - ./wyoming-stt/ks.yaml
  - ./zero-export-controller/ks.yaml
  - ./zigbee2mqtt/ks.yaml
 patches:

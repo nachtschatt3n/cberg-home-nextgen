@@ -1,0 +1,62 @@
+---
+# EVALUATION ONLY (2026-12-05): idle benchmark client for the wyoming-stt
+# evaluation. Same image as the servers (it carries the wyoming client and
+# numpy), so the bench needs no extra image. Bench scripts and clips are copied
+# in with kubectl cp and run with kubectl exec; nothing here listens on a port.
+# Remove this HelmRelease when the evaluation is over.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: stt-bench
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      stt-bench:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command: ["sleep", "infinity"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    persistence:
+      work:
+        type: emptyDir
+        globalMounts:
+          - path: /work
