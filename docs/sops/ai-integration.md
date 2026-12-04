@@ -659,6 +659,34 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   secrets). Revert: delete every block tagged `LATENCY-DEBUG` in
   helmrelease.yaml (3 env vars, the init sed block, the diag mkdir), push,
   then `rm -rf /home/node/.openclaw/diag` in-pod.
+  **Voice latency 2026-12-04 (operator-approved, 3 items):** baseline over
+  63 HA voice turns (Dec 3-4): cold turns (>5 min since the agent's last
+  turn) spent ~3.2 s median from request to model submit and had 0/25
+  prompt-cache hits; household also spent ~0.6 s in `attempt.bundle-tools`
+  on EVERY turn (each HA request is a new session, which spawned all four
+  stdio family-mcp servers). (1) **family-mcp over HTTP:** a `family-mcp`
+  sidecar container (same node image, python3 stdlib) runs
+  `/etc/openclaw-skills/family-mcp.py --http 127.0.0.1:8791` and serves
+  all four groups at `http://127.0.0.1:8791/<group>/mcp` (stateless
+  streamable HTTP, JSON replies, GET 405, `/healthz`). Pod loopback only;
+  the container gets only `HASS_URL`/`HASS_TOKEN` (no envFrom) and the
+  PVC's `.openclaw/secrets` read-only. Server names, tool names (19) and
+  allow/deny lists are unchanged; stdio mode still exists
+  (`family-mcp <group>`). (2) **1-hour cache for the voice alias:**
+  `agents.defaults.models['anthropic-voice/claude-haiku-5-5'].params.
+  cacheRetention = "long"`. Without an explicit value the custom provider
+  id only got the default 5-min marker; explicit config makes OpenClaw
+  treat it as `custom-anthropic-api` and send `ttl: "1h"` to
+  api.anthropic.com. (3) **Clock from HA:** all three HA conversation
+  entries send "Current time is HH:MM:SS" in their system text, so the
+  TIMES rule (household, main/voice-mathias, juno-andrea/voice-andrea)
+  now says to use that line without a tool and fall back to
+  `session_status` only when it is missing (Telegram has no such line).
+  Applied in git seeds and in-pod (`.bak-pre-clock-20261204`).
+  Rollback: (1) `famMcpHttp = false` in the config guard + remove the
+  `family-mcp` container and its three advancedMounts; (2) delete the
+  `params` block for `anthropic-voice/claude-haiku-5-5`; (3) restore the
+  `.bak-pre-clock-20261204` files and revert the seed keys.
   **Heartbeats are explicitly enrolled per agent** because of these twins:
   every agent gets `heartbeat: {}` (= defaults, 1h) and the twins get
   `every: "0m"`. Otherwise a twin would run main's stateful `HEARTBEAT.md`
