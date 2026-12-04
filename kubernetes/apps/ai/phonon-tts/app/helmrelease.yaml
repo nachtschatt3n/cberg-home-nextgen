@@ -39,7 +39,7 @@ spec:
           de:
             image:
               repository: ghcr.io/gradium-ai/ptts-openai-server
-              tag: 0.8.0@sha256:0656fcbdc3e47e567a09e98fe9b1971cd86c2d686aadc17230c649c359c88629
+              tag: 0.8.1@sha256:30cd25e41d2277c0f24dd698bcba0bc75151ed1bbf9e6ce47d5cd184a6f6fee9
             env:
               PTTS_MODEL: /models/model
               PTTS_LANG: de
@@ -102,7 +102,7 @@ spec:
           en:
             image:
               repository: ghcr.io/gradium-ai/ptts-openai-server
-              tag: 0.8.0@sha256:0656fcbdc3e47e567a09e98fe9b1971cd86c2d686aadc17230c649c359c88629
+              tag: 0.8.1@sha256:30cd25e41d2277c0f24dd698bcba0bc75151ed1bbf9e6ce47d5cd184a6f6fee9
             env:
               PTTS_MODEL: /models/model
               PTTS_LANG: en
