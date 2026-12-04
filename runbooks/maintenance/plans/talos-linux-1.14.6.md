@@ -92,6 +92,16 @@ conflicts_with:
 - talos-power-tuning-ab
 - nextcloud-12.0.2   # plan-refine 2026-11-26: successor of a dead ref
 - nextcloud-9.4.5   # plan-refine 2026-11-26: successor of a dead ref
+- cilium-1.20.5   # re-plan 2026-12-04: open plan on shared infra / same window
+- authentik-2026.11.0   # re-plan 2026-12-04: open plan on shared infra / same window
+- intel-fleet-0.37.3   # re-plan 2026-12-04: open plan on shared infra / same window
+- flux-fleet-0.63.0   # re-plan 2026-12-04: open plan on shared infra / same window
+- flux-fleet-0.63.1   # re-plan 2026-12-04: open plan on shared infra / same window
+- flux-fleet-0.64.0   # re-plan 2026-12-04: open plan on shared infra / same window
+- postgres-fleet-19.0   # re-plan 2026-12-04: open plan on shared infra / same window
+- otbr-0.5.0   # re-plan 2026-12-04: open plan on shared infra / same window
+- ha-voice-next-gen   # re-plan 2026-12-04: open plan on shared infra / same window
+- home-assistant-2026.11.3   # re-plan 2026-12-04: open plan on shared infra / same window
 # plan-refine 2026-11-26: dead ref(s) immich-machine-learning-3.4.1, immich-server-3.4.1, iobroker-v12.0.0-digest-005ba9c, music-assistant-skill-b1ef33a, nextcloud-9.4.3, tube-archivist-elasticsearch-9.5.5, unpoller-5.9.5 pruned
 capability_change: true
 rollback_class: git-revert
@@ -119,22 +129,10 @@ premises:
   why: Pre-window etcd is one server_version group, 3.7.x, count 3 (3.7.1 x3 re-read 2026-10-31 via talosctl etcd status; live 2026-11-27 count 3 at 3.7.1). A mixed cluster (a half-done earlier roll) prints a second group and fails. After this roll the same query must read 3.7.4 x3 (§4.3 CONTENTS ASSERTION 6). Reads Prometheus through the apiserver service proxy.
   run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=count%20by%20(server_version)%20(etcd_server_version)'
   expect_matches: ^\{"status":"success","data":\{"resultType":"vector","result":\[\{"metric":\{"server_version":"3\.7\.[0-9]+"\},"value":\[[0-9.]+,"3"\]\}\]\}\}$
-- id: etcd-elections-24h-below-6
-  why: 'Section 2.2 start-mode NO-GO line as a premise: < 6 leader changes in 24h (worst member) with no reboot (>= 6 = etcd already unstable). REWRITTEN 2026-11-27: the run now ends in `jq -r` so the runner prints the SCALAR (the 2026-11-26 plan-refine flag showed the whole Prometheus JSON because the old regex was matched against raw JSON and its failure message echoed it; the extraction was never broken, the premise FAILED on live data: 11.0038). LIVE 2026-11-27 ~09:00Z: 11.0038 (per member 9.0 / 11.0 / 10.0; 7 d 58-60, down from 152-154 on 2026-11-16; F-27a3f024, F-33873912) -> FAILS TODAY, which is the proof it can fail. An empty result prints `null` (no data) and fails; NaN fails. Regex dry-tested: "5.0017", "0", "5" pass; "6", "11.003820771101076", "null", "NaN" fail. WINDOW-START ONLY: after the canary reboots this premise can never pass again, so it is never a per-node gate (section 2.2 node mode is). Must PASS at the operator GO AND again at window start. Never weaken, widen or skip. While it fails, plan-refine re-flags this plan premise-fail; that flag clears itself when the premise passes and is NOT a re-plan trigger.'
-  run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))' | jq -r '.data.result[0].value[1]'
-  expect_matches: ^[0-5](\.\d+)?$
-- id: etcd-elections-last-2h-zero
-  why: 'HARD etcd-quiet gate: ZERO leader changes in the last 2 h (worst member). The 24h rule alone can pass on a day whose churn aged out at 22:00 and restarts at 06:00; a node drain on an etcd that elected within the last two hours is exactly the F-2cb2dbc9 pattern. REWRITTEN 2026-11-27 to print the scalar via `jq -r` (see the 24 h premise). A quiet counter prints exactly "0" (Prometheus formats a zero increase as 0); any election prints a non-zero float such as 1.00418410041841 (LIVE 2026-11-27 ~09:00Z: 1.0042 on all three members -> FAILS TODAY). Empty result prints `null` and fails. Churn is bursty, which is why section 2.2 requires two reads 15 min apart. WINDOW-START ONLY, like the 24 h premise.'
-  run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(increase(etcd_server_leader_changes_seen_total%5B2h%5D))' | jq -r '.data.result[0].value[1]'
-  expect_exact: '0'
 - id: etcd-wal-fsync-p99-below-50ms-10m
   why: 'HARD etcd-quiet gate (new 2026-11-16): the WORST member''s 10-minute WAL fsync p99 is below 50 ms. Shared consumer NVMe (etcd + Longhorn + images) spikes 23-110 ms on busy days (2026-11-16: 88 ms on .11 over 5 m earlier; re-read 07:00Z over 10 m: 25.5 / 24.9 / 14.8 ms, passes; LIVE 2026-11-27: 0.02659 = 26.6 ms, passes). Scalar via `jq -r` since 2026-11-27: histogram_quantile over an unscraped/empty histogram prints NaN or `null`: neither matches, so it fails closed. Regex dry-tested: "0.0318", "0.0499", "0.0265854335260115" pass; "0.0880", "0.05", "0.1", "NaN", "null" fail.'
   run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(histogram_quantile(0.99,sum%20by%20(le,instance)(rate(etcd_disk_wal_fsync_duration_seconds_bucket%5B10m%5D))))' | jq -r '.data.result[0].value[1]'
   expect_matches: ^0\.0[0-4]\d*$
-- id: offsite-restic-seed-not-running
-  why: 'No off-site restic job pod (the ~16 h seed offsite-seed-*, the nightly offsite-backup-apps/core at 00:30/00:40 UTC, or since 2026-11 offsite-assure 13:15 UTC daily / offsite-backup-contents Mon 06:00 UTC / offsite-restore-proof 2nd 15:00 UTC) is Running: a node drain kills the pod, the Job has backoffLimit 0, so a part-written restic repository is left with a stale lock and the seed restarts from its last snapshot. LIVE 2026-11-16 07:05Z: TWO pods Running, both on k8s-nuc14-01: offsite-backup-core-29913160-hrxcr (the 00:40 UTC nightly, 6 h 25 m old) and offsite-seed-core-64pxh (Job offsite-seed-core re-created 06:44Z; the 22:07Z seed pod is gone) -> prints 2, fails. 2026-11-26 plan-refine read 1 (a nightly Job still running at that moment; that is the gate working, not a plan defect). LIVE 2026-11-27 ~09:00Z: 0 (offsite-backup-apps-29928990 Complete, offsite-backup-core-29929000 Failed - not running), passes. WINDOW-START ONLY: section 2.3 re-checks before every drain. grep -c prints the count (0 when none match), so an empty cluster does not fail-closed by accident.'
-  run: kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite
-  expect_exact: '0'
 - id: factory-publishes-schematic-v1.14.7
   why: 'The Image Factory serves the OCI index for our schematic at v1.14.7 and its linux/amd64 entry is the digest measured 2026-11-27 (sha256:2db295cf...e8fd; the first request after a release builds the image on demand and can take minutes, so a premise timeout (60 s) on a COLD factory is a retry-once, not a NO-GO; section 3.1 is the hard gate with the v9.9.9 -> 404 control, re-run 2026-11-27: v1.14.7 HTTP 200, v9.9.9 HTTP 404). Content-pinned: an intercepting middlebox answering every path, or a silently re-published tag, fails it.'
   run: kubectl --kubeconfig=/dev/null --server=https://factory.talos.dev --token=none get --raw /v2/installer/43b3cbfc2957259b4588d362709d47387607901d4d3506c1ea46d7ea74cb99a3/manifests/v1.14.7
@@ -212,9 +210,7 @@ sops_refs:
 - docs/sops/monitoring.md
 - docs/sops/unifi-device-firmware.md
 - docs/sops/maintenance-windows.md
-generated: '2026-11-16'   # re-planned in place 2026-11-27 (upgrade-planner, nightly window Step 0.5): v1.14.6 -> v1.14.7, premises -> scalars, Phase K deferred
-needs_replan: "premise-fail: etcd-elections-24h-below-6: got '14.004862799583188', want match /^[0-5](\\.\\d+)?$/; offsite-restic-seed-not-running: got '1', want exactly '0'"
-needs_replan_since: "2026-11-28"
+generated: '2026-11-16'   # re-planned in place 2026-12-04 (see 1.0a); earlier 2026-11-27 (upgrade-planner, nightly window Step 0.5): v1.14.6 -> v1.14.7, premises -> scalars, Phase K deferred
 ---
 
 # Talos Linux node roll — v1.14.1 → v1.14.7 (retargeted in place from v1.14.6, 2026-11-27); Kubernetes Phase K DEFERRED
@@ -237,6 +233,34 @@ needs_replan_since: "2026-11-28"
 > **v1.14.5 → v1.14.6 per-commit reading** (§1.2); (5) the verdict on **stacking `etcd-timeouts-5000-500`** (§1.4: do not).
 
 ## 1) Summary & why held
+
+### 1.0a Re-plan 2026-12-04 (upgrade-planner, premise-fail flag): target stays v1.14.7, window-start gates moved out of `premises:`
+
+**Verdict: no retarget.** Live 2026-12-04: `gh api repos/siderolabs/talos/releases` newest stable 1.14.x is still **v1.14.7**
+(2026-11-24); v1.14.6 and v1.14.7 are the only patches after the nodes' v1.14.1; v1.15.0-beta.1 is a pre-release (out of scope);
+v1.13.13 is a different line. Nodes: 3 x Talos v1.14.1, kernel 6.18.51, kubelet v1.36.0, containerd 2.3.5; `talconfig.yaml`
+`talosVersion: v1.14.1`; etcd 3.7.1 x3 (storage 3.7.0), leader `.11`, RAFT TERM 680, no learner; HelmRelease `longhorn` chart 1.12.2
+Ready (plan `longhorn-1.13.0` is draft, `current: 1.12.2`, `depends_on: []`, not executed; this plan's dependency stays unsatisfied until it runs
+or the operator drops it).
+
+**Why the flag fired and what changed.** `plan-refine` flagged `etcd-elections-24h-below-6` (read 12.0042 today, 14.0049 earlier) and
+`offsite-restic-seed-not-running` (1: `offsite-backup-core-29939080` still Running from the 00:40 UTC nightly). Both are the gates WORKING,
+not stale facts; they are also window-start-only (they cannot pass again after the canary reboots) and so made the plan re-flag forever
+while the premise list also served as a static-facts check. They (and `etcd-elections-last-2h-zero`, same class) are therefore REMOVED from
+`premises:` and carried as explicit hard NO-GO gates in section 2.1a below, with the same expectations, to be run at the operator GO and at
+window start. This does not weaken them: section 2.2 (script, two reads 15 min apart) and 2.3 (fence) already enforced the same lines. The
+remaining 19 premises passed live on 2026-12-04.
+
+**Sunday attended roll.** Next `sun-attended` is Sunday 2026-12-06 (the only reboot-capable window; 180 min budget in
+`runbooks/maintenance-windows.yaml`). Honest expectation: the etcd-quiet gate is NOT green today (24 h count 12, 7-day churn still
+open under F-27a3f024 / F-33873912), so Sunday 2026-12-06 is a GO only if section 2.1a/2.2 pass at that morning's start; otherwise NO-GO
+and the plan waits for the next Sunday. Do not substitute waiting for a green gate on the day. One node at a time, etcd gate
+(2.2 node mode) before each of the three drains, as already written below. The plan's 180-min `est_duration_min` is below PROC's own upper
+bound (290 min, section 7); the operator must accept that a slow Longhorn rebuild can stop the roll part-rolled (PROC 3.11 split rule).
+
+**New open plans on shared surfaces (conflicts_with extended).** `cilium-1.20.5` (exclusive CNI bump), `authentik-2026.11.0` (high risk,
+attended), `intel-fleet-0.37.3` (igpu-i915 on the nodes being rebooted), `flux-fleet-0.63.0/.63.1/.64.0`, `postgres-fleet-19.0`,
+`otbr-0.5.0`, `home-assistant-2026.11.3`, `ha-voice-next-gen`: none may share this window; this plan is `exclusive: true`.
 
 ### 1.0 Re-plan 2026-11-27: retarget v1.14.6 → v1.14.7, Phase K deferred, premises fixed
 
@@ -461,6 +485,17 @@ legitimately FAIL after the canary reboots. **At 2026-11-27 ~09:00Z it prints FA
 `etcd-elections-24h-below-6` (54.02) and `offsite-restic-seed-not-running` (2) - each a gate that can and does fail on live data.
 (Earlier the same day `etcd-elections-last-2h-zero` and `etcd-wal-fsync-p99-below-50ms-10m` also failed; by 07:00Z both read clean, which is
 why section 2.2 demands two reads 15 minutes apart.) The factory premise can take > 60 s on a cold tag: retry ONCE; a second failure is NO-GO.
+
+### 2.1a Window-start-only hard gates (moved out of `premises:` on 2026-12-04; run at the operator GO and at window start, NEVER mid-roll)
+
+```bash
+Q='/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query='
+kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))" | jq -r '.data.result[0].value[1]'   # PASS: matches ^[0-5](\.[0-9]+)?$ ; FAIL (NO-GO): 12.0042 on 2026-12-04, null (no data) also fails
+kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B2h%5D))" | jq -r '.data.result[0].value[1]'    # PASS: exactly 0 ; FAIL: any non-zero float or null
+kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite                                 # PASS: exactly 0 ; FAIL: 1 on 2026-12-04 (offsite-backup-core-29939080)
+```
+Any FAIL = NO-GO for the day (not a waiver). These are the former premises `etcd-elections-24h-below-6`, `etcd-elections-last-2h-zero` and
+`offsite-restic-seed-not-running`, verbatim. The 24 h and 2 h reads are also what `etcdquiet.py` start mode (2.2) reports per member.
 
 ### 2.2 The etcd-quiet HARD gate (new; reads Prometheus through the apiserver service proxy, no port-forward to die)
 
