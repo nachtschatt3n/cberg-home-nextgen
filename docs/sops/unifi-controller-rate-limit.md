@@ -9,7 +9,7 @@
 
 ## 1) Description
 
-unpoller (chart `unpoller@2.4.0`, image `ghcr.io/unpoller/unpoller:v5.2.5`) scrapes the UniFi controller and emits metrics to Prometheus and InfluxDB. Two independent exporters share the same controller credentials. Each exporter performs its own login on every polling cycle, so the effective login-attempt rate is `2 × (1 / interval)`.
+unpoller (chart `unpoller@2.4.0`, image `ghcr.io/unpoller/unpoller`, tag pinned in the helmrelease) scrapes the UniFi controller and emits metrics to Prometheus and InfluxDB. Two independent exporters share the same controller credentials. Each exporter performs its own login on every polling cycle, so the effective login-attempt rate is `2 × (1 / interval)`.
 
 > **Do not enable the chart's Service or PodMonitor.** Chart `2.1.0` shipped no
 > Service template, which is why `service.yaml` is hand-written and the chart's
