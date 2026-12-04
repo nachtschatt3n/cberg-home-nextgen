@@ -1327,6 +1327,18 @@ spec:
                   };
                   cfg.agents.defaults.models['anthropic-voice/claude-haiku-5-5'] =
                     Object.assign({}, cfg.agents.defaults.models['anthropic-voice/claude-haiku-5-5']);
+                  // 1-hour prompt cache for the voice alias (2026-12-04, operator-approved
+                  // voice-latency item 2). Without an explicit value a custom provider id gets
+                  // OpenClaw's default 5-min ephemeral marker, so every voice turn after a
+                  // >5 min pause re-wrote 12-55K prefix tokens (0/25 cold turns hit, Dec 3-4).
+                  // An explicit cacheRetention makes resolveAnthropicCacheRetentionFamily()
+                  // classify anthropic-voice as "custom-anthropic-api" -> "long", and
+                  // @openclaw/ai sends cache_control {ttl: "1h"} for api.anthropic.com.
+                  // Cost: 1h writes are 2x base input (5-min: 1.25x); Haiku is cheap.
+                  // ROLLBACK: delete this params block.
+                  cfg.agents.defaults.models['anthropic-voice/claude-haiku-5-5'].params =
+                    Object.assign({}, cfg.agents.defaults.models['anthropic-voice/claude-haiku-5-5'].params,
+                      { cacheRetention: 'long' });
 
                   // The codex CLI backend is registered automatically by
                   // the bundled openai plugin (see extensions/openai/
@@ -2029,8 +2041,20 @@ spec:
                     // weather (2026-11-20): read-only current + daily forecast for household voice.
                     familyha: ['list_entities', 'get_state', 'control', 'list_items', 'camera_snapshot', 'calendar_events', 'weather'],
                   };
+                  // FAMILY-MCP HTTP (2026-12-04, operator-approved voice-latency item 1): HA voice
+                  // opens a new household session per request, and each session spawned all four
+                  // stdio servers (~0.6 s of attempt.bundle-tools on EVERY household turn). Now
+                  // ONE long-lived `family-mcp --http` process in the `family-mcp` sidecar
+                  // container serves all groups at http://127.0.0.1:8791/<group>/mcp (pod
+                  // loopback only). Same server names -> same tool names and allow/deny lists.
+                  // ROLLBACK: set famMcpHttp = false (stdio again) and drop the sidecar.
+                  const famMcpHttp = true;
                   const famMcpTools = [];
                   Object.keys(famMcp).forEach((g) => {
+                    if (famMcpHttp) {
+                      cfg.mcp.servers[g] = { url: 'http://127.0.0.1:8791/' + g + '/mcp',
+                        transport: 'streamable-http' };
+                    } else {
                     // familyha reuses the existing HA credential: the gateway starts MCP servers
                     // with ONLY the env listed here, so pass HASS_URL/HASS_TOKEN as `$${VAR}`
                     // references (expanded by OpenClaw at load, like splitfairy's token; the value
@@ -2038,6 +2062,7 @@ spec:
                     cfg.mcp.servers[g] = { command: '/home/node/.openclaw/bin/family-mcp', args: [g],
                       env: Object.assign({ FAMILY_MCP_SECRETS: '/etc/openclaw-household' },
                         g === 'familyha' ? { HASS_URL: '$${HASS_URL}', HASS_TOKEN: '$${HASS_TOKEN}' } : {}) };
+                    }
                     famMcpTools.push(g + '__*');
                     famMcp[g].forEach((t) => famMcpTools.push(g + '__' + t));
                   });
@@ -2726,6 +2751,76 @@ spec:
                 drop:
                   - ALL
 
+          # FAMILY-MCP HTTP (2026-12-04, operator-approved voice-latency item 1): one
+          # long-lived streamable-HTTP process for the household agent's four family-mcp
+          # servers (familycal, meals, familykb, familyha), instead of four stdio
+          # processes spawned per HA voice session. Listens on the pod loopback only
+          # (127.0.0.1:8791, no Service port). Runs the script straight from the
+          # openclaw-skills ConfigMap, so a family-mcp.py change rolls the pod (reloader)
+          # like any skill. Gets ONLY the HA URL/token (no envFrom: none of the pod-wide
+          # personal secrets reach this container); the gcal/Mealie credentials are read
+          # from the PVC (read-only mount), family ids from openclaw-household-secret.
+          # Same image as the gateway (Python 3.11 stdlib only). ROLLBACK: see famMcpHttp
+          # in the config guard.
+          family-mcp:
+            image:
+              repository: node
+              tag: 24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
+              pullPolicy: IfNotPresent
+            command:
+              - python3
+              - -u
+              - /etc/openclaw-skills/family-mcp.py
+              - --http
+              - 127.0.0.1:8791
+            env:
+              - name: FAMILY_MCP_SECRETS
+                value: /etc/openclaw-household
+              - name: TZ
+                value: Europe/Berlin
+              - name: HOME
+                value: /home/node
+              - name: HASS_URL
+                valueFrom:
+                  secretKeyRef:
+                    name: openclaw-secret
+                    key: HA_URL
+              - name: HASS_TOKEN
+                valueFrom:
+                  secretKeyRef:
+                    name: openclaw-secret
+                    key: HA_TOKEN
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8791
+                  initialDelaySeconds: 5
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: false
+              startup:
+                enabled: false
+            resources:
+              requests:
+                cpu: 10m
+                memory: 48Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
     service:
       main:
         controller: openclaw
@@ -2786,6 +2881,11 @@ spec:
               - path: /home/node
             install-openclaw:
               - path: /home/node
+            # family-mcp sidecar: only the reused gcal/Mealie credential dir, read-only.
+            family-mcp:
+              - path: /home/node/.openclaw/secrets
+                subPath: .openclaw/secrets
+                readOnly: true
 
       npm-cache:
         type: emptyDir
@@ -2843,6 +2943,9 @@ spec:
             app:
               - path: /etc/openclaw-skills
                 readOnly: true
+            family-mcp:
+              - path: /etc/openclaw-skills
+                readOnly: true
 
       household-creds:
         type: secret
@@ -2851,5 +2954,8 @@ spec:
         advancedMounts:
           openclaw:
             app:
+              - path: /etc/openclaw-household
+                readOnly: true
+            family-mcp:
               - path: /etc/openclaw-household
                 readOnly: true
