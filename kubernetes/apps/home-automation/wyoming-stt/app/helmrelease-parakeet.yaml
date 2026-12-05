@@ -43,6 +43,10 @@ spec:
       retries: 3
   values:
     defaultPodOptions:
+      # Changing this marker rolls both replicas one at a time (GitOps restart
+      # test of 2026-12-05: HA-path and in-cluster load ran through it).
+      annotations:
+        wyoming-stt/restart-marker: "2026-12-05-1"
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
