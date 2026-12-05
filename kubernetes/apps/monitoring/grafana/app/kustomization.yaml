@@ -5,3 +5,5 @@ resources:
   - ./secret.sops.yaml
   - ./helmrelease.yaml
   - ./httproute.yaml
+  - ./datasource-elasticsearch-otel-logs.yaml
+  - ./dashboards/voice-assistants.yaml

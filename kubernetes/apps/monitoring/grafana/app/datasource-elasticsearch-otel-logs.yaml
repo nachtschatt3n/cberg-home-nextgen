@@ -1,0 +1,36 @@
+---
+# Grafana datasource for the OTel pod logs in Elasticsearch (index
+# logs-generic-default). The helm-provisioned "Elasticsearch" datasource points
+# at the old fluent-bit-* index, so it finds nothing for current pod logs.
+# Loaded by the grafana-sc-datasources sidecar (label grafana_datasource), which
+# calls Grafana's provisioning reload API: no pod restart. First user: the
+# Voice Assistants dashboard (Cloud STT errors from the HA log), 2026-12-05.
+# body.text is not analysed: match with wildcards (body.text:*ERROR*), not phrases.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasource-elasticsearch-otel-logs
+  labels:
+    grafana_datasource: "1"
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  elasticsearch-otel-logs.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Elasticsearch OTel Logs
+        uid: elasticsearch-otel-logs
+        type: elasticsearch
+        access: proxy
+        url: https://elasticsearch-es-http.monitoring.svc.cluster.local:9200
+        basicAuth: true
+        basicAuthUser: elastic
+        editable: false
+        jsonData:
+          index: logs-generic-default
+          timeField: "@timestamp"
+          logMessageField: body.text
+          tlsSkipVerify: true
+          maxConcurrentShardRequests: 5
+        secureJsonData:
+          basicAuthPassword: $__file{/etc/secrets/elasticsearch/elastic}
