@@ -11,3 +11,5 @@ resources:
   - ./eval-prompts.sops.yaml
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
+  # F-21 lab pod (evaluation only, remove when F-21 is written up)
+  - ./helmrelease-ov-lab.yaml
