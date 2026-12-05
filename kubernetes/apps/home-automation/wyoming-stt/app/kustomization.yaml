@@ -10,5 +10,3 @@ resources:
   # "Whisper Arc fast" candidate engine (F-21): Whisper turbo INT8 on the Arc (docs/sops/wyoming-stt.md section 16)
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
-  # F-21 lab pod (evaluation only, remove when F-21 is written up)
-  - ./helmrelease-ov-lab.yaml
