@@ -326,6 +326,52 @@ All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive 
 3. **Capture in the TECHO5 daemon** (ring buffer of the last utterance): techo5-agent change, a house build and a
    deploy per Show, each needing an explicit yes. Most effort, no HA change.
 
+## 15) Appendix: F-13 larger models (evaluation, 2026-12-05)
+
+Results: section 15.3 (filled in when the F-13 passes are done).
+
+### 15.1 Test resources (all EVALUATION ONLY, none in any Assist pipeline)
+
+| Resource (`app/`) | What | Remove after F-13 |
+|---|---|---|
+| `helmrelease-qwen.yaml` (`wyoming-qwen`, nuc14-03 by scheduling) | Qwen3-ASR 0.6B / 1.7B int4 ONNX, same image: 10320 0.6B batch, 10321 0.6B streaming + `--vad-clip`, 10322 1.7B batch, 10323 1.7B streaming, 10324 / 10325 0.6B / 1.7B streaming + HA name biasing | yes |
+| `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`, nuc14-01) | Qwen streaming with `--initial-prompt` variants (10350-10355) | yes |
+| `helmrelease-ov.yaml` (`wyoming-ov`: `-int8`, `-fp16`, `-de` on nuc14-02 Arc, `-npu` on nuc14-01 NPU) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`), four prompt-variant ports each | yes |
+| `eval-scripts-configmap.yaml`, `ov-whisper-configmap.yaml` | init/launcher scripts (`serve_quiet.py` keeps transcripts out of the logs) | yes |
+| `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts: Music Assistant top artists/playlists, offline snapshot of HA names | yes |
+| `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA admin token for name biasing (empty by default) | with the Qwen releases, unless a pilot uses biasing |
+
+Removal: drop the files from `app/kustomization.yaml` and the repo, push; then delete the PVCs the StatefulSets
+leave behind (`data-wyoming-qwen-0`, `data-wyoming-qwen-p-0`, `data-wyoming-ov-wyoming-ov-{int8,fp16,de,npu}-0`)
+per `docs/sops/storage-safety.md`, and any test Wyoming entries in HA (ha-agent).
+
+Transcripts: the new servers do not log transcripts (`serve_quiet.py` raises the
+`wyoming_faster_whisper.dispatch_handler` logger to WARNING; the OpenVINO bridge never logs them). Parakeet and
+Kroko still log them at INFO (open, section 10).
+
+### 15.2 HA token (owner)
+
+Name biasing (`--hass-token`) reads Home Assistant's conversation-exposed entities, aliases, areas and floors over the
+websocket API and needs a long-lived token of an **administrator** user. The token lives only in the SOPS secret
+`wyoming-stt-hass` (key `HASS_TOKEN`), mounted as a file (`WYO_WHISPER_HASS_TOKEN_FILE=/hass/HASS_TOKEN`) into
+`wyoming-qwen` containers `q06s-h` / `q17s-h`. Empty (the default) = biasing off, the servers run normally. Create
+the token (HA profile -> Security -> Long-lived access tokens, name it `wyoming-stt`), then:
+
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+mise exec -- sops kubernetes/apps/home-automation/wyoming-stt/app/secret-hass.sops.yaml
+#   set   HASS_TOKEN: "<token>"   save + quit (sops re-encrypts), then:
+git add kubernetes/apps/home-automation/wyoming-stt/app/secret-hass.sops.yaml
+git commit -m "chore(wyoming-stt): set HA token for name biasing" && git push
+# after Flux applied it (kubectl -n home-automation get secret wyoming-stt-hass): the token is read at start
+mise exec -- kubectl -n home-automation rollout restart statefulset/wyoming-qwen
+```
+
+Check: `kubectl -n home-automation logs wyoming-qwen-0 -c q06s-h | grep -E "Biasing toward names|No names loaded"`
+(the token itself is never logged). Names refresh every 300 s (`WYO_WHISPER_HASS_REFRESH_SECONDS`). Revoke the token
+in HA when the Qwen test releases are removed.
+
 ## Version History
 
+- `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing).
 - `2026.12.05`: initial SOP (evaluation deployment, gotchas, failover design, benchmark results).

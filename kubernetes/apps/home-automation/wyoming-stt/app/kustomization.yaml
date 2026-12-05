@@ -11,6 +11,7 @@ resources:
   - ./eval-scripts-configmap.yaml
   - ./helmrelease-qwen.yaml
   - ./eval-prompts.sops.yaml
+  - ./secret-hass.sops.yaml
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
   - ./helmrelease-qwen-prompts.yaml

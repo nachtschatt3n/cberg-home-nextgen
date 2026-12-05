@@ -5,6 +5,8 @@
 # from stt-bench:
 #   10320 q06b  0.6B batch           10321 q06s  0.6B --qwen3-asr-streaming --vad-clip
 #   10322 q17b  1.7B batch           10323 q17s  1.7B --qwen3-asr-streaming --vad-clip
+#   10324 q06s-h / 10325 q17s-h: streaming + HA name biasing (--hass-token from
+#   the SOPS secret wyoming-stt-hass; empty until the owner sets it = no biasing)
 # Not registered in any Assist pipeline. Transcripts are NOT logged
 # (serve_quiet.py). ClusterIP only (unencrypted microphone audio).
 # Remove after F-13: docs/sops/wyoming-stt.md, "F-13 test resources".
@@ -184,6 +186,52 @@ spec:
             probes: *probes
             resources: *res17
             securityContext: *sc
+          q06s-h:
+            image: *image
+            command: *cmd
+            args: ["--qwen3-asr-streaming", "--vad-clip"]
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10324
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              # HA name biasing: token file from the SOPS secret wyoming-stt-hass
+              # (owner-provided admin token; empty = biasing off, no error).
+              WYO_WHISPER_HASS_TOKEN_FILE: /hass/HASS_TOKEN
+              WYO_WHISPER_HASS_API: http://home-assistant.home-automation.svc:8123/api
+              WYO_WHISPER_HASS_REFRESH_SECONDS: "300"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: *probes
+            resources: *res06
+            securityContext: *sc
+          q17s-h:
+            image: *image
+            command: *cmd
+            args: ["--qwen3-asr-streaming", "--vad-clip"]
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10325
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              WYO_WHISPER_HASS_TOKEN_FILE: /hass/HASS_TOKEN
+              WYO_WHISPER_HASS_API: http://home-assistant.home-automation.svc:8123/api
+              WYO_WHISPER_HASS_REFRESH_SECONDS: "300"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: *probes
+            resources: *res17
+            securityContext: *sc
     service:
       app:
         controller: wyoming-qwen
@@ -197,12 +245,22 @@ spec:
             port: 10322
           q17s:
             port: 10323
+          q06s-h:
+            port: 10324
+          q17s-h:
+            port: 10325
     persistence:
       scripts:
         type: configMap
         name: wyoming-stt-scripts
         globalMounts:
           - path: /scripts
+            readOnly: true
+      hass:
+        type: secret
+        name: wyoming-stt-hass
+        globalMounts:
+          - path: /hass
             readOnly: true
       eval-scripts:
         type: configMap
