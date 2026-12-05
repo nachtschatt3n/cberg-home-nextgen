@@ -55,7 +55,19 @@ Scraped via `ScrapeConfig` CRDs (not `additionalScrapeConfigs`):
 | arag-scrape | 9102 | `/metrics` | `macos-scrapeconfigs.yaml` |
 
 Alert rules: `macos-apps-alerts.yaml` (FindMyTraccarSyncDown, BankRefreshDown,
-AragScrapeDown/Stale/Failing/EmulatorDown, etc.)
+AragScrapeDown/Stale/Failing/EmulatorDown/EmulatorUserStoppedLong/
+EmulatorLeftRunning/CycleOverdue/MemoryGuardBlocking, AragPushStale, etc.)
+
+ARAG on-demand mode (since 2026-12-05): the Mac-mini emulator boots only for a
+sync cycle every 14 days (failed cycle retried after 6h) and is stopped after
+it. `arag_scrape_emulator_on_demand_idle == 1` marks the intended idle state and
+is excluded from EmulatorDown / EmulatorUserStoppedLong. AragScrapeStale and
+AragPushStale fire at 15d; AragScrapeCycleOverdue (due + 1d) is the earlier
+missed-cycle signal. First response: CycleOverdue -> check AragScrapeDown /
+MemoryGuardBlocking and the app log; EmulatorLeftRunning -> stop the emulator
+(menubar "Stop emulator"); MemoryGuardBlocking -> find what holds memory on the
+Mac mini, never stop Ollama or other workloads from this alert. Tests:
+`runbooks/tests/test-arag-emulator-alerts.py`.
 
 ### Push-based Metrics (Pushgateway)
 
