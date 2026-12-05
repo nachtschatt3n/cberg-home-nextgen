@@ -4,5 +4,6 @@ kind: Kustomization
 resources:
   - ./scripts-configmap.yaml
   - ./helmrelease-parakeet.yaml
+  - ./pdb.yaml
   - ./helmrelease-kroko.yaml
   - ./helmrelease-bench.yaml

@@ -1,18 +1,23 @@
 ---
-# Parakeet TDT 0.6B v3 (int8, sherpa-onnx, offline/batch) -- multilingual,
-# picks EN/DE from the audio itself. The model is pinned on purpose: under
-# --model auto, English would get the English-only Parakeet v2 instead.
+# Parakeet TDT 0.6B v3 (int8, sherpa-onnx, batch) -- multilingual, picks
+# EN/DE from the audio itself. The model is pinned on purpose: under --model
+# auto, English would get the English-only Parakeet v2 instead.
+# TWO replicas on different nodes (required anti-affinity + PDB) behind one
+# ClusterIP Service: HA opens a new connection per request, so a dead or
+# terminating pod only drops out of the Service. 8 threads: the 2026-12-05
+# sweep gave P50/P95/P99 432/541/643 ms (2), 326/405/436 (4), 249/306/321 (8).
+# CPU request 1 core: under contention the CPU share follows the request.
 #
-# EVALUATION (2026-12-05): local speech-to-text for the Assist pipelines, NOT
-# assigned to any pipeline. Official OHF-Voice wyoming-faster-whisper image.
-# One container per --cpu-threads value (2/4/8) on its own port so the thread
-# sweep is one rollout; they are benchmarked one at a time. Models are fetched
-# once by the init container onto the pod's Longhorn volume and the servers run
-# --local-files-only, so a restart needs no internet. --debug is on during the
-# evaluation to prove the loaded model (it logs transcripts: turn off for prod).
-# ClusterIP ONLY: the Wyoming stream is unencrypted microphone audio. Home
-# Assistant (hostNetwork, cluster DNS) reaches it via the Service name.
-# SOP + benchmark: docs/sops/wyoming-stt.md
+# Local speech-to-text for Home Assistant (official OHF-Voice wyoming-faster-whisper
+# image). Models are fetched once by the init container onto each pod's own
+# Longhorn volume and the server runs --local-files-only, so a restart needs no
+# internet. The startupProbe runs a real DE+EN transcription so a pod only turns
+# Ready with both languages loaded; readiness/liveness are the image's Wyoming
+# Describe/Info round trip. ClusterIP ONLY: the Wyoming stream is unencrypted
+# microphone audio. Home Assistant (hostNetwork, cluster DNS) reaches it via the
+# Service name; it is NOT assigned to any Assist pipeline (Home Assistant Cloud STT
+# stays the pipelines' engine). Note: the server logs every transcript at INFO.
+# Benchmark, thread sweep and failover tests: docs/sops/wyoming-stt.md
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -48,10 +53,17 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/controller: wyoming-parakeet
+              topologyKey: kubernetes.io/hostname
     controllers:
       wyoming-parakeet:
         type: statefulset
-        replicas: 1
+        replicas: 2
         statefulset:
           podManagementPolicy: Parallel
           volumeClaimTemplates:
@@ -85,7 +97,7 @@ spec:
                 drop:
                   - ALL
         containers:
-          t2:
+          app:
             image:
               repository: rhasspy/wyoming-whisper
               tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
@@ -94,9 +106,8 @@ spec:
               WYO_WHISPER_STT_LIBRARY: sherpa
               WYO_WHISPER_MODEL: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
               WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
-              WYO_WHISPER_DEBUG: 'true'
               STT_WARMUP_LANGS: de,en
-              WYO_WHISPER_CPU_THREADS: '2'
+              WYO_WHISPER_CPU_THREADS: '8'
               PYTHONPATH: /usr/src
             probes:
               startup:
@@ -138,132 +149,10 @@ spec:
                     - '5'
             resources:
               requests:
-                cpu: 400m
-                memory: 1Gi
+                cpu: 1000m
+                memory: 1536Mi
               limits:
-                memory: 2Gi
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities: *id002
-          t4:
-            image:
-              repository: rhasspy/wyoming-whisper
-              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10301
-              WYO_WHISPER_STT_LIBRARY: sherpa
-              WYO_WHISPER_MODEL: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
-              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
-              WYO_WHISPER_DEBUG: 'true'
-              STT_WARMUP_LANGS: de,en
-              WYO_WHISPER_CPU_THREADS: '4'
-              PYTHONPATH: /usr/src
-            probes:
-              startup:
-                enabled: true
-                custom: true
-                spec:
-                  exec:
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - /scripts/warmup.py
-                  periodSeconds: 10
-                  timeoutSeconds: 60
-                  failureThreshold: 30
-              readiness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: &id003
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - -m
-                      - wyoming_faster_whisper.health_check
-                  periodSeconds: 10
-                  timeoutSeconds: 5
-                  failureThreshold: 2
-              liveness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: *id003
-                  periodSeconds: 30
-                  timeoutSeconds: 20
-                  failureThreshold: 3
-            lifecycle:
-              preStop:
-                exec:
-                  command:
-                    - sleep
-                    - '5'
-            resources:
-              requests:
-                cpu: 400m
-                memory: 1Gi
-              limits:
-                memory: 2Gi
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities: *id002
-          t8:
-            image:
-              repository: rhasspy/wyoming-whisper
-              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10302
-              WYO_WHISPER_STT_LIBRARY: sherpa
-              WYO_WHISPER_MODEL: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
-              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
-              WYO_WHISPER_DEBUG: 'true'
-              STT_WARMUP_LANGS: de,en
-              WYO_WHISPER_CPU_THREADS: '8'
-              PYTHONPATH: /usr/src
-            probes:
-              startup:
-                enabled: true
-                custom: true
-                spec:
-                  exec:
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - /scripts/warmup.py
-                  periodSeconds: 10
-                  timeoutSeconds: 60
-                  failureThreshold: 30
-              readiness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: &id004
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - -m
-                      - wyoming_faster_whisper.health_check
-                  periodSeconds: 10
-                  timeoutSeconds: 5
-                  failureThreshold: 2
-              liveness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: *id004
-                  periodSeconds: 30
-                  timeoutSeconds: 20
-                  failureThreshold: 3
-            lifecycle:
-              preStop:
-                exec:
-                  command:
-                    - sleep
-                    - '5'
-            resources:
-              requests:
-                cpu: 400m
-                memory: 1Gi
-              limits:
-                memory: 2Gi
+                memory: 2560Mi
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -273,12 +162,8 @@ spec:
         controller: wyoming-parakeet
         type: ClusterIP
         ports:
-          wyoming-t2:
+          wyoming:
             port: 10300
-          wyoming-t4:
-            port: 10301
-          wyoming-t8:
-            port: 10302
     persistence:
       scripts:
         type: configMap
