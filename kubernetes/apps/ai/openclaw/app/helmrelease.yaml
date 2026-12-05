@@ -1496,16 +1496,13 @@ spec:
                       model: famVoiceModel, thinkingDefault: 'off',
                       skills: [],
                       // session_status (2026-11-29): clock fallback when the runtime context
-                      // lacks the time. DIRECT TOOLS (2026-12-05): tool_search/tool_describe/
-                      // dispatch_action are DENIED so OpenClaw's automatic Tool Search does not
-                      // engage (applyToolCatalogCompaction skips when no control tool is
-                      // present) and Haiku sees the ~20 family-mcp schemas directly. Before:
-                      // 15% of household sessions looped on malformed tool_search calls
-                      // (median 34.9 s vs 1.5 s). ROLLBACK: restore 'tool_search',
-                      // 'tool_describe' in allow and drop the three from deny.
-                      tools: { allow: ['web_search', 'web_fetch', 'session_status'],
-                               deny: ['tool_search', 'tool_describe', 'dispatch_action',
-                                      'exec', 'process', 'read', 'write', 'edit', 'apply_patch', 'browser',
+                      // lacks the time. NOTE (2026-12-05): tool_search/tool_describe/dispatch_action
+                      // CANNOT be denied per agent: the embedded runner force-adds them whenever
+                      // Tool Search is on (mergeForcedEmbeddedAttemptToolsAllow), and the only
+                      // switch is the global tools.toolSearch. Household therefore reaches its
+                      // family-mcp tools via dispatch_action with the exact ids in its AGENTS.md.
+                      tools: { allow: ['web_search', 'web_fetch', 'tool_search', 'tool_describe', 'session_status'],
+                               deny: ['exec', 'process', 'read', 'write', 'edit', 'apply_patch', 'browser',
                                       'sessions_spawn', 'sessions_send', 'sessions_history', 'sessions_list',
                                       'splitfairy__*'],
                                fs: { workspaceOnly: true } },
@@ -2594,20 +2591,6 @@ spec:
               # npm-registry probe. Re-ratified 2026-06-11.
               - name: OPENCLAW_NO_AUTO_UPDATE
                 value: "1"
-              # CACHE-TRACE (2026-12-05, TIME-BOXED ~1 day, operator-approved): find what
-              # makes the Haiku voice agents (voice-*, household) re-write ~8-32K prompt
-              # tokens on EVERY request although the instructions should be identical.
-              # Writes /home/node/.openclaw/logs/cache-trace.jsonl with the system prompt
-              # and per-request stable-prefix/suffix/tools fingerprints; user messages and
-              # prompt text are NOT captured (the two =0 toggles).
-              # REVERT after the measurement day: delete these three env vars, then
-              # rm /home/node/.openclaw/logs/cache-trace.jsonl.
-              - name: OPENCLAW_CACHE_TRACE
-                value: "1"
-              - name: OPENCLAW_CACHE_TRACE_MESSAGES
-                value: "0"
-              - name: OPENCLAW_CACHE_TRACE_PROMPT
-                value: "0"
               # Mac ops console pane label for the operation /
               # maintenance-window skills; must match runbooks/window-crons.py
               # (the crons pass it explicitly; say-so paths from chat did not
