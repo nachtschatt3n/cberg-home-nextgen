@@ -1,10 +1,12 @@
 ---
 # EVALUATION ONLY (F-13, 2026-12-05): Whisper large-v3-turbo through OpenVINO
-# GenAI on the NUC 14 Arc iGPU (INT8, FP16) and NPU (INT4 static-shape export),
+# GenAI on the NUC 14 Arc iGPU (INT8, FP16) and NPU (same INT8 IR; GenAI reshapes it to
+# static/stateless itself -- the FluidInference INT4 NPU export fails on GenAI
+# 2026.5: 'Stateful models without beam_idx input are not supported'),
 # behind the minimal Wyoming bridge in ov-whisper-configmap.yaml. One process
 # per model; each listens on four ports, one per prompt variant (Whisper
 # initial_prompt from the SOPS secret wyoming-stt-eval-prompts):
-#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int4 NPU 10338-10341,
+#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int8 NPU 10338-10341,
 #   primeline whisper-large-v3-turbo-german (Apache-2.0, converted to INT8 IR
 #   by the convert init container) GPU 10342-10345
 #   (+0 none, +1 music, +2 HA names snapshot, +3 names + music)
@@ -239,7 +241,7 @@ spec:
               HOME: /tmp
               HF_HOME: /tmp/hf
               HF_HUB_DISABLE_TELEMETRY: '1'
-              OV_MODELS: FluidInference/whisper-large-v3-turbo-int4-ov-npu
+              OV_MODELS: OpenVINO/whisper-large-v3-turbo-int8-ov
             resources:
               requests:
                 cpu: 100m
@@ -258,7 +260,7 @@ spec:
               HF_HOME: /tmp/hf
               HF_HUB_DISABLE_TELEMETRY: '1'
               PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
-              OV_MODEL: /data/models/whisper-large-v3-turbo-int4-ov-npu
+              OV_MODEL: /data/models/whisper-large-v3-turbo-int8-ov
               OV_DEVICE: NPU
               OV_POOL: '1'
               OV_LISTEN: 10338:none,10339:music_w,10340:names_w,10341:names_music_w
