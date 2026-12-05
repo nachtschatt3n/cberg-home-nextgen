@@ -1057,6 +1057,7 @@ directly; the dashboard has collapsed placeholder rows for them.
 | Offline probe | `Probe tcp-techo5-ssh-{living,dining,kitchen,bedroom}` in `prometheus-blackbox-exporter/app/probes.yaml`, module `tcp_ssh_banner` |
 | Cloud STT errors | HA pod log in Elasticsearch via the `Elasticsearch OTel Logs` datasource (`grafana/app/datasource-elasticsearch-otel-logs.yaml`, sidecar-loaded) |
 | Alerts | `kube-prometheus-stack/app/voice-assistants-alerts.yaml` (category `voice`, Telegram) |
+| Local STT (evaluation) | `kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (pod NotReady/CrashLooping critical, Restarted warning, category `home-automation`); no `/metrics` upstream. SOP `docs/sops/wyoming-stt.md` |
 | Dashboard | Grafana folder **Home** -> **Voice Assistants** (`uid voice-assistants`), `grafana/app/dashboards/voice-assistants.yaml` |
 
 **What the exporter reads** (one dedicated long-lived token of an HA **admin** user;

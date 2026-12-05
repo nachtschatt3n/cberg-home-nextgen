@@ -19,7 +19,7 @@ It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
 was too slow on an overloaded host. **Status: evaluation (owner-approved 2026-12-05). No Assist pipeline uses these
 engines; Home Assistant Cloud STT stays the pipelines' engine and the fallback.** Switching an assistant is an owner
-decision, see section 7.
+decision, see Example B (section 5).
 
 ## 2) Overview
 
@@ -29,7 +29,7 @@ decision, see section 7.
 | Endpoints (ClusterIP only) | `wyoming-parakeet.home-automation.svc.cluster.local:10300`, `wyoming-kroko.home-automation.svc.cluster.local:10310` (Wyoming, unencrypted microphone audio: never expose) |
 | Model cache | per-pod Longhorn PVC (`volumeClaimTemplates`, `data-<pod>`), filled once by the `fetch-models` init container from the sherpa-onnx GitHub release; the server runs `--local-files-only`, so a restart needs no internet |
 | Probes | startup = a real DE + EN transcription (`/scripts/warmup.py`), so a pod only turns Ready with both languages loaded; readiness/liveness = the image's Wyoming Describe/Info round trip (`python -m wyoming_faster_whisper.health_check`) |
-| Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 6) |
+| Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
 | Metrics | **No `/metrics`** upstream. Alerts from kube-state-metrics: `wyoming-stt-alerts.yaml` |
 | Home Assistant | two Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310. Titles "Parakeet STT (eval)" / "Kroko STT (eval)". Not assigned to any pipeline. |
 | Logs | the server logs **every transcript at INFO** (not only with `--debug`); they reach Elasticsearch like all pod logs |
@@ -50,13 +50,38 @@ Gotchas found while deploying:
 
 ## 4) Operational Instructions
 
-**Bumping the image**: pin tag + digest in both HelmReleases (and `stt-bench` while it exists), read the upstream CHANGELOG for backend/routing changes, then rerun the benchmark (section 6). The startup log shows the loaded model only with `--debug` (`Selected stt-library 'sherpa' with model ...`); the Wyoming Info (`Describe`) shows it without.
+**Bumping the image**: pin tag + digest in both HelmReleases (and `stt-bench` while it exists), read the upstream CHANGELOG for backend/routing changes, then rerun the benchmark (Example A, section 13). The startup log shows the loaded model only with `--debug` (`Selected stt-library 'sherpa' with model ...`); the Wyoming Info (`Describe`) shows it without.
 
 **Changing threads**: `WYO_WHISPER_CPU_THREADS` in the HelmRelease. `0` means one per physical core the container may use, which on these nodes is 14 (no CPU limit): do not use it.
 
 **Model downloads**: only a pod with an empty PVC downloads (init container, ~45 s for Parakeet, from the sherpa-onnx GitHub release); every later restart starts from the cached model with no internet access. A new replica (scale-up) gets its own PVC and downloads once.
 
-## 5) Failover behaviour (Home Assistant -> Service -> pods)
+## 5) Examples
+
+### Example A: bump the image or change threads
+
+Pin the new tag + digest in all three HelmReleases (`stt-bench` too while it exists), read the upstream CHANGELOG for
+backend/routing changes, push, then repeat Test 1 and the Parakeet rows of 13.2 (`wybench.py --conc 4 --n 400`).
+
+### Example B: switching an assistant (owner decision, not done)
+
+Not part of this SOP's automation. Per pipeline: Settings -> Voice assistants -> pipeline -> Speech-to-text. Keep Home
+Assistant Cloud configured as the fallback. Recommended order: one non-critical pipeline first, a week of real use, then
+the rest.
+
+## 6) Verification Tests
+
+### Test 1: rollout and a real transcription
+
+```bash
+kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko   # 2/2 and 1/1
+kubectl -n home-automation get pods -o wide | grep wyoming           # parakeet replicas on different nodes
+kubectl -n home-automation exec wyoming-parakeet-0 -- /usr/src/.venv/bin/python3 -m wyoming_faster_whisper.health_check
+```
+
+Expected: all Ready; health_check exit 0. The startup probe already proved a DE + EN transcription per pod.
+
+### Test 2: failover (Home Assistant -> Service -> pods)
 
 Home Assistant's Wyoming STT opens a **new TCP connection per request** to the configured host:port
 (`homeassistant/components/wyoming/stt.py`: `AsyncTcpClient` per `async_process_audio_stream`), has **no retry and no
@@ -65,11 +90,11 @@ ClusterIP Service therefore load-balances per request across Ready pods (Cilium 
 
 | Event | Effect on HA requests |
 |---|---|
-| Rolling restart / node drain (graceful) | endpoint removed first, preStop `sleep 5` lets in-flight requests finish, the other replica serves. Expected: no failures (see section 6 test) |
+| Rolling restart / node drain (graceful) | endpoint removed first, preStop `sleep 5` lets in-flight requests finish, the other replica serves. Measured: 0 errors (section 13.3, `restart` rows) |
 | Process crash, node alive | in-flight request on that pod fails; new connections are refused instantly until the endpoint is removed (seconds) |
 | Node power loss / network loss | pod stays in the Service until the node is marked NotReady (~40-50 s). Connections to it hang on the kernel connect timeout instead of failing: those voice requests stall. Nothing on the server side fixes this; the PDB does not help (involuntary) |
 
-### Pending failover tests (need the owner's explicit OK: direct, destructive cluster actions)
+Pending tests (need the owner's explicit OK: direct, destructive cluster actions):
 
 Run with load on (`wybench.py --conc 2 --duration 600` from `stt-bench` against the Service, and the HA-path
 streamer against `stt.faster_whisper_2`), then count errors per second of the window:
@@ -82,29 +107,84 @@ kubectl drain k8s-nuc14-0X --ignore-daemonsets --delete-emptydir-data --timeout=
 kubectl uncordon k8s-nuc14-0X
 ```
 
-Expected from the design (section 5): (1) the requests in flight on that pod fail and nothing else;
+Expected from the design (table above): (1) the requests in flight on that pod fail and nothing else;
 (2) zero failures. A real power-loss test (node off) is the only way to measure the ~40-50 s stall window.
 
-## 6) Benchmark (2026-12-05)
+## 7) Troubleshooting
 
-See section 8 for results; method:
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Pod never Ready, startup probe failing | model download blocked (empty PVC) or a language model failed to load in `warmup.py` | `kubectl -n home-automation logs <pod> -c fetch-models`, then `-c t8` / `-c t4` |
+| `--stt-library sherpa` fails at start (`sherpa_session.cfg`) | image older than 3.10.1 | pin >= 3.10.1 (gotcha 1) |
+| English transcribed by Parakeet v2 | `WYO_WHISPER_MODEL` unpinned (`auto`) | pin `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (gotcha 2) |
+| `ModuleNotFoundError: wyoming_faster_whisper` in probes/init | missing `PYTHONPATH=/usr/src` | gotcha 3 |
+| HA voice request stalls ~40-50 s | node lost, pod still in the Service endpoints | Test 2 table; nothing to fix server-side |
+
+## 8) Diagnose Examples
+
+### Diagnose Example 1: WyomingSttPodNotReady
+
+```bash
+kubectl -n home-automation get pods -o wide | grep -E 'wyoming-(parakeet|kroko)'
+kubectl -n home-automation describe pod <pod>
+kubectl -n home-automation logs <pod> --all-containers --tail=100
+```
+
+### Diagnose Example 2: WyomingSttPodCrashLooping (OOM vs model load)
+
+```bash
+kubectl -n home-automation get pod <pod> -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}'
+```
+
+`OOMKilled`: raise the memory limit (Parakeet RSS is 1.3-1.4 GiB). Anything else: read the previous log (`--previous`).
+
+## 9) Health Check
+
+```bash
+kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko
+kubectl -n home-automation get pdb wyoming-parakeet                      # allowed disruptions 1
+kubectl -n home-automation get endpointslice -l kubernetes.io/service-name=wyoming-parakeet
+kubectl -n monitoring get prometheusrule wyoming-stt-alerts
+```
+
+## 10) Security Check
+
+- Services stay `ClusterIP`; never an HTTPRoute or LoadBalancer (unencrypted microphone audio).
+- Pods: non-root uid 1000, read-only root filesystem, all capabilities dropped, no service-account token, seccomp RuntimeDefault.
+- **Transcripts are logged at INFO** and reach Elasticsearch. Before any pipeline is switched, decide with the owner
+  between a log-level override for the `wyoming_faster_whisper.dispatch_handler` logger and dropping those lines in
+  the log pipeline (gate for Example B).
+- No NetworkPolicy in `home-automation` (namespace posture): any pod can open a Wyoming session, but only gets the
+  transcript of audio it sends itself.
+
+## 11) Rollback Plan
+
+- Assistants: switch the pipeline STT back to Home Assistant Cloud in the HA UI (no cluster change).
+- Image/config: `git revert <commit>`; the HelmRelease upgrade remediation rolls back.
+- Remove entirely: take `./wyoming-stt/ks.yaml` out of `kubernetes/apps/home-automation/kustomization.yaml`, delete
+  the two HA Wyoming entries, drop `wyoming-stt-alerts.yaml` (`docs/sops/app-decommission.md`; PVCs per
+  `docs/sops/storage-safety.md`).
+
+## 12) References
+
+- `kubernetes/apps/home-automation/wyoming-stt/`, `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml`
+- `docs/sops/phonon-tts.md` (the TTS counterpart), `docs/sops/monitoring.md` (Voice Assistants)
+- https://github.com/OHF-Voice/wyoming-faster-whisper
+
+## 13) Appendix: benchmark (2026-12-05)
+
+### 13.1 Method
+
+Method:
 
 - 390 clips: 80 base commands (EN/DE, Phonon + Cloud TTS voices), 150 new (music titles, proper names, mixed EN/DE) from 10 local voices (macOS `say` + Phonon), 80 base clips with synthetic instrumental music at 10 dB SNR, 40 with synthetic music + sung vocal at 5 dB SNR, 40 **child-voice approximations** (pitch + formants +5 semitones; not real children).
 - Real-time streaming: Wyoming audio chunks of 32 ms paced to the clock; latency = audio-stop (last chunk) -> transcript, new connection per request, from an in-cluster client pod. Clips carry 0.5-1.6 s of trailing silence, like HA's VAD tail before it sends audio-stop. `eos` = from the last voiced sample.
 - Cloud baseline through HA's `/api/stt/stt.home_assistant_cloud` with a chunked upload at real time, 1 request at a time with >= 3 s gaps, at night only.
 - Command accuracy: HA's read-only `conversation/agent/homeassistant/debug` (no execution): same intent/trigger + targets + slots as the reference text; wildcard triggers (`play {query}`) additionally need the exact words.
 
-## 7) Switching an assistant (owner decision, not done)
-
-Not part of this SOP's automation. Per pipeline: Settings -> Voice assistants -> pipeline -> Speech-to-text. Keep Home
-Assistant Cloud configured as the fallback. Recommended order: one non-critical pipeline first, a week of real use, then
-the rest.
-
-## 8) Results
-
 Totals: 7,060 local requests, 0 failures; Cloud 534 requests (night, low rate).
 
-### 8.1 Thread sweep (1 replica, conc 1, 200 requests each; latency = audio-stop -> transcript)
+### 13.2 Thread sweep (1 replica, conc 1, 200 requests each; latency = audio-stop -> transcript)
 
 | engine | n | fail | p50ms | p95ms | p99ms | maxms | eos_p50 | WER% | exact% | cmd% |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -115,7 +195,7 @@ Totals: 7,060 local requests, 0 failures; Cloud 534 requests (night, low rate).
 | parakeet-t4 | 200 | 0 | 326 | 405 | 436 | 442 | 1292 | 15.8 | 63.0 | 68.5 |
 | parakeet-t8 | 200 | 0 | 249 | 306 | 321 | 347 | 1224 | 15.0 | 67.0 | 70.5 |
 
-### 8.2 Concurrency (eval = 1 replica; `parakeet-2rep`/`kroko-prod` = production shape via the Service; `restart` = load running through the GitOps rolling restart)
+### 13.3 Concurrency (eval = 1 replica; `parakeet-2rep`/`kroko-prod` = production shape via the Service; `restart` = load running through the GitOps rolling restart)
 
 | engine | conc | round | n | fail | p50ms | p95ms | p99ms | maxms | eos_p50 | WER% | exact% | cmd% |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -129,16 +209,16 @@ Totals: 7,060 local requests, 0 failures; Cloud 534 requests (night, low rate).
 | parakeet-t8 | 2 | conc | 300 | 0 | 250 | 312 | 371 | 437 | 1227 | 13.5 | 65.3 | 70.0 |
 | parakeet-t8 | 4 | conc | 1000 | 0 | 259 | 330 | 360 | 384 | 1261 | 13.0 | 67.7 | 73.1 |
 
-### 8.3 Through Home Assistant's STT API (real HA Wyoming client, full 390-clip pass, conc 1)
+### 13.4 Through Home Assistant's STT API (real HA Wyoming client, full 390-clip pass, conc 1)
 
 | engine | n | fail | p50ms | p95ms | p99ms | maxms | eos_p50 | WER% | exact% | cmd% |
 |---|---|---|---|---|---|---|---|---|---|---|
 | kroko-ha | 390 | 0 | 75 | 140 | 154 | 1611 | 1052 | 12.3 | 64.9 | 70.8 |
 | parakeet-ha | 390 | 0 | 266 | 364 | 437 | 2499 | 1262 | 13.4 | 66.7 | 71.8 |
 
-### 8.4 Accuracy, full 390-clip pass per engine vs Cloud
+### 13.5 Accuracy, full 390-clip pass per engine vs Cloud
 
-Cloud's latency columns are not comparable here (it endpoints by itself and usually answers before the stream ends, so they are negative); see 8.5.
+Cloud's latency columns are not comparable here (it endpoints by itself and usually answers before the stream ends, so they are negative); see 13.6.
 
 | engine | lang | n | fail | p50ms | p95ms | p99ms | maxms | eos_p50 | WER% | exact% | cmd% |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -173,7 +253,7 @@ Cloud's latency columns are not comparable here (it endpoints by itself and usua
 | names | kroko-t4-full | 50 | 0 | 67 | 112 | 131 | 131 | 830 | 19.7 | 36.0 | 80.0 |
 | names | parakeet-t8-full | 50 | 0 | 251 | 328 | 360 | 360 | 1057 | 22.0 | 36.0 | 76.0 |
 
-### 8.5 User-perceived latency: from the last spoken word (`eos`)
+### 13.6 User-perceived latency: from the last spoken word (`eos`)
 
 Cloud endpoints by itself and answers ~0.57 s after the last word, usually before the stream ends. A plain Wyoming
 server waits for HA's audio-stop (HA's VAD silence tail, 0.5-1.6 s in these clips) and is then fast. With
@@ -188,7 +268,7 @@ server waits for HA's audio-stop (HA's VAD silence tail, 0.5-1.6 s in these clip
 Endpointing did not truncate commands (accuracy unchanged). Not enabled in production: it changes who decides the end of
 an utterance for the Shows, which is an owner decision, and Parakeet stays slower than Cloud with it.
 
-### 8.6 Cold start and footprint
+### 13.7 Cold start and footprint
 
 | event | created -> Ready |
 |---|---|
@@ -202,9 +282,9 @@ an utterance for the Shows, which is an owner decision, and Parakeet stays slowe
 | Kroko, 4 threads | 0.3-0.4 GiB | ~0.15 core per stream (0.5 at conc 4) |
 
 Caveat: all runs were at night with the STT node at ~17-28 % CPU. Daytime CI bursts (`ci-runner`, up to ~24 cores
-cluster-wide) were not part of this run; repeat 8.2 during CI activity before switching (no Cloud traffic needed).
+cluster-wide) were not part of this run; repeat 13.3 during CI activity before switching (no Cloud traffic needed).
 
-### 8.7 Acceptance targets
+### 13.8 Acceptance targets
 
 | target | Parakeet v3 (2 replicas, 8 threads) | Kroko |
 |---|---|---|
@@ -214,16 +294,16 @@ cluster-wide) were not part of this run; repeat 8.2 during CI activity before sw
 | 0 failures / 1000 | met: 0 / 4,000 | met: 0 / 2,670 |
 | EN + DE at least Cloud quality | **not met**: commands DE 71.9 vs 86.7 %, EN 73.7 vs 75.3 %; plain commands 85 vs 95 % | **not met**: DE 74.0, EN 71.1 %; plain commands 87.5 % |
 | concurrency 1 / 2 / 4 | tested | tested |
-| cold start | measured (8.6) | measured |
+| cold start | measured (13.7) | measured |
 | pod restart | graceful rolling restart under load: 0 errors (42 in-cluster + 15 HA-path requests inside the window) | not tested (1 replica) |
-| node failure / drain | pending owner OK (section 5) | - |
+| node failure / drain | pending owner OK (Test 2) | - |
 | mixed EN/DE | tested: poor for every engine (commands Parakeet 32 %, Cloud 26 %, Kroko 20 %) | tested |
 
 Where local beats Cloud: loud sung music at 5 dB SNR (Kroko 92.5 %, Parakeet 82.5 %, Cloud 80 %), no premature
 cut-offs, no failures, tighter tail. Where it loses: music titles and proper names, and German inflection near-misses
 that HA's sentences reject ("Macht" for "mach", "Setzbrötchen", Parakeet's "Stop" for "stopp").
 
-### 8.8 Recommendation
+### 13.9 Recommendation
 
 - Production configuration if/when a pipeline is switched: **Parakeet TDT 0.6B v3, 8 threads, 2 replicas on different
   nodes behind the Service (as deployed)**: meets every latency/reliability target, one model for EN + DE including mixed
@@ -231,9 +311,9 @@ that HA's sentences reject ("Macht" for "mach", "Setzbrötchen", Parakeet's "Sto
   runner-up and the better choice only if server-side endpointing is wanted.
 - Do **not** switch the household pipelines yet: recognition is ~10 points below Cloud on plain commands. First (a)
   add tolerant alternatives to the HA sentence triggers for the near-misses above (ha-agent), (b) get real recordings
-  (section 9), (c) rerun this benchmark during CI load, then pilot one non-critical pipeline for a week.
+  (section 14), (c) rerun this benchmark during CI load, then pilot one non-critical pipeline for a week.
 
-## 9) Real TECHO5 recordings (none exist; owner decision)
+## 14) Appendix: real TECHO5 recordings (none exist; owner decision)
 
 All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive first:
 
@@ -245,3 +325,7 @@ All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive 
    time-box to a week, then delete), and the audio is exactly what STT receives from the Shows.
 3. **Capture in the TECHO5 daemon** (ring buffer of the last utterance): techo5-agent change, a house build and a
    deploy per Show, each needing an explicit yes. Most effort, no HA change.
+
+## Version History
+
+- `2026.12.05`: initial SOP (evaluation deployment, gotchas, failover design, benchmark results).

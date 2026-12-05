@@ -178,7 +178,7 @@ Push to main → GitHub Actions (validate) → Flux detects changes
 | Namespace | Purpose | App Count |
 |-----------|---------|-----------|
 | ai | AI/ML services | 11 |
-| home-automation | Smart home integrations | 20 |
+| home-automation | Smart home integrations | 21 |
 | databases | Database backends | 13 |
 | monitoring | Observability stack | 15 |
 | office | Productivity and document management | 11 |
