@@ -53,7 +53,7 @@ capability_change: false              # FACT: no new route, listener, permission
 rollback_class: git-revert            # 3.8.0 boots against the migrated sqlite (1.3); the pre-change db copy (3.1) is the belt.
 finding_refs: [F-3a0917b0, F-9533cf69]   # re-queried 2026-11-26 (finding list --grep redisinsight --all): F-3a0917b0 security (open,
                                       # critical lane), F-9533cf69 version lane "3.8.0 -> 3.10.2" (open). F-75f8ab9a / F-b2efaec7 are resolved.
-status: draft
+status: superseded       # 2026-12-05: ALREADY APPLIED. PR #556 merged 2026-12-01T08:13:13Z (commit 9154f88bc); live deploy image redis/redisinsight:3.10.2, pod redisinsight-f48478649-qcvx7 1/1 restarts 0, imageID sha256:2c4684628233e6f3aee1d8279b54cd19f420afb64b8ce6d9cc477919c234373d (= vetted digest). Nothing to execute.
 window: null
 sops_refs:
   - docs/sops/application-update.md
@@ -86,8 +86,6 @@ premises:
     why: "Section 1.2b: the 3.10.2 CORS change is harmless only because RI_CORS_ORIGIN is unset (same-origin UI). If someone sets it, re-read 1.2b."
     run: "git show HEAD:kubernetes/apps/databases/redisinsight/app/deployment.yaml | grep -c RI_CORS"
     expect_exact: "0"
-needs_replan: "premise-fail: live-image-is-3.8.0: got 'redis/redisinsight:3.10.2', want exactly 'redis/redisinsight:3.8.0'; git-pin-is-3.8.0-once: got '0', want exactly '1'"
-needs_replan_since: "2026-12-01"
 ---
 
 # redisinsight 3.8.0 -> 3.10.2

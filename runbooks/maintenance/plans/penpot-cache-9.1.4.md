@@ -48,7 +48,11 @@ finding_refs: [F-fe71a06e, F-4a592cd2]
   # F-fe71a06e "penpot-cache: image valkey/valkey 9.1.3 → 9.2 (minor)" (version, open; also carried by penpot-cache-9.2)
   # F-4a592cd2 "valkey 9.2.0 GA now exists upstream - plan penpot-cache-9.2 blocker premise ..." (plan, open)
   # F-cfbc2a5f (9.1.3 -> 9.1.4) is resolved; not carried.
-status: draft
+status: superseded                  # 2026-12-05 re-plan check: target 9.2.1 ALREADY APPLIED live. PR #615 MERGED 2026-11-30T00:09:58Z
+                                      # (b3a524388); deploy spec valkey/valkey:9.2.1, INFO valkey_version:9.2.1, pod
+                                      # penpot-cache-9b88c46c6-45vfw imageID sha256:169567d6... (= registry digest of 9.2.1),
+                                      # manifest line 39 tag "9.2.1", HR penpot-cache v24 upgrade succeeded. Nothing to run.
+superseded_by: null                   # delivered by Step 0 auto-merge of #615, not by another plan
 window: null
 premises:
   - id: live-image-still-9.1.3
@@ -77,8 +81,6 @@ premises:
 sops_refs:
   - docs/sops/application-update.md
 generated: "2026-11-27"
-needs_replan: "premise-fail: live-image-still-9.1.3: got 'valkey/valkey:9.2.1', want exactly 'valkey/valkey:9.1.3'; manifest-pin-still-9.1.3: got '0', want exactly '1'"
-needs_replan_since: "2026-11-30"
 ---
 
 # penpot-cache: valkey 9.1.3 -> 9.2.1 (re-planned in place from 9.1.4; plan_id kept)

@@ -3,7 +3,7 @@ plan_id: talos-power-tuning-ab
 component: talos
 pr: null                              # no Renovate PR: operator-requested follow-up to talos-sysfs-power-caps (chat 2026-10-05)
 kind: infra
-current: "SysfsConfig c2c155b8 on all 3 nodes: RAPL PL1 35 W / PL2 55 W (PL1 tau BIOS 27983872 us), EPP balance_power (179) on cpu0-17, iGPU gt0 1500 MHz"
+current: "(re-measured live 2026-12-05) SysfsConfig c2c155b8 on all 3 nodes: RAPL PL1 35 W / PL2 55 W (PL1 tau BIOS 27983872 us), EPP balance_power (179) on cpu0-17, iGPU gt0 1500 MHz"
 target: "the A/B winner of {A0 current, B = EPP 64, C = EPP 96, D = EPP 96 + PL2 45 W + PL1 tau 10 s}, committed to the global SysfsConfig patch and applied to all 3 nodes (PL1 35 W and iGPU 1500 MHz unchanged in every variant)"
 update_type: refactor
 risk: medium                          # Not high: no reboot (every variant dry-run-proven 2026-10-05: "Applied configuration
@@ -18,9 +18,8 @@ est_duration_min: 310                 # PER EVENING (max of the two; review-2: e
                                       # Evening 2 (A0 + D + decision + roll): Step 0 15, pre 10, A0 32, switch 17, 3 runs 96 +
                                       # cooldowns 10, decision 10, final roll + 02 watch 45, slack 10 -> ~245.
 needs_reboot: false
-exclusive: true                       # review-2 B1: nothing may share either evening's slot. ci-runner-exclude-node02 must be
-                                      # EXECUTED beforehand (run-now checks ALL premises at preflight, so it can never run
-                                      # "first in the same run": node02-excluded-from-ci would refuse the whole run).
+exclusive: true                       # nothing may share either evening's slot (2026-12-05: the thermal gate and the nuc14-02 CI exclusion
+                                      # are GONE, so exclusivity is the ONLY isolation we have; see section 1 OI-1).
 touches:
   namespaces: [ci-runner, monitoring]  # ci-runner: 10 measurement CI runs (sims 4 + e2e 3 each). monitoring: read-only
                                        # (capstats, NodeCPUPackagePowerAtCap check); no monitoring object is changed.
@@ -33,20 +32,21 @@ touches:
     - "sysfs: /sys/class/powercap/intel-rapl:0/constraint_0_time_window_us (variant D / winner D; NEW key)"
     - file/kubernetes/bootstrap/talos/patches/global/machine-sysfs-power.yaml   # final commit, only if the winner is B/C/D
     - "pod/tnb-sims-d3ae92f-*, pod/tnb-e2e-gpu-d3ae92f-* (ci-runner, transient, Job TTL 600 s)"
-  shared: [talos-machineconfig, node-power-thermal, igpu-i915, monitoring, ci-runner-thermal-gate]
+  shared: [talos-machineconfig, node-power-thermal, igpu-i915, monitoring, ci-runner-admission]
                                       # node-power-thermal: every pod on 01/03 runs under each variant for ~100 min.
                                       # igpu-i915: e2e shards use the iGPU on 01/03 (gt0 cap unchanged at 1500).
                                       # monitoring: every gate reads Prometheus (capstats) - the instrument.
-                                      # ci-runner-thermal-gate: the A/B runs set GATE_SECOND_POD_NODES= and GATE_MAX_CPU_PER_NODE=1
-                                      # for its own triggers (one shard per node), so NO other CI may run meanwhile.
+                                      # ci-runner-admission: NO other CI (trigger jobs, ARC runner pods) may run during an A/B evening.
 depends_on: []
-  # 2026-10-25: pruned dead refs ci-runner-exclude-node02 (executed/retired)
-                                      # an unmet depends_on while that plan sits in awaiting-soak, i.e. even AFTER its soak was
-                                      # captured, and a retired (deleted) plan becomes a DEAD-REF. The real gate is the premise
-                                      # soak-24h-recorded (the soak JSON exists only after CAPSTATS_OK); the ordering is in
-                                      # conflicts_with below.
+  # 2026-12-05: the predecessor talos-sysfs-power-caps is executed/retired (its soak gate and baselines are gone with it); no hard dependency.
+  # Ordering vs the pending talos-linux-1.14.6 roll is in conflicts_with + section 1 (A/B runs AFTER that roll).
 conflicts_with:
+  - talos-linux-1.14.6   # re-plan 2026-12-05: rolling reboot + kernel 6.18.51 -> 6.18.65; run the A/B AFTER that roll (renders, fact 1-7 and no-reboot verdict must be re-proven on the new kernel)
   - talos-linux-1.14.5   # reciprocal, 2026-11-02 sweep 2ad957af
+  - talos-linux-1.14.4   # re-plan 2026-12-05: same node roll family, still open
+  - longhorn-1.13.0      # re-plan 2026-12-05: replica rebuild / instance-manager load on 01/03 contaminates the CI timing A/B and the package-heat gates
+  - intel-fleet-0.37.2   # re-plan 2026-12-05: intel-gpu-plugin roll re-registers i915 on every node (same reason as helm-drift-detection)
+  - intel-fleet-0.37.3   # re-plan 2026-12-05: same
   # 2026-10-25: pruned dead refs talos-sysfs-power-caps, kube-prometheus-stack-91.9.0, immich-machine-learning-3.2.4, nextcloud-fleet-35.0.1 (executed/retired)
   - talos-linux-1.14.2                # rolling reboot; a reboot mid-A/B voids the variant and re-reads the card index
   - multus-macvlan-foundation         # also talosctl apply-config on the same nodes
@@ -66,26 +66,25 @@ backup_gate: "per node, before its FIRST forward apply: (1) $W/r-A0/kubernetes-k
 finding_refs:
   - F-6c7843e4                        # "decide PL2 40-45 W and/or shorter PL1 tau via a reviewed plan amendment ... CI +35 % from
                                       # EPP balance_power": this plan is that amendment, measured
-review: null   # lapsed: 2026-11-06 sweep 471de4f9 plan-reviewer NEEDS-FIX (3 premises FAIL; ninth-banner-admit gate deleted 090f551dd so isolation + gate-hash check are vacuous; baselines gone; CI shard method changed d03d71317; must re-baseline AFTER talos-linux-1.14.5). Re-plan required.
-status: draft   # demoted 2026-11-06 (review lapsed + needs-fix)
-window: null   # CLEARED 2026-10-13 (maintenance-window-agent, scheduling pass): the now:2026-10-06 stamp is stale (that NOW run never happened). NOT re-stamped: two premises FAIL today, so run-now preflight would refuse it. (1) soak-24h-recorded / baseline-files-present: /private/tmp/powerab-talos-power-tuning-ab/ was emptied on 2026-10-11 (only r-* and src-* dirs left). (2) ci-runner-exclude-node02 executed (f726f523) but faa3ec55 then lifted the nuc14-02 exclusion, so the EXCLUDE_NODES premise and the plan's "one CI shard per node, 02 excluded" baseline no longer describe the cluster. Needs a re-plan (re-baseline) and a fresh review; then two attended NOW evenings (310 min each, exclusive), never beside talos-linux-1.14.2 (sun 11-01), k8s-1.36.5, nextcloud, jellyfin or the etcd change.
+status: draft   # re-planned 2026-12-05; needs a fresh plan-reviewer pass (previous review lapsed 2026-11-06)
+window: null
 premises:
   - id: nodes-on-talos-1.14
     why: "Every render and dry-run below was measured on v1.14.1 (kernel 6.18). Another minor invalidates the renders and the no-reboot verdict."
     run: kubectl get nodes -o jsonpath='{.items[*].status.nodeInfo.osImage}'
     expect_matches: '^Talos \(v1\.14\.[0-9]+\) Talos \(v1\.14\.[0-9]+\) Talos \(v1\.14\.[0-9]+\)$'
-  - id: soak-24h-recorded
-    why: "Ordering gate vs talos-sysfs-power-caps (conflicts_with, deliberately not depends_on; see depends_on comment): its 24 h soak JSON exists only after a CAPSTATS_OK. Read from THIS plan's $W: the predecessor's close-out (Copy-out step, 3c8833b8) copies 7 secret-free files here BEFORE it wipes its own scratch dir tonight. Missing = soak not taken, or not copied: STOP. A premise cannot read 'copy OR source' (grep exits 2 on any missing file), so the copy is the contract."
-    run: "grep -c '\"label\": \"soak-24h\"' /private/tmp/powerab-talos-power-tuning-ab/stats-soak-24h.json"
+  - id: capacity-admission-present
+    why: "2026-12-05: the thermal gate (ninth-banner-admit.py) was deleted 2026-10-06 (090f551dd); admission is now scripts/ninth-banner-capacity.py (first-fit on free CPU/memory, any node). ab-run.sh depends on the trigger, not on a gate. This premise fails if the admission script is renamed, i.e. the experiment protocol changed again."
+    run: grep -c "def decide" scripts/ninth-banner-capacity.py
     expect_exact: "1"
-  - id: baseline-files-present
-    why: "The paired BEFORE/AFTER comparison needs the 2026-10-04 shard records, logs and stats, copied from the predecessor's scratch dir into $W by its close-out (same 7-file Copy-out). Owned steps: talos-sysfs-power-caps §5 Copy-out + reminders talos-sysfs-power-caps-soak-3.10 / -scratch-wipe + F-6c7843e4 item (5), all updated 2026-10-05."
-    run: "grep -c '' /private/tmp/powerab-talos-power-tuning-ab/shards-before.json /private/tmp/powerab-talos-power-tuning-ab/shards-after.json /private/tmp/powerab-talos-power-tuning-ab/ci-before.log /private/tmp/powerab-talos-power-tuning-ab/ci-after.log /private/tmp/powerab-talos-power-tuning-ab/stats-before-ci.json /private/tmp/powerab-talos-power-tuning-ab/stats-after-ci.json | wc -l | tr -d ' '"
-    expect_exact: "6"
-  - id: node02-excluded-from-ci
-    why: "depends_on ci-runner-exclude-node02 (must be EXECUTED before the run; preflight checks this premise): without the knob the gate can pin an A/B shard on nuc14-02, and that run is INVALID (ab-summary.py drops runs with a shard on 02)."
-    run: "grep '^EXCLUDE_NODES = ' scripts/ninth-banner-admit.py | wc -l | tr -d ' '"
-    expect_exact: "1"
+  - id: live-pl2-55w-node01
+    why: "Live re-measure 2026-12-05: constraint_1 = 55000000 on all 3 nodes (A0 = HEAD = live). A different value = someone applied another config: re-read before rendering A0 as the rollback proof."
+    run: talosctl --nodes=192.168.55.11 read /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw
+    expect_exact: "55000000"
+  - id: live-epp-balance-power-node03
+    why: "Live re-measure 2026-12-05: EPP balance_power on cpu0/5/17 of all 3 nodes. A different name = a variant is still applied or a node rebooted into another config."
+    run: talosctl --nodes=192.168.55.13 read /sys/devices/system/cpu/cpu17/cpufreq/energy_performance_preference
+    expect_exact: "balance_power"
   - id: sysfs-patch-committed-shape
     why: "ab-patches.py asserts the c2c155b8 shape (18 balance_power EPP lines, PL2 55 W, no time-window key) and the talos dir must be clean, or the final git commit --only would carry foreign hunks."
     run: "git status --porcelain kubernetes/bootstrap/talos | wc -l | tr -d ' '"
@@ -142,10 +141,6 @@ premises:
     why: "ninth-banner-test.sh refuses to run a ref whose tests/e2e/runner.json names a different Playwright image than the template (IMAGE MISMATCH, exit 2). The fixed ref d3ae92f ran with this digest on 2026-10-04; a template bump since then breaks every A/B run."
     run: "grep -c 'playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27' kubernetes/apps/ci-runner/the-ninth-banner-tests/job-template.yaml.tpl"
     expect_exact: "1"
-  - id: power-at-cap-alert-31w
-    why: "PL1 stays 35 W in every variant, so NodeCPUPackagePowerAtCap keeps its 31 W threshold (90 % of PL1). A different value means someone retuned it: re-check before claiming no retune is needed."
-    run: grep -c 'joules_total{job="node-exporter"}.5m.) . 31$' kubernetes/apps/monitoring/kube-prometheus-stack/app/node-thermal-alerts.yaml
-    expect_exact: "1"
 sops_refs:
   - docs/sops/talos-upgrade.md
   - docs/sops/application-update.md
@@ -153,13 +148,46 @@ sops_refs:
   - docs/sops/monitoring.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-10-05"
-needs_replan: "premise-fail: soak-24h-recorded: command failed (rc=2): grep: /private/tmp/powerab-talos-power-tuning-ab/stats-soak-24h.jso; baseline-files-present: got '0', want exactly '6'; node02-excluded-from-ci: got '0', want exactly '1'"
-needs_replan_since: "2026-11-26"
+replanned: "2026-12-05"   # re-plan in place (premise-fail cleared): harness rot repaired, isolation still OPEN (section 1, OI-1)
 ---
 
 # Talos power tuning A/B: EPP and PL2/tau on nuc14-01/03, winner to all three nodes
 
 ## 1. Summary & why held
+
+**Re-plan 2026-12-05 (in place; `needs_replan` premise-fail cleared).** What moved, what did not:
+
+| item | before (2026-10-05) | live 2026-12-05 | effect on this plan |
+|---|---|---|---|
+| SysfsConfig / RAPL PL1 / PL2 / PL1 tau (01, 02, 03) | 35 W / 55 W / 27 983 872 us | 35 000 000 / 55 000 000 / 27 983 872 on all 3 (`talosctl read`) | none: A0 = HEAD = live, `current:` stands |
+| EPP cpu0/5/17 (01, 02, 03) | balance_power | balance_power on all 3 | none |
+| iGPU gt0 max | 1500 | 1500 on all 3 | none |
+| Talos / nodes | v1.14.1 | v1.14.1 x3 (no roll executed; `talos-linux-1.14.6` pending, kernel 6.18.51 -> .65) | A/B should run AFTER that roll; facts 1-7 re-proven on the new kernel (section 6) |
+| committed patch | c2c155b8, 18 EPP lines, talos dir clean | unchanged (`git log` shows only c2c155b8) | none |
+| CI thermal gate (`ninth-banner-admit.py`, `GATE_*`) | the isolation + gate-hash machinery | DELETED 2026-10-06 (090f551dd); admission = `ninth-banner-capacity.py`, any node | gate-hash, `--status`, `GATE_*` removed from steps and `ab-run.sh` |
+| nuc14-02 CI exclusion (`EXCLUDE_NODES`, plan `ci-runner-exclude-node02`) | required | lifted 2026-10-20; premise `node02-excluded-from-ci` removed | a shard on 02 now invalidates a run: OI-1 |
+| 2026-10-04 BEFORE/AFTER files, 24 h soak JSON | in `$W` | scratch dir gone (`talos-sysfs-power-caps` retired) | premises `soak-24h-recorded`, `baseline-files-present` removed; comparison = own-evening A0 only |
+| `NodeCPUPackagePowerAtCap` alert | 31 W threshold premise | removed 2026-11-28 | premise `power-at-cap-alert-31w` removed; 3.8 now asserts absence |
+| Playwright image digest in the job template | pinned | unchanged (premise `runner-image-lockstep` passes) | none |
+| `ab-summary.py` | needed E/A1004 files | no baseline reads; `PL1_BINDING_NOTE` -> `EPP_SMALL_LEVER_NOTE` | dry-tested 2026-12-05 on synthetic data (2 variants x 2 runs: `AB_WINNER=B`; a shard on nuc14-02 -> `INVALID RUN` excluded); NOT tested on real shard files |
+
+Operator preference check: stability over performance; the 35/55 W caps were chosen deliberately and every variant here keeps PL1 35 W and gt0 1500 MHz.
+Nothing in this plan changes PL1; D lowers PL2 and tau (more conservative, not less), B/C raise performance bias and are disqualified unless they hold
+p95 <= 75 C, throttles <= 5 and no minute >= 100 C on BOTH nodes. The tie-break keeps A0 unless a variant is more than 3 points faster. No data is at
+risk (no storage touched, no reboot), nightly downtime is not needed.
+
+**OPEN ITEMS the reviewer / window agent must resolve before this can be vetted (this plan is `draft`, not runnable):**
+- **OI-1 (blocking) shard placement.** The 2026-10-04 BEFORE/AFTER ran exactly one shard per node on 01/03 because the thermal gate enforced it. That gate is gone and
+  the job template has "no node affinity: shards may land on any node" (`job-template.yaml.tpl`, SOP `ci-runner.md` Thermal gate row). With first-fit admission a run may put
+  2-3 shards on one node or one on 02; `ab-summary.py` drops any run with a shard on 02 and the per-node J/shard and heat columns assume 01/03 only. No mechanism
+  to pin shards to 01/03 exists without editing the CI trigger/template (owned by the game-CI sessions) or cordoning 02 (a cluster mutation, not GitOps; rejected here).
+  Decide one of: (a) add a `TNB_NODES`-style nodeSelector to `ninth-banner-test.sh`/the template in a separate reviewed commit and add it as `depends_on`; (b) accept "2 of 3
+  runs valid" and budget 5-6 runs per variant instead of 3; (c) re-scope the experiment to node-level synthetic load (`thermalcal.py`-style stepped load, as used 2026-10-06 for the
+  finding) instead of CI shards, which also removes the CI-owner coordination. Until one is chosen the A/B yields at best a noisy ranking.
+- **OI-2 re-prove on the new kernel.** Re-run every `meteor-lake-*`, `rapl-*`, `hwp-*`, `pl1-tau-*` premise after `talos-linux-1.14.6` and re-do 3.1/3.2 renders (the
+  Talos 1.14.7 `kernel_param_spec` behaviour in fact 4 and the no-reboot verdict were measured on v1.14.1).
+- **OI-3 DECIDE question.** F-6c7843e4's motivation (CI ~35 % slower) was measured against a harness that no longer exists, and the operator's standing preference is
+  stability. If the operator does not want a ~10 h two-evening experiment to buy back CI speed, the right outcome is to re-route F-6c7843e4 to DECIDE (accept A0) and retire this plan.
 
 **What this is.** An amendment to `talos-sysfs-power-caps` (live since 2026-10-04 23:17Z). Its BEFORE/AFTER showed:
 package temperature -18..-26 %, nuc14-02 CI throttles 380 -> 0, and package power -34..-50 %. The cost was CI
@@ -223,14 +251,14 @@ every `talosctl apply-config` on the operator's OK; the agent does everything el
 1. A variant is ELIGIBLE only if it has >= 2 VALID runs (A0: >= 1, the control) and on BOTH 01 and 03, over all its runs: package `temp_p95` <= 75 °C, `temp_max` < 95 °C,
    0 minutes >= 100 °C, and package throttles <= 5 in total. A0 is filtered like the others. If nothing is eligible the verdict is
    `AB_NO_WINNER` and A0 stays anyway (it is the committed config).
-2. Among eligible variants, the lowest paired CI slowdown vs BEFORE (geometric mean of per-shard-index time ratios,
-   sims + e2e, all runs) wins. **Stability tie-break:** every variant within 3 percentage points of the best is a tie,
+2. Among eligible variants, the lowest paired CI time vs its OWN evening's A0 control (geometric mean of per-shard-index time ratios,
+   sims + e2e, all runs; negative = faster than A0) wins. **Stability tie-break:** every variant within 3 percentage points of the best is a tie,
    and the tie goes to the lower max p95, then the lower J/shard. So A0 keeps its place unless a variant is clearly
    faster.
-3. If **B is still > 15 % slower than BEFORE**, then EPP is not the whole story and the 35 W PL1 / 1500 MHz cap binds.
-   Record `PL1_BINDING_NOTE` and propose **PL1 40 W as the next test, NOT in this plan**. Caveat: the BEFORE baseline
-   ran sims shard 0 on the throttling nuc14-02, and one e2e shard has no finish time. Every "vs BEFORE" ratio carries that
-   skew. The ranking BETWEEN variants is unaffected (same baseline), but treat the 15 % line as approximate.
+3. If **B is less than 10 % faster than A0** (same evening), then EPP is not the main CI-time lever (B = the pre-2026-10-04
+   EPP under the 35/55 W caps) and the PL1 35 W / 1500 MHz caps, or the changed CI harness, explain the slowdown. Record
+   `EPP_SMALL_LEVER_NOTE` and propose **PL1 40 W as the next test, NOT in this plan**. The 2026-10-04 "+35 %" figure can no longer be
+   re-derived (baselines gone, thermal gate and CI admission changed since), so it is history, not a target.
 4. No eligible variant -> `AB_NO_WINNER`: A0 stays (the decision is still recorded, 3.7).
 5. **Ranking is per evening (B4).** Each variant is compared with ITS OWN evening's A0 control, paired by shard index:
    B and C against A0-1, D against A0-2. The summary prints the paired A0-2 vs A0-1 drift. If that drift is more than 3
@@ -239,9 +267,8 @@ every `talosctl apply-config` on the operator's OK; the agent does everything el
    synthetic two-evening data: 0 % drift -> `AB_WINNER=D`; +6 % drift -> `AB_NEEDS_OPERATOR`.
 6. **The rule ignores nuc14-02** (no A/B data there by design). 02 is covered by the 3.7.5 20-min watch, its per-node
    rollback, and the open F-6c7843e4 (24 h check before closing).
-**Expectation to state in the GO text:** B will very likely be DISQUALIFIED. The 10-04 BEFORE run (same EPP, 64 W)
-already read 03 p95 77.35 °C (> 75), and B differs only by the 35/55 W caps, which CI never reached. The synthetic test
-of the rule disqualifies it on exactly that number. B is still run: it is the only clean measure of the EPP share.
+**Expectation to state in the GO text:** B will very likely be DISQUALIFIED. The 2026-10-04 BEFORE run (same EPP, 64 W, no caps; historical,
+files gone) read 03 p95 77.35 °C (> 75), and B differs only by the 35/55 W caps, which CI never reached. B is still run: it is the only clean measure of the EPP share.
 Per-core-type EPP (P-cores cpu0-7 = 4 x 2 HT at 4.5 GHz max, E-cores cpu8-15 at 3.6 GHz, LP-E cpu16-17 at 2.5 GHz,
 measured via `cpuinfo_max_freq`) was evaluated and NOT included. Each extra variant costs ~100 min tonight, and sims
 (single-threaded) runs on a P-core under ITMT anyway. If the winner is B or C, "EPP 64 on cpu0-7 only, 179 on cpu8-17"
@@ -265,7 +292,7 @@ bash -n "$W/ab-run.sh" && test -s "$W/ab-run.sh" && chmod 700 "$W/ab-run.sh" || 
 echo d3ae92f > "$W/ci-ref"
 ```
 2.1 **Premises**: `.venv/bin/python3 runbooks/plan-premises.py talos-power-tuning-ab --require-premises` -> all PASS
-(`soak-24h-recorded` fails until the predecessor's soak ran: STOP, too early).
+(all PASS; the former soak/baseline/node02-exclusion premises were removed 2026-12-05, see section 1).
 
 2.2 **Cluster health**: 3 nodes `Ready`; `mise exec -- talosctl -n 192.168.55.11,192.168.55.12,192.168.55.13 etcd status`
 -> 3 members, no learner, no ERRORS. **Record the leader and the RAFT TERM** (2026-10-05: `187ea782` = nuc14-01, term 83):
@@ -276,23 +303,24 @@ non-leader first. `flux get kustomizations -A | awk 'NR==1 || $5 != "True"'` -> 
 `mise exec -- talosctl -n <ip> get machineconfig` on 01/03 lists only `v1alpha1` (+ the v1.14 `persistent` copy with
 the SAME hash, which is not a staged config; predecessor execution record).
 
-2.3 **Baselines (no secrets; already in `$W`, premises).** The predecessor's close-out copies the 7 files here as soon as
-its soak printed `CAPSTATS_OK` (`talos-sysfs-power-caps` §5 Copy-out, 3c8833b8). This step only renames them to the run
-labels `ab-summary.py` reads:
+2.3 **Baselines: none (re-plan 2026-12-05).** The 2026-10-04 BEFORE/AFTER files and the predecessor's scratch dir are gone
+(`/private/tmp/powerab-talos-power-tuning-ab` does not exist; `talos-sysfs-power-caps` was executed and wiped). The
+comparison is therefore ONLY each variant against its own evening's A0 control (the rule was already primary; `ab-summary.py`
+no longer reads E/A1004 and prints no "vs BEFORE" column). Consequence: this plan can say which of B/C/D is faster than
+A0 on the same evening, but not how far any of them is from the pre-2026-10-04 behaviour. Record the CI reference once:
 ```bash
 export W=/private/tmp/powerab-talos-power-tuning-ab; test -d "$W" || { echo NO_W; exit 1; }
-cp -p "$W/shards-before.json" "$W/shards-E.json"; cp -p "$W/ci-before.log" "$W/run-E.log"; cp -p "$W/stats-before-ci.json" "$W/stats-E.json"
-cp -p "$W/shards-after.json" "$W/shards-A1004.json"; cp -p "$W/ci-after.log" "$W/run-A1004.log"; cp -p "$W/stats-after-ci.json" "$W/stats-A1004.json"
-ls "$W" | grep -cE '^(shards|run|stats)-(E|A1004)\.(json|log)$'    # 6
-git hash-object scripts/ninth-banner-admit.py > "$W/gate-hash"; cat "$W/gate-hash"     # ab-run.sh refuses a run if the gate changed
+git -C /Users/mu/code/cberg-home-nextgen log -1 --format=%h -- scripts/ninth-banner-test.sh scripts/ninth-banner-capacity.py kubernetes/apps/ci-runner/the-ninth-banner-tests/job-template.yaml.tpl > "$W/ci-harness-rev"; cat "$W/ci-harness-rev"
 ```
-The gate hash is re-taken on evening 2 only if `git log -1 -- scripts/ninth-banner-admit.py` shows no new commit since
-evening 1. If there is one, read it first: a changed gate between evenings changes the experiment.
+If that revision differs between evening 1 and 2, the experiment protocol changed: read the commit first (A0-2 vs A0-1 drift
+in `ab-summary.py` will show it, but only after the fact).
 
-2.4 **No CI in flight and none planned 18:30-02:45 Berlin**: `scripts/ninth-banner-admit.py --status` -> `gated (queued)
-pods: 0` and `ci-cpu 0/6` on every node; `kubectl get jobs -n ci-runner` shows no active Job. Tell the ci-runner owner
-(game sessions) that CI is reserved for the A/B tonight. Their runs would share the gate and the nodes. The A/B runs
-override `GATE_SECOND_POD_NODES`/`GATE_MAX_CPU_PER_NODE` for their own ticks.
+2.4 **No CI in flight and none planned 18:30-02:45 Berlin**: `kubectl get jobs -n ci-runner` shows no active Job and
+`kubectl get pods -n ci-runner` shows no running pod (ARC runner pods included). Tell the ci-runner owner (game sessions) that CI is
+reserved for the A/B tonight. `ab-run.sh` refuses with `CI_NOT_QUIET` when a live ci-runner pod exists (checked before each run;
+the refuse test is `grep -Eiv 'Completed|Succeeded|Error' | grep -q .`, dry-tested 2026-12-05 on sample `get pods` lines: a Running line -> refuse, only Completed -> quiet). ARC runners scale on GitHub pushes,
+so a push to the game repo during the evening can still start a job mid-run: `ab-summary.py` then flags the run `INVALID`
+(`foreign_ci_pods`) instead of ranking it.
 
 **Step 0 first.** Every NOW run starts with the safe-update batch (Step 0, `docs/sops/auto-update.md`). It can roll
 Prometheus or iGPU pods. Take 2.5 only after Step 0 has settled, and record which pods it rolled.
@@ -374,7 +402,7 @@ is in Prometheus), never skip it. The run itself is valid when `ab-summary.py` l
 finished shards and none on nuc14-02. Shard PASS/FAIL does not matter (sims shard 4 fails at this ref in every
 variant; e2e shard 2's animation assertion is timing-sensitive). Only the run times matter.
 
-### 3.4 Per variant V = B, then C, then D (fixed order: the variant closest to BEFORE first)
+### 3.4 Per variant V = B, then C, then D (fixed order: the variant closest to the pre-2026-10-04 EPP first)
 `P` = the variant the nodes hold now (A0 before B, B before C, C before D).
 
 **a) Dry-run gates P -> V on 03 and 01** (mutation-free):
@@ -391,7 +419,7 @@ A0->B / B->C: `plus=18/18 minus=18/18`. C->D: `plus=2/2 minus=1/1` (PL2 changed,
 `non_sysfs_changed_lines=0` in every case. A STOP here is never overridden in-window (predecessor rule): skip the
 variant and record the counts.
 
-**b) Quiet node:** the previous run has `SHARDS_DONE`, `scripts/ninth-banner-admit.py --status` shows 0 CI pods on 01/03.
+**b) Quiet node:** the previous run has `SHARDS_DONE` and `kubectl get pods -n ci-runner` shows no running pod on 01/03.
 
 **c) Apply (coordinator, operator OK) - 03 first, then 01 (leader last); gates after EACH node:**
 ```bash
@@ -405,11 +433,10 @@ mise exec -- python3 "$W/ab-works.py" $ip --check | tail -3            # CONFIGW
 ```
 Both PASS -> next node. Either FAIL -> §5 for that node (A0), stop this variant, and record why.
 
-**d) Settle:** Monitor until-loop until 5 min after the second apply AND `scripts/ninth-banner-admit.py --status` shows
-2-min avg < 65 °C on 01 and 03. Then the idle window before run 1 reflects V.
+**d) Settle:** Monitor until-loop until 5 min after the second apply AND the 2-min average package temperature on 01 and 03 is
+< 65 °C (Prometheus `node_hwmon_temp_celsius`-based, as `capstats.py` reads it; the gate's `--status` no longer exists). Then the idle window before run 1 reflects V.
 
-**e) Three runs V-1, V-2, V-3** (`ab-run.sh` refuses with `GATE_CHANGED` if `scripts/ninth-banner-admit.py` no longer
-matches `$W/gate-hash` from 2.3. Dry-tested: a mismatched hash exits 2 before creating any run file; (`ab-shards.py` keeps polling up to 180 s after `SUITES_DONE` until every pod of the
+**e) Three runs V-1, V-2, V-3** (`ab-shards.py` keeps polling up to 180 s after `SUITES_DONE` until every pod of the
 run's Jobs has `finishedAt`, else it prints `SHARDS_UNFINISHED`. That fixes the 10-04 race, where the BEFORE run lost
 its last pod's finish time),, each exactly as 3.3 (`"$W/ab-run.sh" $V-1` in the background, Monitor on
 `^SHARDS_DONE`, then the two `capstats.py` calls with `L=$V-1`). Before each next run: Monitor until both nodes'
@@ -510,11 +537,11 @@ Go to 3.9.
    BIOS/cooler fix or by moving the EPP keys to per-node patches (§6). Set the plan `blocked` with that note, not
    `executed`.
 
-### 3.8 Alert threshold: no change (asserted, not assumed)
-PL1 is 35 W in every variant, and `NodeCPUPackagePowerAtCap` fires at 90 % of PL1 (31 W). Premise
-`power-at-cap-alert-31w` holds the repo side. Check the loaded rule once at the end:
-`kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules' | python3 -c 'import sys,json; print([r["query"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"] if r["name"]=="NodeCPUPackagePowerAtCap"])'`
--> contains `> 31`. D lowers only PL2 (45 W): the alert reads the 5-min rate against PL1, so it is unaffected.
+### 3.8 Alert threshold: nothing to retune (re-measured 2026-12-05)
+`NodeCPUPackagePowerAtCap` was REMOVED 2026-11-28 (info-only, never actionable; see the comment in `node-thermal-alerts.yaml`), so the former
+premise `power-at-cap-alert-31w` is gone and there is no threshold to keep in step with PL1. Confirm once at the end that no
+rule still names it: `kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules' | python3 -c 'import sys,json; print([r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"] if "PowerAtCap" in r["name"]])'`
+-> `[]`. The thermal alerts that remain (`NodeCPUPackageHot`) key on temperature, not on PL1, so a PL2 45 W (D) needs no change.
 
 ### 3.9 Close-out
 - Regenerate the local clusterconfig (gitignored): `cp -Rp kubernetes/bootstrap/talos/clusterconfig "$W/clusterconfig-pre"; mise exec -- task talos:generate-config`.
@@ -525,7 +552,7 @@ PL1 is 35 W in every variant, and `NodeCPUPackagePowerAtCap` fires at 90 % of PL
   short). Otherwise leave it open with the numbers.
 - Write the §4.B table into this plan's execution record. Status `executed` (or `blocked` per 3.7.5).
 - Cleanup: `rm -rf /private/tmp/powerab-talos-power-tuning-ab /private/tmp/powerab-planning-dryrun` (machine secrets)
-  within 7 days and no later than 2026-10-13. Keep `summary.txt` and the `stats-*`/`shards-*` files (no secrets) by
+  within 7 days of the last A/B evening. Keep `summary.txt` and the `stats-*`/`shards-*` files (no secrets) by
   copying them out first if wanted.
 
 ## 4. Verification
@@ -585,16 +612,16 @@ the same term = 0 elections.
 
 ### 4.B Result table (fill from `summary.txt`; attach to the run report)
 
-| | E BEFORE 10-04 | A0 (control + 10-04 AFTER) | B | C | D |
-|---|---|---|---|---|---|
-| runs (valid) | 1 | 1 (+1) | | | |
-| sims / e2e median shard s | 350 / 197 | 478 / 264 (10-04) | | | |
-| paired slowdown vs BEFORE | 0 | +36.6 % (10-04) | | | |
-| 01: temp p95 / max °C | 74.4 / 77 | 61.0 / 62 (10-04) | | | |
-| 03: temp p95 / max °C | 77.4 / 87 | 57.0 / 71 (10-04) | | | |
-| 01 / 03 throttles (sum) | 1 / 0 | 1 / 0 (10-04) | | | |
-| 01 / 03 avg W, J/shard | 23.9 / 19.4 W | 15.6 / 12.7 W (10-04) | | | |
-| eligible / verdict | n/a | | | | |
+| | A0 (control, this plan) | B | C | D |
+|---|---|---|---|---|
+| runs (valid) | | | | |
+| sims / e2e median shard s | | | | |
+| paired time vs own evening's A0 | 0 | | | |
+| 01: temp p95 / max °C | | | | |
+| 03: temp p95 / max °C | | | | |
+| 01 / 03 throttles (sum) | | | | |
+| 01 / 03 avg W, J/shard | | | | |
+| eligible / verdict | | | | |
 
 ## 5. Rollback
 
@@ -623,14 +650,14 @@ Flux reconciles nothing for the talos part. Restore the local dir: `rm -rf kuber
 
 ## 6. Interference notes
 
-**Proposed timetable: TWO attended on-demand NOW runs** (Europe/Berlin = UTC+2 until 2026-10-25). Reviewer 2026-10-05:
+**Proposed timetable: TWO attended on-demand NOW runs.** Re-plan 2026-12-05: the dates and UTC column below were written for CEST (UTC+2); in winter (CET) 18:30 Berlin = 17:30Z, so add 1 h to every `Z` value, and ignore the 2026-10-06/07 dates (the window agent assigns the evenings; both must be consecutive-ish, attended, and AFTER talos-linux-1.14.6). Reviewer 2026-10-05:
 realistic run times (~32 min) put a single evening at ~450 min, too close to the 480 ceiling. Two evenings also give two
 A0 controls, one per evening, which counterbalances the fixed B -> C -> D order against evening load drift.
 
 | Berlin (UTC) | step | operator |
 |---|---|---|
 | **Evening 1, Tue 2026-10-06** | | |
-| 18:30 (16:30Z) | run-now preflight (needs `ci-runner-exclude-node02` EXECUTED, nightly 10-06), Step 0 (safe updates), 2.x pre-checks | GO |
+| 18:30 (16:30Z) | run-now preflight, Step 0 (safe updates), 2.x pre-checks | GO |
 | 18:55 (16:55Z) | 3.3 A0 control `A0-1` (renders 3.1 + A0 dry-runs 3.2 in parallel) | - |
 | 19:30 (17:30Z) | **B: dry-run, apply 03 + 01** | **OK #1** |
 | 19:50-21:30 | B-1..B-3 | - |
@@ -652,17 +679,20 @@ On evening 2 the D dry-run starts from P = A0, because evening 1 ended on A0. Th
 on-demand ceiling. `needs_reboot: false`, so NOW runs may carry it. A single long evening is still possible
 (B -> C -> D without the return to A0, ~450 min, start no later than 17:30). It is not recommended.
 
-- **Nothing else in either NOW run** (`exclusive: true`). `ci-runner-exclude-node02` must have EXECUTED before evening 1
-  (nightly 2026-10-06). If that nightly does not run it (e.g. the soak was not captured in time), it runs in the nightly
-  of 10-07 and **both A/B evenings shift by one day** (10-07/10-08). It cannot join the A/B's run, because run-now
-  checks every premise at preflight.
-- **No other CI** 18:30-02:45: the A/B's triggers export `GATE_SECOND_POD_NODES=` and `GATE_MAX_CPU_PER_NODE=1` (one
-  shard per node, as in BEFORE/AFTER where each shard ran alone on its node). Another session's trigger would admit
-  with the defaults and break that. Coordinate with the ci-runner owner (2.4).
-- **talos-sysfs-power-caps**: conflicts_with plus the premise `soak-24h-recorded`, because its soak must finish first. Not
-  depends_on: run-now refuses a dependency until it is `executed`, and the soak alone does not make it executed. Its 3.10 (CI gate 85 -> 88 °C) may land
-  before tonight; that only changes admission temperatures, which the A/B's 1-shard-per-node runs rarely touch.
-  Its close-out copies the **seven** baseline files into this plan's `$W` before wiping its own dir (§5 Copy-out, 3c8833b8).
+- **Nothing else in either NOW run** (`exclusive: true`). There is no `ci-runner-exclude-node02` any more (the exclusion was lifted
+  2026-10-20; every node takes CI). A shard that lands on nuc14-02 INVALIDATES that run (`ab-summary.py`), see OI-1.
+- **No other CI** 18:30-02:45: the thermal gate and its `GATE_*` knobs no longer exist; `ab-run.sh` refuses when a ci-runner pod is
+  live. Coordinate with the ci-runner owner (2.4); an ARC-runner job started by a game push mid-run invalidates the run.
+- **talos-sysfs-power-caps** is executed/retired (2026-12-05): no ordering left against it. The caps it applied ARE the A0 baseline (live re-measured).
+- **talos-linux-1.14.6** (rolling reboot of all 3 nodes, kernel 6.18.51 -> 6.18.65, `needs_reboot: true`, exclusive): never the same
+  night, and run the A/B AFTER it. The roll re-applies the committed SysfsConfig, so the nodes come back at A0; the plan's facts 1-7 (EPP table,
+  numeric EPP writes, RAPL lock, PL1 quantization, no-reboot apply verdict, per-node patch override) were measured on 6.18.51 and must be
+  re-proven on 6.18.65 in 2.x (premises `meteor-lake-epp-table*`, `rapl-not-locked-*`, `hwp-epp-*` re-run live; the A0->A0 dry-run in 3.2 re-proves the render).
+  Its post-reboot gates read back A0, which is correct only while no winner is committed; if this plan commits a winner first, that plan's
+  `sysfs-readback.py ... caps` check must read the winner.
+- **longhorn-1.13.0** (storage, `needs_reboot: false`, but its node roll restarts instance-managers and rebuilds replicas): CPU/IO load on 01/03
+  would contaminate both A/B evenings and can push package heat into the disqualification gates. Never the same evening; prefer a
+  full quiet night between them. (Longhorn declares talos-linux-1.14.6 as its own conflict; this plan sits behind both.)
 - **talos-linux-1.14.2** (reboot roll): never the same night. If it runs later, its post-reboot gates must read back
   the WINNER's values (`ab-readback.py <ip> <winner>`), not the 2026-10-04 caps. That is a repo correction for that plan,
   whose `sysfs-readback.py ... caps` check will FAIL against any winner other than A0.
@@ -915,10 +945,9 @@ print("SHARDS_DONE", L, len(rec))
 #!/usr/bin/env python3
 # ab-summary.py [W]  -- plan talos-power-tuning-ab §4.B table + decision rule.
 # Runs: A0-1, B-1..3, C-1..3 (evening 1) and A0-2, D-1..3 (evening 2). Per run L: shards-L.json (ab-shards.py),
-# run-L.{start,end,log}, stats-L.json + stats-idle-L.json (capstats.py). Baselines (copied in §2): E = 2026-10-04 BEFORE,
-# A1004 = 2026-10-04 AFTER, both at ref d3ae92f (they carry no .start/.end; never validity-checked, never ranked).
+# run-L.{start,end,log}, stats-L.json + stats-idle-L.json (capstats.py). No baselines (2026-12-05: the 2026-10-04 BEFORE/AFTER files are gone).
 # PRIMARY metric: each variant against ITS OWN EVENING's A0 control, PAIRED by shard index (same tests on the same
-# evening) -> geometric-mean ratio - 1. "vs BEFORE" (paired vs E) is reported and feeds only the PL1 note.
+# evening) -> geometric-mean ratio - 1. EPP_SMALL_LEVER_NOTE replaces the old PL1_BINDING_NOTE (B < 10 % faster than A0).
 import calendar, glob, json, math, re, statistics as st, sys, time
 W = sys.argv[1] if len(sys.argv) > 1 else "/private/tmp/powerab-talos-power-tuning-ab"
 N = {"192.168.55.11": "k8s-nuc14-01", "192.168.55.13": "k8s-nuc14-03"}
@@ -948,9 +977,8 @@ def ld(f):
 def gm(rs): return math.exp(sum(math.log(r) for r in rs) / len(rs)) - 1 if rs else float("nan")
 def paired(a, b):   # ratios a/b for shard keys present in both (a, b: {(suite, idx): seconds})
     return [a[k] / b[k] for k in a if k in b]
-base = {(s, i): t for s, i, n, t in shards("E")}
 labels = sorted(f.split("shards-", 1)[1][:-5] for f in glob.glob(f"{W}/shards-*.json"))
-labels = [L for L in labels if L not in ("E", "A1004", "before", "after")]
+labels = [L for L in labels if L not in ("E", "A1004", "before", "after")]   # 2026-12-05: no BEFORE/AFTER baselines any more; own-evening A0 only
 valid, bad = {}, []
 for L in labels:
     s = shards(L); fo = foreign(L); stt = ld(f"{W}/stats-{L}.json"); idle = ld(f"{W}/stats-idle-{L}.json")
@@ -971,33 +999,34 @@ drift = None
 if len(a0) == 2:
     drift = gm(paired(a0["A0-2"], a0["A0-1"]))
     print(f"EVENING DRIFT A0-2 vs A0-1 (paired, {len(paired(a0['A0-2'], a0['A0-1']))} shards): {drift:+.1%}")
-aft = {(s, i): t for s, i, n, t in shards("A1004") if n != "k8s-nuc14-02"}
-for L in a0: print(f"{L} vs 2026-10-04 AFTER (paired): {gm(paired(a0[L], aft)):+.1%} (informational)")
+try: aft = {(s, i): t for s, i, n, t in shards("A1004") if n != "k8s-nuc14-02"}
+except (OSError, SystemExit): aft = {}
+for L in a0:
+    if aft: print(f"{L} vs 2026-10-04 AFTER (paired): {gm(paired(a0[L], aft)):+.1%} (informational)")
 res = {}
 for v in ("A0", "B", "C", "D"):
     Ls = [L for L in valid if L.split("-")[0] == v]
     if not Ls: continue
     ref = None if v == "A0" else (f"A0-{EVE[v]}" if f"A0-{EVE[v]}" in a0 else next(iter(a0), None))
-    sh, rE, rA, th = [], [], [], {ip: {k: [] for k in ("p95", "max", "thr", "w", "ge100", "j")} for ip in N}
+    sh, rA, th = [], [], {ip: {k: [] for k in ("p95", "max", "thr", "w", "ge100", "j")} for ip in N}
     for L in Ls:
         s, stt, idle, mins = valid[L]; sh += s
         d = {(su, i): t for su, i, n, t in s}
-        rE += paired(d, base)
         if ref: rA += paired(d, a0[ref])
         for ip, node in N.items():
             x = stt[ip]; th[ip]["p95"].append(x["temp_p95"]); th[ip]["max"].append(x["temp_max"]); th[ip]["thr"].append(x["throttles"])
             th[ip]["w"].append(x["rapl_avg_w"]); th[ip]["ge100"].append(x["min_ge100"])
             k = len([y for y in s if y[2] == node])
             if k: th[ip]["j"].append((x["rapl_avg_w"] - idle[ip]["rapl_avg_w"]) * mins * 60 / k)
-    res[v] = {"runs": len(Ls), "ref": ref or "-", "slow_own": 0.0 if v == "A0" else gm(rA), "slow_E": gm(rE),
+    res[v] = {"runs": len(Ls), "ref": ref or "-", "slow_own": 0.0 if v == "A0" else gm(rA),
               "cross": ref is not None and v != "A0" and ref != f"A0-{EVE[v]}",   # normalised against ANOTHER evening's A0
               "med": {su: st.median([t for s_, i, n, t in sh if s_ == su]) for su in ("sims", "e2e")},
               "th": {ip: {"p95": max(x["p95"]), "max": max(x["max"]), "thr": sum(x["thr"]), "w": st.mean(x["w"]),
                           "ge100": sum(x["ge100"]), "j": st.mean(x["j"]) if x["j"] else float("nan")} for ip, x in th.items()}}
-print(f"{'var':4} {'runs':>4} {'ref':>5} {'vs own A0':>9} {'vs BEFORE':>9} {'sims/e2e med s':>14} | per node 01 / 03: p95/max C, throttles, avg W, J/shard, min>=100")
+print(f"{'var':4} {'runs':>4} {'ref':>5} {'vs own A0':>9} {'sims/e2e med s':>14} | per node 01 / 03: p95/max C, throttles, avg W, J/shard, min>=100")
 for v, r in res.items():
     t = "  ".join(f"{d['p95']:.0f}/{d['max']:.0f}C thr={d['thr']:.0f} {d['w']:.1f}W {d['j']:.0f}J ge100={d['ge100']:.0f}" for ip, d in sorted(r["th"].items()))
-    print(f"{v:4} {r['runs']:>4} {r['ref']:>5} {r['slow_own']:>+9.1%} {r['slow_E']:>+9.1%} {r['med']['sims']:>6.0f}/{r['med']['e2e']:<6.0f} | {t}")
+    print(f"{v:4} {r['runs']:>4} {r['ref']:>5} {r['slow_own']:>+9.1%} {r['med']['sims']:>6.0f}/{r['med']['e2e']:<6.0f} | {t}")
 MINRUNS = {"A0": 1}   # plan 3.6: >= 2 VALID runs for B/C/D, >= 1 for the A0 control
 for v, r in res.items():
     if r["runs"] < MINRUNS.get(v, 2): print(f"DISQUALIFIED {v}: {r['runs']} valid run(s) < {MINRUNS.get(v, 2)}")
@@ -1005,13 +1034,13 @@ ok = {v: r for v, r in res.items() if r["runs"] >= MINRUNS.get(v, 2) and all(
       d["p95"] <= 75 and d["thr"] <= 5 and d["max"] < 95 and d["ge100"] == 0 for d in r["th"].values())}
 for v in res:
     if v not in ok and res[v]["runs"] >= MINRUNS.get(v, 2): print(f"DISQUALIFIED {v}: package p95 > 75 C, throttles > 5, max >= 95 C or a minute >= 100 C on 01/03")
-if "B" in res and res["B"]["slow_E"] > 0.15:
-    print(f"PL1_BINDING_NOTE: B (EPP 64 = the BEFORE EPP) is still {res['B']['slow_E']:+.1%} vs BEFORE -> the 35 W PL1 / 1500 MHz cap binds; next test PL1 40 W (NOT in this plan)")
+if "B" in res and res["B"]["slow_own"] > -0.10:
+    print(f"EPP_SMALL_LEVER_NOTE: B (EPP 64 = the pre-2026-10-04 EPP) is only {res['B']['slow_own']:+.1%} vs its own evening's A0 (< 10 % faster) -> EPP is not the main CI-time lever; the 35 W PL1 / 1500 MHz caps or something else bind; propose PL1 40 W as the next test (NOT in this plan)")
 if not ok: print("AB_NO_WINNER keep A0 (the committed config)"); sys.exit(3)
 best = min(r["slow_own"] for r in ok.values())
 near = [v for v, r in ok.items() if r["slow_own"] - best <= 0.03]          # within 3 points: stability first
 win = min(near, key=lambda v: (max(d["p95"] for d in ok[v]["th"].values()), sum(d["j"] for d in ok[v]["th"].values())))
-line = f"AB_WINNER={win} vs_own_evening_A0={ok[win]['slow_own']:+.1%} vs_BEFORE={ok[win]['slow_E']:+.1%} (eligible: {sorted(ok)}; tie band: {sorted(near)})"
+line = f"AB_WINNER={win} vs_own_evening_A0={ok[win]['slow_own']:+.1%} (eligible: {sorted(ok)}; tie band: {sorted(near)})"
 multi = len({EVE[v] for v in ok if v != "A0"} | ({1} if "A0" in ok else set())) > 1   # candidates span both evenings
 cross = [v for v, r in ok.items() if r["cross"]]                                        # normalised against the OTHER evening
 if cross or (multi and (drift is None or abs(drift) > 0.03)):
@@ -1074,18 +1103,15 @@ print(f"CAPSTATS_OK {label} -> {outdir}/stats-{label}.json")
 
 ```bash ab-run
 #!/bin/bash
-# ab-run.sh <label>  -- ONE A/B CI run (run_in_background: true): sims 4 then e2e 3 at the fixed ref, exactly the
-# 2026-10-04 BEFORE/AFTER protocol. Writes run-<label>.{start,end,log}, shards-<label>.json; last log line SUITES_DONE.
+# ab-run.sh <label>  -- ONE A/B CI run (run_in_background: true): sims 4 then e2e 3 at the fixed ref (the
+# 2026-10-04 BEFORE/AFTER shard counts; the one-shard-per-node placement is NOT reproduced, see plan section 1 OI-1). Writes run-<label>.{start,end,log}, shards-<label>.json; last log line SUITES_DONE.
 set -u; W=/private/tmp/powerab-talos-power-tuning-ab; L=$1
 cd /Users/mu/code/cberg-home-nextgen || exit 2
 test -s "$W/ci-ref" || { echo NO_CI_REF; exit 2; }
 test -e "$W/run-$L.start" && { echo "LABEL_USED $L"; exit 2; }
-# the CI gate must be the file recorded in plan 2.4 (edited often by other sessions): a changed gate = a changed
-# experiment, refuse instead of measuring it
-test "$(git hash-object scripts/ninth-banner-admit.py)" = "$(cat "$W/gate-hash" 2>/dev/null)" || { echo "GATE_CHANGED: scripts/ninth-banner-admit.py differs from $W/gate-hash"; exit 2; }
-# one shard per node at a time, as in the 2026-10-04 BEFORE/AFTER runs (each shard alone on its node): the gate
-# reads these for every tick THIS trigger runs (no other CI may run meanwhile, plan section 2.4)
-export GATE_SECOND_POD_NODES= GATE_MAX_CPU_PER_NODE=1
+# 2026-12-05: the thermal gate is gone (090f551dd), so there is NO gate hash and NO GATE_* knob. Isolation is only
+# "nothing else runs": refuse if any ci-runner pod is not finished (another trigger or an ARC runner job would share the nodes).
+kubectl get pods -n ci-runner --no-headers 2>/dev/null | grep -Eiv 'Completed|Succeeded|Error' | grep -q . && { echo "CI_NOT_QUIET: ci-runner has a live pod"; exit 2; }
 date +%s > "$W/run-$L.start"
 mise exec -- python3 "$W/ab-shards.py" "$L" > "$W/shards-$L.out" 2>&1 & C=$!
 { scripts/ninth-banner-test.sh "$(cat "$W/ci-ref")" sims 4; echo "sims rc=$?"
