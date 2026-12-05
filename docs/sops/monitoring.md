@@ -1034,6 +1034,93 @@ Three things here are NOT derivable from the manifests:
 
 ---
 
+## Voice Assistants (TECHO5 Echo Shows + Dot)
+
+Added 2026-12-05. Covers the three rooted Echo Shows (living, dining, kitchen) and the
+bedroom Echo Dot running TECHO5 (`echod`). **Home Assistant side only**: nothing reads
+the device logs and nothing connects to the devices' ESPHome API. Device-side metrics
+(wake/near-miss/false wakes, turn stages, reconnects, DNS timeouts, Wi-Fi power save)
+are planned from a native TECHO5 `/metrics` endpoint that Prometheus will scrape
+directly; the dashboard has collapsed placeholder rows for them.
+
+| Piece | Where |
+|---|---|
+| Exporter (stdlib Python, :9104) | `containers/techo5-voice-exporter/app/exporter.py`, image `ghcr.io/nachtschatt3n/techo5-voice-exporter:sha-<7hex>` built by `.github/workflows/techo5-voice-exporter.yaml` (push + weekly no-cache rebuild) |
+| App | `kubernetes/apps/monitoring/techo5-voice-exporter/` (Deployment, Service, ServiceMonitor job `techo5-voice-exporter`, SOPS secret) |
+| Offline probe | `Probe tcp-techo5-ssh-{living,dining,kitchen,bedroom}` in `prometheus-blackbox-exporter/app/probes.yaml`, module `tcp_ssh_banner` |
+| Cloud STT errors | HA pod log in Elasticsearch via the `Elasticsearch OTel Logs` datasource (`grafana/app/datasource-elasticsearch-otel-logs.yaml`, sidecar-loaded) |
+| Alerts | `kube-prometheus-stack/app/voice-assistants-alerts.yaml` (category `voice`, Telegram) |
+| Dashboard | Grafana folder **Home** -> **Voice Assistants** (`uid voice-assistants`), `grafana/app/dashboards/voice-assistants.yaml` |
+
+**What the exporter reads** (one dedicated long-lived token of an HA **admin** user;
+`assist_pipeline/pipeline_debug/*` is admin-only), every 15 s:
+
+- `GET /api/states/<assist_satellite>`: `ha_assist_satellite_state{device,state}` (one-hot),
+  `ha_assist_satellite_state_age_seconds`.
+- `GET /api/states/update.<device>_firmware`: `ha_techo5_firmware_info{installed_version,latest_version}`,
+  `ha_techo5_house_build` (1 = `v0.0.0-dev`, the house build; 0 = a release booted).
+- websocket `assist_pipeline/pipeline/list` + `pipeline_debug/list|get`: finished runs
+  `ha_assist_pipeline_runs_total{device,result}`, `ha_assist_pipeline_errors_total{device,code}`
+  (`stt-stream-failed`, `duplicate_wake_up_detected`, ...), `ha_assist_pipeline_intents_total{processed_locally}`,
+  `ha_assist_pipeline_stage_seconds{stage}` (wake_to_stt_start, speech, stt, intent, tts, run).
+  The device comes from the run's `satellite_id`; other satellites count as `device="other"`.
+  HA keeps only the last few runs per pipeline in memory, hence the short poll. On start the
+  runs already listed are marked seen without counting (no restart spikes).
+
+Entity map (override with env `DEVICES_JSON`): living = `show_techo5_*`, dining =
+`show_kiosk_*`, kitchen = `show_kitchen_*`, bedroom = `master_bedroom_techodot_*`.
+
+**HA token (owner).** Create a long-lived token for an admin user (HA profile ->
+Security -> Long-lived access tokens, name it `techo5-voice-exporter`), then:
+
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+mise exec -- sops kubernetes/apps/monitoring/techo5-voice-exporter/app/secret.sops.yaml
+#   set   HA_TOKEN: "<token>"   save + quit (sops re-encrypts), then:
+git add kubernetes/apps/monitoring/techo5-voice-exporter/app/secret.sops.yaml
+git commit -m "chore(techo5-voice-exporter): set HA token" && git push
+kubectl -n monitoring rollout restart deploy/techo5-voice-exporter   # env from a Secret is read at start
+```
+
+Until then `techo5_voice_exporter_ha_enabled 0`, the pod logs one warning, and the HA
+panels/alerts stay empty (the offline probe works regardless).
+
+**Why the offline probe uses :22, not the ESPHome port :6053.** echod logs every
+handshake-less TCP connect as `connection closed err=EOF` and rate-limits those lines
+(`api/logflood.go`), so a 30 s probe on :6053 spams all device logs and can hide Home
+Assistant's own close lines. The SSH banner probe (`^SSH-2.0-`) goes to dropbear, which
+logs to a syslog the devices do not run. The cluster reaches 192.168.32.x on both ports
+(no NetworkPolicy in the path).
+
+**Alerts** (`voice-assistants-alerts.yaml`):
+
+| Alert | Condition | Severity |
+|---|---|---|
+| VoiceShowOffline | probe down 5m | critical |
+| VoiceShowNoPipeline | satellite `unavailable` while the probe is up, 10m | critical |
+| VoiceSatelliteStuck | listening/processing > 120 s | warning |
+| VoiceSTTFailures | > 3 `stt-stream-failed` per device in 15 min (counter delta) | warning |
+| VoiceShowWrongBuild | a Show (not the Dot) reports a release `installed_version`, 5m | warning |
+| VoiceExporterDown / Absent, VoiceHAPollFailing, VoiceProbeAbsent | guards | warning |
+| TECHO5VoiceExporterPodNotReady / CrashLooping / Restarted | standard pod set | critical / critical / warning |
+
+**Cloud STT errors** are not a metric: the dashboard queries Elasticsearch for
+`resource.attributes.k8s.deployment.name:home-assistant AND body.text:*components.cloud.stt* AND body.text:*ERROR*`.
+`body.text` is not analysed, so phrase queries match nothing; use wildcards.
+
+**Verify:**
+
+```bash
+kubectl -n monitoring get deploy,pod -l app.kubernetes.io/name=techo5-voice-exporter
+kubectl -n monitoring logs deploy/techo5-voice-exporter
+kubectl get --raw '/api/v1/namespaces/monitoring/services/techo5-voice-exporter:9104/proxy/metrics' | grep -E '^(techo5_voice_exporter_ha_enabled|ha_techo5_house_build|ha_assist_satellite_state_age)'
+kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=probe_success%7Bprobe_component%3D%22techo5%22%7D'
+```
+
+Rollback: `git revert` the commits (Flux prunes the app). The image stays on GHCR.
+
+---
+
 ## Headlamp (Kubernetes UI)
 
 ```bash
@@ -1384,6 +1471,7 @@ Rollback validation:
 
 ## Version History
 
+- `2026.12.05`: Added "Voice Assistants (TECHO5 Echo Shows + Dot)": in-cluster HA-side techo5-voice-exporter, tcp_ssh_banner probes, voice-assistants alerts, Voice Assistants dashboard, `Elasticsearch OTel Logs` datasource (index logs-generic-default).
 - `2026.09.28`: Pushgateway pusher table + Known CronJobs: added `media/media-intake-watcher` (automatic JDownloader intake, `media-intake-alerts.yaml`).
 - `2026.09.28`: Alert Authoring Rules #5 — duplicate series during an exporter overlap
   (e.g. two kube-state-metrics pods mid-rollout) break bare `on()`/`group_left` joins with
