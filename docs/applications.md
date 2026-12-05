@@ -17,7 +17,7 @@
 | Namespace | App Count |
 |-----------|-----------|
 | ai | 11 |
-| home-automation | 20 |
+| home-automation | 21 |
 | databases | 13 |
 | monitoring | 15 |
 | office | 11 |
@@ -85,6 +85,7 @@
 | traccar | GPS/location tracking server | External | Home Automation |
 | trmnl-ha | TRMNL e-ink display integration for Home Assistant | Internal (cluster) | — |
 | dashcast | TECHO5 dashboard streaming server (headless Chrome renders HA dashboards, streamed to Echo Show screens over Noise-encrypted TCP 9555). Signs in to HA as a dedicated non-admin user. Source: [github.com/HuskerMinion/techo5](https://github.com/HuskerMinion/techo5) (`dashcast/`) | None — LAN-only LoadBalancer 192.168.55.32:9555 (not HTTP; no HTTPRoute; never port-forwarded) | — |
+| wyoming-stt | Local speech-to-text **evaluation** (owner-approved 2026-12-05) for the Assist pipelines: official OHF-Voice wyoming-faster-whisper 3.10.1, `wyoming-parakeet` (Parakeet TDT 0.6B v3 int8, 2 replicas on different nodes + PDB, Wyoming :10300) and `wyoming-kroko` (Kroko streaming de/en, 1 replica, :10310); per-pod Longhorn model cache; `stt-bench` idle bench client (eval only). HA has two Wyoming config entries, assigned to NO pipeline (HA Cloud STT stays). SOP `docs/sops/wyoming-stt.md` | None — ClusterIP only (unencrypted microphone audio) | — |
 | zero-export-controller | Balcony PV zero-export controller (Tibber Pulse + OpenDTU via HA REST → per-inverter `number.set_value`) — holds grid at −50 W, caps summed feed at 800 W (Bagatellgrenze), live-tunable via HA helpers, killed by `input_boolean.solar_zero_export_enabled`. Source: [github.com/nachtschatt3n/tibber-openDTU-home-assitant-solar-monitor](https://github.com/nachtschatt3n/tibber-openDTU-home-assitant-solar-monitor) | None — cluster-only Service (/metrics ServiceMonitor); no HTTPRoute | — |
 
 ---
