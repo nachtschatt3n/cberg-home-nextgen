@@ -1,0 +1,14 @@
+---
+# Keep at least one Parakeet replica serving during voluntary disruptions
+# (node drain, Talos upgrade): with 2 replicas on different nodes this lets one
+# drain proceed and blocks a second until the first pod is Ready again.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: wyoming-parakeet
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/controller: wyoming-parakeet
+      app.kubernetes.io/instance: wyoming-parakeet
