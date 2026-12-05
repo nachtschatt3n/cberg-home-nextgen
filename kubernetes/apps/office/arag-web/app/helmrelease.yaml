@@ -42,6 +42,10 @@ spec:
               SOLID_QUEUE_IN_PUMA: "true"
               PAPERLESS_WEB_URL: "https://paperless.${SECRET_DOMAIN}"
               SURE_WEB_URL: "https://sure.${SECRET_DOMAIN}"
+              # /api/v1/health freshness window. Ignored by the current image;
+              # honoured once arag-web eeb1968 (env-configurable window) ships.
+              # 360h = 15d, matching the 14-day on-demand sync cadence + 1d.
+              HEALTH_FRESH_WINDOW_HOURS: "360"
             envFrom:
               - secretRef:
                   name: arag-web-secret
