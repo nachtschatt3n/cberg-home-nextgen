@@ -518,7 +518,7 @@ influxdb · mariadb · memgraph · ninth-banner-5-feedback-db · ninth-banner-fe
 nocodb · oc8-db · pgadmin ·
 phpmyadmin · postgresql · redis · redisinsight · superset · sweep-history
 
-### 📊 Monitoring & Observability (`monitoring` — 14)
+### 📊 Monitoring & Observability (`monitoring` — 15)
 docs-site · eck-operator · edot-collector · elasticsearch · grafana · headlamp ·
 kibana · kube-prometheus-stack · otel-operator · prometheus-blackbox-exporter ·
 prometheus-pushgateway · sweep-dashboard · unpoller · uptime-kuma

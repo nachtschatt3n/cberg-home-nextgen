@@ -19,7 +19,7 @@
 | ai | 11 |
 | home-automation | 20 |
 | databases | 13 |
-| monitoring | 14 |
+| monitoring | 15 |
 | office | 11 |
 | media | 6 |
 | download | 2 |
@@ -126,7 +126,7 @@
 | kibana | Kibana log analytics UI | Internal | Monitoring |
 | unpoller | UniFi metrics exporter for Prometheus | None | — |
 | prometheus-pushgateway | Push endpoint for metrics from short-lived jobs (CronJobs/scripts) that cannot be scraped. | None | Monitoring |
-| prometheus-blackbox-exporter | Synthetic DNS + HTTPS probes (chart 11.17.2 / blackbox v0.28.0, prometheus-community OCI). 4 `Probe` CRs: 2 answer-validating DNS probes against k8s-gateway 192.168.55.101, 2 HTTPS probes (one representative host per ingress class). Emits `probe_success` — the SLI behind the `internal-dns-resolution` and `internal-ingress-availability` SLOs. Alerts in `kube-prometheus-stack/app/blackbox-exporter-alerts.yaml`. | None | — |
+| prometheus-blackbox-exporter | Synthetic DNS + HTTPS + TCP probes (chart 11.17.2 / blackbox v0.28.0, prometheus-community OCI). 10 `Probe` CRs: 2 answer-validating DNS probes against k8s-gateway 192.168.55.101, 4 HTTPS probes (internal and external ingress class representatives, `http-vaultwarden`, `http-andreamosteller-legacy`), 4 `tcp-techo5-ssh-*` SSH-banner liveness probes for the TECHO5 voice devices (module `tcp_ssh_banner`; alerts in `voice-assistants-alerts.yaml`). Emits `probe_success` — the SLI behind the `internal-dns-resolution` and `internal-ingress-availability` SLOs. Alerts in `kube-prometheus-stack/app/blackbox-exporter-alerts.yaml`. | None | — |
 | sweep-dashboard | Web UI over the sweep_history DB — browse operator policy (`/policies/`) and sweep findings. JSON API at `/api/policies/{accepted-risks,slos,noise,security}`. | Internal | Monitoring |
 | techo5-voice-exporter | HA-side Prometheus metrics for the TECHO5 voice assistants (3 Echo Shows + bedroom Dot): assist_satellite state/age, TECHO5 firmware build (house vs release), assist pipeline runs/errors/stage timings. Stdlib Python, image `ghcr.io/nachtschatt3n/techo5-voice-exporter` (GitHub Actions), dedicated HA token in SOPS. Headless (ServiceMonitor only). Alerts `voice-assistants-alerts.yaml`, dashboard Home -> Voice Assistants. Added 2026-12-05. | None | — |
 | docs-site | Static MkDocs Material build of this repo's docs/SOPs/runbooks + interactive diagrams (`docs/diagrams/`). Init container clones the public repo and builds (mkdocs-material 9.7.7); nginx-unprivileged 1.31.5-alpine serves; refreshed nightly 05:30 via rollout-restart CronJob. | Internal | Monitoring |

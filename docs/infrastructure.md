@@ -180,7 +180,7 @@ Push to main → GitHub Actions (validate) → Flux detects changes
 | ai | AI/ML services | 11 |
 | home-automation | Smart home integrations | 20 |
 | databases | Database backends | 13 |
-| monitoring | Observability stack | 14 |
+| monitoring | Observability stack | 15 |
 | office | Productivity and document management | 11 |
 | media | Media servers | 6 |
 | download | Download managers | 2 |

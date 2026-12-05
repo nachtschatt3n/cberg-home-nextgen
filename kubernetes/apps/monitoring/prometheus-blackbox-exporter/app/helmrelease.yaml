@@ -131,8 +131,11 @@ spec:
         # spam all four device logs and could hide HA's own close lines. dropbear
         # logs to syslog, which the devices do not run. The banner assertion
         # means "kernel + dropbear answering", i.e. the device is up on Wi-Fi.
-        # Plain TCP + fixed regex, no TLS/redirects: not a wider oracle than the
-        # existing http_2xx_ingress. Probe: probes.yaml tcp-techo5-ssh.
+        # CAVEAT (security review 2026-12-05): this module IS a wider oracle than
+        # http_2xx_ingress. Any in-cluster pod can call /probe with any ip:port and
+        # tell open from closed (plain TCP, no TLS needed). Mitigation pending: a
+        # CiliumNetworkPolicy limiting :9115 ingress to Prometheus (+ host) and
+        # blackbox egress to its real targets. Probes: probes.yaml tcp-techo5-ssh-*.
         # ------------------------------------------------------------------
         tcp_ssh_banner:
           prober: tcp

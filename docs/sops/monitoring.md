@@ -3,8 +3,8 @@
 > Standard Operating Procedures for the cluster monitoring stack.
 > Stack: Prometheus + Alertmanager + Grafana + ELK (Elasticsearch + Kibana + edot-collector).
 > Description: Operating, validating, and troubleshooting metrics/logging/alerting components.
-> Version: `2026.10.20`
-> Last Updated: `2026-10-20`
+> Version: `2026.12.05`
+> Last Updated: `2026-12-05`
 > Owner: `Platform`
 
 ---
@@ -562,8 +562,10 @@ Key dashboards to check during health checks:
 ### Adding a New Dashboard
 
 1. Export dashboard JSON from Grafana UI
-2. Add as ConfigMap in `kubernetes/apps/monitoring/grafana/` or use Grafana provisioning
-3. Commit and push — Reloader will restart Grafana to pick up changes
+2. Add a ConfigMap under `grafana/app/dashboards/` with label `grafana_dashboard: "1"` and a `grafana_folder` annotation, and list it in `grafana/app/kustomization.yaml` (example: `dashboards/voice-assistants.yaml`)
+3. Commit and push — the `grafana-sc-dashboards` sidecar loads it, no restart
+
+**Adding a datasource:** a ConfigMap labelled `grafana_datasource: "1"` with the `apiVersion: 1` datasources payload and the annotation `kustomize.toolkit.fluxcd.io/substitute: disabled` (example: `grafana/app/datasource-elasticsearch-otel-logs.yaml`). The `grafana-sc-datasources` sidecar calls the provisioning reload API, no restart. Note the helm-provisioned "Elasticsearch" datasource targets the old `fluent-bit-*` index; use "Elasticsearch OTel Logs" (uid `elasticsearch-otel-logs`, index `logs-generic-default`) for current pod logs. Include sidecar-loaded datasources in the datasource health gate.
 
 ---
 
@@ -993,7 +995,7 @@ Observed 2026-06-07 after the VLAN-55 reorg: UNAS/DreamMachine monitors were re-
 
 ---
 
-## Blackbox Exporter (synthetic DNS + HTTPS route probes)
+## Blackbox Exporter (synthetic DNS + HTTPS + TCP probes)
 
 Deployed 2026-08-15 (N-15) after internal DNS went down twice and produced
 **zero** SLO signal — `probe_success` did not exist. Manifests:
@@ -1027,8 +1029,13 @@ Three things here are NOT derivable from the manifests:
    kubectl get cm prometheus-blackbox-exporter -n monitoring -o yaml | grep -A1 "^    [a-z_]*:$"
    ```
 
-> **Validation gotcha:** `kubeconform` SKIPS all 8 resources in this app
-> (HelmRelease/Probe/PrometheusRule are CRDs), so it validates nothing here.
+Live modules (4): `dns_k8s_gateway_primary`, `dns_k8s_gateway_secondary`, `http_2xx_ingress`,
+`tcp_ssh_banner` (the chart default `http_2xx` is nulled). `tcp_ssh_banner` is a plain-TCP
+port-reachability oracle for any in-cluster caller until a CiliumNetworkPolicy restricts
+`:9115`; why the voice devices are probed on :22 and not :6053: see "Voice Assistants".
+
+> **Validation gotcha:** `kubeconform` SKIPS all 11 resources in this app
+> (HelmRelease/Probe are CRDs), so it validates nothing here.
 > That skip hid a wrong `serviceMonitor` values shape that rendered no
 > ServiceMonitor at all. Always `helm template` against the pulled chart.
 
