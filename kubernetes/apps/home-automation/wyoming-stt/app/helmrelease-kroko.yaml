@@ -13,10 +13,6 @@
 # Service name; it is NOT assigned to any Assist pipeline (Home Assistant Cloud STT
 # stays the pipelines' engine). Note: the server logs every transcript at INFO.
 # Benchmark, thread sweep and failover tests: docs/sops/wyoming-stt.md
-# EVAL (2026-12-05, remove after the evaluation): eval-* containers run the
-# same engines with --vad-endpointing 0.5 (the server ends the utterance after
-# 0.5 s of silence and tells HA it needs no external VAD), to compare
-# user-perceived latency with Cloud STT, which endpoints by itself.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -74,7 +70,7 @@ spec:
               - /usr/src/.venv/bin/python3
               - /scripts/fetch_models.py
             env:
-              STT_MODELS: sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06,sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06,sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+              STT_MODELS: sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06,sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06
               PYTHONPATH: /usr/src
             resources:
               requests:
@@ -149,132 +145,6 @@ spec:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: *id002
-          eval-kroko-vadend:
-            image:
-              repository: rhasspy/wyoming-whisper
-              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10311
-              WYO_WHISPER_STT_LIBRARY: sherpa
-              WYO_WHISPER_SHERPA_STREAMING: 'true'
-              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
-              STT_WARMUP_LANGS: de,en
-              WYO_WHISPER_CPU_THREADS: '4'
-              PYTHONPATH: /usr/src
-              WYO_WHISPER_VAD_ENDPOINTING: '0.5'
-            probes:
-              startup:
-                enabled: true
-                custom: true
-                spec:
-                  exec:
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - /scripts/warmup.py
-                  periodSeconds: 10
-                  timeoutSeconds: 60
-                  failureThreshold: 30
-              readiness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: &id003
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - -m
-                      - wyoming_faster_whisper.health_check
-                  periodSeconds: 10
-                  timeoutSeconds: 5
-                  failureThreshold: 2
-              liveness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: *id003
-                  periodSeconds: 30
-                  timeoutSeconds: 20
-                  failureThreshold: 3
-            lifecycle:
-              preStop:
-                exec:
-                  command:
-                    - sleep
-                    - '5'
-            resources:
-              requests:
-                cpu: 300m
-                memory: 384Mi
-              limits:
-                memory: 1Gi
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities:
-                drop:
-                  - ALL
-          eval-parakeet-vadend:
-            image:
-              repository: rhasspy/wyoming-whisper
-              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10312
-              WYO_WHISPER_STT_LIBRARY: sherpa
-              WYO_WHISPER_MODEL: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
-              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
-              STT_WARMUP_LANGS: de,en
-              WYO_WHISPER_CPU_THREADS: '8'
-              PYTHONPATH: /usr/src
-              WYO_WHISPER_VAD_ENDPOINTING: '0.5'
-            probes:
-              startup:
-                enabled: true
-                custom: true
-                spec:
-                  exec:
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - /scripts/warmup.py
-                  periodSeconds: 10
-                  timeoutSeconds: 60
-                  failureThreshold: 30
-              readiness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: &id004
-                    command:
-                      - /usr/src/.venv/bin/python3
-                      - -m
-                      - wyoming_faster_whisper.health_check
-                  periodSeconds: 10
-                  timeoutSeconds: 5
-                  failureThreshold: 2
-              liveness:
-                enabled: true
-                custom: true
-                spec:
-                  exec: *id004
-                  periodSeconds: 30
-                  timeoutSeconds: 20
-                  failureThreshold: 3
-            lifecycle:
-              preStop:
-                exec:
-                  command:
-                    - sleep
-                    - '5'
-            resources:
-              requests:
-                cpu: 250m
-                memory: 1536Mi
-              limits:
-                memory: 2560Mi
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities:
-                drop:
-                  - ALL
     service:
       app:
         controller: wyoming-kroko
@@ -282,10 +152,6 @@ spec:
         ports:
           wyoming-t4:
             port: 10310
-          eval-kroko-vadend:
-            port: 10311
-          eval-parakeet-vadend:
-            port: 10312
     persistence:
       scripts:
         type: configMap
