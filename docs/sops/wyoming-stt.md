@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text, Parakeet v3 + Kroko)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper) for the Home Assistant Assist pipelines.
-> Version: `2026.12.05-f13`
+> Version: `2026.12.05-f13-cleanup`
 > Last Updated: `2026-12-05`
 > Owner: `Platform`
 
@@ -15,7 +15,8 @@ server (`rhasspy/wyoming-whisper`, pinned tag + digest) with two sherpa-onnx eng
 - **`wyoming-parakeet`**: NVIDIA Parakeet TDT 0.6B **v3** (int8), batch decoding after the audio ends. Multilingual: it picks EN/DE from the audio itself.
 - **`wyoming-kroko`**: Kroko streaming zipformers (one model per language, `de` and `en`), decoding while the audio arrives.
 
-F-13 (2026-12-05) adds test-only larger-model servers (`wyoming-qwen`, `wyoming-ov`): see section 15.
+F-13 (2026-12-05) tested larger models (closed, no pilot); only `wyoming-ov` (Whisper turbo INT8 on the Arc) remains,
+for the F-21 speed work: see section 15.
 
 It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in bursts since 2026-12-03
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
@@ -39,7 +40,7 @@ decision, see Example B (section 5).
 ## 3) Blueprints
 
 - `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
-- F-13 test resources (Qwen3-ASR, OpenVINO Whisper, prompts, HA-token secret): section 15.1.
+- F-13 test resources (OpenVINO Whisper `wyoming-ov`, its bridge scripts and prompts; Qwen removed): section 15.1.
 - `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
 - Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml`.
 
@@ -157,8 +158,8 @@ kubectl -n monitoring get prometheusrule wyoming-stt-alerts
 - **Transcripts are logged at INFO** and reach Elasticsearch. Before any pipeline is switched, decide with the owner
   between a log-level override for the `wyoming_faster_whisper.dispatch_handler` logger and dropping those lines in
   the log pipeline (gate for Example B).
-- F-13: `wyoming-stt-hass` holds (once the owner sets it) an HA **administrator** token, mounted as a file into
-  `wyoming-qwen` `q06s-h`/`q17s-h` only, never logged; revoke it in HA when those servers are removed (section 15.2).
+- F-13: the HA-token secret `wyoming-stt-hass` was removed with the Qwen servers on 2026-12-05; the token was never
+  set, so nothing to revoke (section 15.2).
   The F-13 pods follow the same pod security (non-root, read-only root, caps dropped; the OpenVINO pod adds
   supplemental group 44 for `/dev/dri/renderD128`, no privileged mode). Their init containers download from
   PyPI/Hugging Face at first start without hash or revision pins (test only). A pilot must bake an image with
@@ -340,49 +341,42 @@ All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive 
 **Verdict:** no engine meets both the accuracy and the latency targets; no pilot under the agreed rule (owner
 decision on the options in the lane report). Results: section 15.3; full write-up in the lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-13 results").
 
-### 15.1 Test resources (all EVALUATION ONLY, none in any Assist pipeline)
+### 15.1 Test resources and cleanup (done 2026-12-05)
 
-| Resource (`app/`) | What | Remove after F-13 |
+Owner decision 2026-12-05: no pilot, no Mac MLX retry (step C dropped); F-13 is closed. Cleanup via GitOps on
+2026-12-05:
+
+| Resource (`app/`) | What | Status |
 |---|---|---|
-| `helmrelease-qwen.yaml` (`wyoming-qwen`, nuc14-03 by scheduling) | Qwen3-ASR 0.6B / 1.7B int4 ONNX, same image: 10321 0.6B streaming + `--vad-clip`, 10323 1.7B streaming (batch servers 10320/10322 removed after their passes), 10324 / 10325 0.6B / 1.7B streaming + HA name biasing | yes |
-| `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`) | Qwen prompt variants (10350-10355) | removed 2026-12-05 after its passes (PVC `data-wyoming-qwen-p-0` left) |
-| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`). Now only INT8: StatefulSet/Service `wyoming-ov` (pod `wyoming-ov-0`, nuc14-02 Arc, 1 i915 slot; app-template drops the controller prefix once one controller is left): 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16 (10334-10337), primeline (10342-10345) and NPU (10338-10341, nuc14-01) removed after their passes; PVCs left | yes |
-| `eval-scripts-configmap.yaml`, `ov-whisper-configmap.yaml` | init/launcher scripts (`serve_quiet.py` keeps transcripts out of the logs) | yes |
-| `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts: Music Assistant top artists/playlists, offline snapshot of HA names | yes |
-| `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA admin token for name biasing (empty by default) | with the Qwen releases, unless a pilot uses biasing |
+| `helmrelease-qwen.yaml` (`wyoming-qwen`) | Qwen3-ASR 0.6B / 1.7B int4 ONNX (10320-10325, incl. the two HA name-biasing servers) | removed 2026-12-05 |
+| `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`) | Qwen prompt variants (10350-10355) | removed earlier the same day |
+| `eval-scripts-configmap.yaml` (`wyoming-stt-eval-scripts`) | Qwen init/launcher scripts (`fetch_hf.py`, `serve_quiet.py`) | removed 2026-12-05 (only Qwen used it) |
+| `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA token for name biasing; never set (empty), so no HA token exists to revoke | removed 2026-12-05 |
+| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo INT8 via OpenVINO GenAI on the nuc14-02 Arc (pod `wyoming-ov-0`, 1 i915 slot), minimal Wyoming bridge, 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16/primeline/NPU controllers removed earlier | **kept**: used by L-stt-speed / F-21 (Whisper speed-up on the Arc) |
+| `ov-whisper-configmap.yaml` (`wyoming-stt-ov`) | OpenVINO bridge scripts | **kept** (wyoming-ov) |
+| `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts (Music Assistant artists/playlists, HA names snapshot), mounted by `wyoming-ov` | **kept** (wyoming-ov) |
+| `helmrelease-bench.yaml` (`stt-bench`) | benchmark client | **kept** (F-21) |
+
+PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod mounting it, Longhorn volume
+`detached`, no VolumeAttachment; models only): `data-wyoming-qwen-p-0` (8 Gi),
+`data-wyoming-ov-wyoming-ov-{int8,fp16,npu}-0` (6 Gi each), `data-wyoming-ov-wyoming-ov-de-0` (10 Gi) = 36 Gi
+(the 46 Gi stated earlier was a miscount). Still present after the Qwen removal: `data-wyoming-qwen-0` (8 Gi,
+orphaned by this cleanup, delete with owner approval) and `data-wyoming-ov-0` (6 Gi, in use by `wyoming-ov`).
+
+When F-21 is done, `wyoming-ov`, its two config files, `stt-bench` and `data-wyoming-ov-0` go the same way (or
+become a pilot with alerts, section 15.3 options).
 
 No alerts by design: `wyoming-stt-alerts.yaml` matches only `wyoming-(parakeet|kroko)`; extend it only for a pilot.
 
-Removal: drop the files from `app/kustomization.yaml` and the repo, push; then delete the PVCs the StatefulSets
-leave behind per `docs/sops/storage-safety.md` (owner approval): live `data-wyoming-qwen-0`, `data-wyoming-ov-0`;
-already orphaned by the 2026-12-05 trim (46 Gi): `data-wyoming-qwen-p-0`, `data-wyoming-ov-wyoming-ov-{int8,fp16,de,npu}-0`.
-Also delete any test Wyoming entries in HA (ha-agent) and revoke the `wyoming-stt` HA token.
+Transcripts: `wyoming-ov` does not log transcripts (the OpenVINO bridge never logs them). Parakeet and Kroko still
+log them at INFO (open, section 10).
 
-Transcripts: the new servers do not log transcripts (`serve_quiet.py` raises the
-`wyoming_faster_whisper.dispatch_handler` logger to WARNING; the OpenVINO bridge never logs them). Parakeet and
-Kroko still log them at INFO (open, section 10).
+### 15.2 HA name biasing (historical)
 
-### 15.2 HA token (owner)
-
-Name biasing (`--hass-token`) reads Home Assistant's conversation-exposed entities, aliases, areas and floors over the
-websocket API and needs a long-lived token of an **administrator** user. The token lives only in the SOPS secret
-`wyoming-stt-hass` (key `HASS_TOKEN`), mounted as a file (`WYO_WHISPER_HASS_TOKEN_FILE=/hass/HASS_TOKEN`) into
-`wyoming-qwen` containers `q06s-h` / `q17s-h`. Empty (the default) = biasing off, the servers run normally. Create
-the token (HA profile -> Security -> Long-lived access tokens, name it `wyoming-stt`), then:
-
-```bash
-cd /Users/mu/code/cberg-home-nextgen
-mise exec -- sops kubernetes/apps/home-automation/wyoming-stt/app/secret-hass.sops.yaml
-#   set   HASS_TOKEN: "<token>"   save + quit (sops re-encrypts), then:
-git add kubernetes/apps/home-automation/wyoming-stt/app/secret-hass.sops.yaml
-git commit -m "chore(wyoming-stt): set HA token for name biasing" && git push
-# after Flux applied it (kubectl -n home-automation get secret wyoming-stt-hass): the token is read at start
-mise exec -- kubectl -n home-automation rollout restart statefulset/wyoming-qwen
-```
-
-Check: `kubectl -n home-automation logs wyoming-qwen-0 -c q06s-h | grep -E "Biasing toward names|No names loaded"`
-(the token itself is never logged). Names refresh every 300 s (`WYO_WHISPER_HASS_REFRESH_SECONDS`). Revoke the token
-in HA when the Qwen test releases are removed.
+Qwen's `--hass-token` name biasing was wired via the SOPS secret `wyoming-stt-hass` but the owner never set the
+token, so it never ran; the offline names snapshot in `wyoming-stt-eval-prompts` was used instead. Secret and
+servers removed 2026-12-05. A future biasing pilot needs a long-lived token of an administrator user in a new SOPS
+secret (never a Secret-held HA URL, see the gotchas in 15.3).
 
 ### 15.3 Results (390 clips, same harness and intent scorer as section 13)
 
@@ -408,10 +402,13 @@ in HA when the Qwen test releases are removed.
   beam_idx"), use the official INT8 IR; the OpenVINO HelmRelease needs `disableWait` or a slow NPU compile makes Helm
   uninstall/reinstall the release; Flux post-build substitution eats `${VAR}` in ConfigMap scripts (write them in
   Python); a Secret-held HA URL trips the pre-commit literal scan (use `home-assistant.home-automation.svc:8123`).
-- Mac mini MLX (step C) not run: host under memory pressure with Playwright runs active (ollama-agent thresholds).
+- Mac mini MLX (step C) not run: host under memory pressure with Playwright runs active (ollama-agent thresholds);
+  owner decision 2026-12-05: not retried.
 
 ## Version History
 
+- `2026.12.05-f13-cleanup`: F-13 closed (no pilot, no MLX retry); Qwen servers, Qwen scripts and the HA-token
+  secret removed, five orphaned test PVCs (36 Gi) deleted; `wyoming-ov` + `stt-bench` kept for F-21.
 - `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing, 15.3 results and verdict; test
   controllers FP16/primeline/NPU and the Qwen prompt release removed after their passes).
 - `2026.12.05`: initial SOP (evaluation deployment, gotchas, failover design, benchmark results).

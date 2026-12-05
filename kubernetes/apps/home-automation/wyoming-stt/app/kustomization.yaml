@@ -7,10 +7,7 @@ resources:
   - ./pdb.yaml
   - ./helmrelease-kroko.yaml
   - ./helmrelease-bench.yaml
-  # F-13 evaluation only (remove after F-13, see docs/sops/wyoming-stt.md)
-  - ./eval-scripts-configmap.yaml
-  - ./helmrelease-qwen.yaml
+  # F-13 Whisper turbo INT8 on the Arc, kept for L-stt-speed / F-21 (docs/sops/wyoming-stt.md)
   - ./eval-prompts.sops.yaml
-  - ./secret-hass.sops.yaml
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
