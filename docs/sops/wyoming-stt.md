@@ -531,7 +531,8 @@ model; a second one on the same Arc did not help), `OV_MAX_AUDIO_SEC` (audio bey
 
 1. Set `OV_PREPARE: build` on the `prepare` init container, commit, push. It installs the hashed requirements,
    downloads the stock model at the pinned revision, downloads FLEURS dev (DE + EN, about 400 MB, pinned revision)
-   and calibrates the tail on the Arc, then builds the 10 s model (3.5 min in the test of 2026-12-05).
+   and calibrates the tail on the Arc, then builds the 10 s model (3.5 min in the test of 2026-12-05, which ran
+   in a lab pod on an empty directory, before step 2 was made to end with an error).
 2. The rebuilt model is not bit-identical (section 16.3), so the init container still ends with an error, by
    design, and prints the new checksums (`kubectl logs wyoming-ov-0 -c prepare`). Put them into `pins.json`, set
    `OV_PREPARE` back to `verify`, commit, push. The pod starts once the pins match.
