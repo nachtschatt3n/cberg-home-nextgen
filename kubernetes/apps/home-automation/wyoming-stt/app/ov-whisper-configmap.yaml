@@ -20,7 +20,8 @@ data:
     #   OV_PREPARE=build: fill in what is missing on the PVC (pip with --require-hashes,
     #     Hugging Face revisions pinned, ctx_build.py on the Arc), then verify. A rebuilt
     #     short-window model is NOT bit-identical (the tail is calibrated on the GPU): its
-    #     new checksums are printed and must replace the pins after an accuracy check.
+    #     new checksums are printed and the pod stays down until they replace the pins.
+    # Run with python3 -I: the checker itself must not import anything from the PVC.
     import base64, hashlib, json, os, subprocess, sys
 
     OV = os.environ.get("OV_DIR", "/ov")
@@ -67,8 +68,20 @@ data:
         return {} if h.hexdigest() == want else {dist: h.hexdigest()}
 
 
+    def check_links():
+        """Everything else in the short-window model dir must be a link to the same file of the pinned stock model."""
+        base, stock = os.path.join(DATA, PINS["fast"]["dir"]), os.path.realpath(os.path.join(DATA, PINS["model"]["dir"]))
+        own = {os.path.basename(k) for k in PINS["fast"]["files"]} | {".done"}
+        bad = {}
+        for name in (os.listdir(base) if os.path.isdir(base) else []):
+            if name not in own and os.path.realpath(os.path.join(base, name)) != os.path.join(stock, name):
+                bad[os.path.join(PINS["fast"]["dir"], name)] = "not a link to the stock model file"
+        return bad
+
+
     def check():
-        packages, model, fast = {}, check_files(PINS["model"]["dir"], PINS["model"]["files"]), check_files("", PINS["fast"]["files"])
+        packages, model = {}, check_files(PINS["model"]["dir"], PINS["model"]["files"])
+        fast = {**check_files("", PINS["fast"]["files"]), **check_links()}
         for dist, want in PINS["packages"].items():
             packages.update(check_package(dist, want))
         return packages, model, fast
@@ -100,9 +113,8 @@ data:
         build(packages, model, fast)
         packages, model, fast = check()
         if fast and not packages and not model:
-            print("REBUILT short-window model, not the measured build. New checksums for pins.json (after an accuracy check):",
-                  json.dumps(fast, indent=1), flush=True)
-            sys.exit(0)
+            print("REBUILT short-window model, not the measured build. The pod stays down until pins.json carries the new"
+                  " checksums below (after an accuracy check) and OV_PREPARE is back on verify.", flush=True)
     problems = {**packages, **model, **fast}
     if problems:
         print("NOT the pinned files (path: found):", json.dumps(problems, indent=1), flush=True)
@@ -402,6 +414,7 @@ data:
     VAD_THRESHOLD = float(os.environ.get("OV_VAD_THRESHOLD", "0.5"))
     VAD_MIN_SPEECH_MS = int(os.environ.get("OV_VAD_MIN_SPEECH_MS", "160"))
     STATS = os.environ.get("OV_STATS", "1") == "1"
+    MAX_AUDIO_BYTES = int(float(os.environ.get("OV_MAX_AUDIO_SEC", "120")) * 32000)  # audio beyond this is ignored
     NAME = os.environ.get("OV_NAME", "openvino-whisper")  # Home Assistant names the STT entity after this
 
 
@@ -502,7 +515,8 @@ data:
                 self.reset()
                 return True
             if AudioChunk.is_type(event.type):
-                self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
+                if len(self.buf) < MAX_AUDIO_BYTES:
+                    self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
                 if self.vad:
                     self.feed_vad()
                     if self.mode == "early":

@@ -10,6 +10,8 @@
 # packages and models on the PVC against the sha256 pins in the ConfigMap
 # (OV_PREPARE=verify) and fails the pod on any difference. OV_PREPARE=build
 # refills an empty PVC (hashed pip requirements, pinned Hugging Face revisions).
+# The app container mounts the PVC read-only and keeps its compile cache and
+# Python bytecode in /tmp.
 # Transcripts are never logged. ClusterIP only (unencrypted microphone audio).
 # Image: OpenVINO runtime incl. GenAI 2026.5 and the Arc compute runtime,
 # pinned by digest. Non-root; renderD128 via supplemental group 44.
@@ -67,20 +69,25 @@ spec:
               accessMode: ReadWriteOnce
               size: 6Gi
               storageClass: longhorn
-              globalMounts:
-                - path: /data
+              # the app only reads the volume: nothing it does can change what the next start loads
+              advancedMounts:
+                prepare:
+                  - path: /data
+                app:
+                  - path: /data
+                    readOnly: true
         initContainers:
           prepare:
             image: &image
               repository: openvino/ubuntu24_runtime
               tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
-            command: ["python3", "/ov/prepare.py"]
+            command: ["python3", "-I", "/ov/prepare.py"]
             env:
               HOME: /tmp
               HF_HOME: /tmp/hf
               HF_HUB_DISABLE_TELEMETRY: "1"
               PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
-              PYTHONDONTWRITEBYTECODE: "1"
+              PYTHONPYCACHEPREFIX: /tmp/pycache
               # verify = check only, no network. build = refill an empty PVC (SOP section 16.4).
               OV_PREPARE: verify
             resources:
@@ -106,7 +113,10 @@ spec:
               HF_HUB_DISABLE_TELEMETRY: "1"
               HF_HUB_OFFLINE: "1"
               PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
-              PYTHONDONTWRITEBYTECODE: "1"
+              # bytecode only from /tmp: __pycache__ directories on the volume are never read
+              PYTHONPYCACHEPREFIX: /tmp/pycache
+              # compiled models are rebuilt at every start (about 20 s more) instead of loaded from the volume
+              OV_CACHE_DIR: /tmp/ov-cache
               OV_NAME: Whisper Arc fast
               OV_DEVICE: GPU
               OV_POOL: "1"
