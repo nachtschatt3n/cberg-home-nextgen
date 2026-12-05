@@ -22,6 +22,28 @@ data:
     from huggingface_hub import snapshot_download
     for repo in filter(None, os.environ["OV_MODELS"].split(",")):
         print("model ready:", snapshot_download(repo, local_dir="/data/models/" + repo.split("/")[-1]), flush=True)
+  # Init container for checkpoints without an OpenVINO IR on the Hub
+  # (primeline/whisper-large-v3-turbo-german, Apache-2.0): optimum-intel
+  # export to INT8 IR once onto the PVC (own package dir, never on the
+  # serving PYTHONPATH), then the same wyoming deps as fetch.py.
+  convert.py: |
+    import os, subprocess, sys
+    subprocess.run([sys.executable, "/ov/fetch.py"], check=True, env={**os.environ, "OV_MODELS": ""})
+    repo, out = os.environ["OV_CONVERT"], os.environ["OV_CONVERT_OUT"]
+    if os.path.exists(os.path.join(out, "openvino_tokenizer.xml")):
+        print("already converted:", out, flush=True)
+        sys.exit(0)
+    lib = "/data/convlib"
+    subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--target", lib,
+                    "--extra-index-url", "https://download.pytorch.org/whl/cpu",
+                    "torch==2.15.0+cpu", "optimum-intel[openvino]==2.3.0", "transformers<5.16",
+                    "openvino==2026.5.0", "openvino-tokenizers==2026.5.0.0"], check=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "LD_LIBRARY_PATH")}
+    env["PYTHONPATH"] = lib
+    cli = "import sys; from optimum.commands.optimum_cli import main; sys.argv = ['optimum-cli'] + sys.argv[1:]; main()"
+    subprocess.run([sys.executable, "-c", cli, "export", "openvino", "--model", repo,
+                    "--weight-format", "int8", out], check=True, env=env)
+    print("converted:", out, flush=True)
   # One process, one compiled model (OV_MODEL on OV_DEVICE), a pool of
   # OV_POOL pipelines, and one Wyoming listener per prompt variant
   # (OV_LISTEN="port:variant,..."; variant texts from /prompts/<variant>.txt,

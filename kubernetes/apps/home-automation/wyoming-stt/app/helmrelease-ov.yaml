@@ -4,7 +4,9 @@
 # behind the minimal Wyoming bridge in ov-whisper-configmap.yaml. One process
 # per model; each listens on four ports, one per prompt variant (Whisper
 # initial_prompt from the SOPS secret wyoming-stt-eval-prompts):
-#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int4 NPU 10338-10341
+#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int4 NPU 10338-10341,
+#   primeline whisper-large-v3-turbo-german (Apache-2.0, converted to INT8 IR
+#   by the convert init container) GPU 10342-10345
 #   (+0 none, +1 music, +2 HA names snapshot, +3 names + music)
 # GPU tests on k8s-nuc14-02 (Arc slots free, away from the CPU benchmarks on
 # nuc14-03; Frigate decodes on the same Arc), NPU on k8s-nuc14-01 (nuc14-02's
@@ -287,6 +289,90 @@ spec:
         pod:
           nodeSelector:
             kubernetes.io/hostname: k8s-nuc14-01
+      wyoming-ov-de:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+          - name: data
+            accessMode: ReadWriteOnce
+            size: 10Gi
+            storageClass: longhorn
+            globalMounts:
+            - path: /data
+        initContainers:
+          convert:
+            image: &id003
+              repository: openvino/ubuntu24_runtime
+              tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
+            command:
+            - python3
+            - /ov/convert.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              OV_CONVERT: primeline/whisper-large-v3-turbo-german
+              OV_CONVERT_OUT: /data/models/primeline-turbo-german-int8
+            resources:
+              requests:
+                cpu: 500m
+                memory: 2Gi
+              limits:
+                memory: 12Gi
+            securityContext: &id004
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+        containers:
+          app:
+            image: *id003
+            command:
+            - python3
+            - /ov/server.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+              OV_MODEL: /data/models/primeline-turbo-german-int8
+              OV_DEVICE: GPU
+              OV_POOL: '1'
+              OV_LISTEN: 10342:none,10343:music_w,10344:names_w,10345:names_music_w
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10342
+                  periodSeconds: 10
+                  failureThreshold: 120
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10342
+                  periodSeconds: 10
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 2Gi
+                gpu.intel.com/i915: 1
+              limits:
+                memory: 6Gi
+                gpu.intel.com/i915: 1
+            securityContext: *id004
+        pod:
+          nodeSelector:
+            kubernetes.io/hostname: k8s-nuc14-02
     service:
       wyoming-ov-int8:
         controller: wyoming-ov-int8
@@ -324,6 +410,18 @@ spec:
             port: 10340
           p10341:
             port: 10341
+      wyoming-ov-de:
+        controller: wyoming-ov-de
+        type: ClusterIP
+        ports:
+          p10342:
+            port: 10342
+          p10343:
+            port: 10343
+          p10344:
+            port: 10344
+          p10345:
+            port: 10345
     persistence:
       ov:
         type: configMap
