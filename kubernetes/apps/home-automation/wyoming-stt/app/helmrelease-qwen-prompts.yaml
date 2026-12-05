@@ -1,0 +1,498 @@
+---
+# EVALUATION ONLY (F-13, 2026-12-05): Qwen3-ASR prompt variants, streaming +
+# --vad-clip, --initial-prompt from the SOPS secret wyoming-stt-eval-prompts
+# (music = Music Assistant top artists/playlists; names = offline snapshot of
+# the names Home Assistant name biasing would send, same tier order and
+# 200-token budget; names_music = both). Stands in for --hass-token until the
+# owner provides an HA admin token (SOP, F-13). On k8s-nuc14-01 so it can be
+# benchmarked while wyoming-qwen (nuc14-03) runs.
+#   0.6B: 10350 music, 10351 names, 10352 names+music
+#   1.7B: 10353 music, 10354 names, 10355 names+music
+# Not in any Assist pipeline; transcripts not logged (serve_quiet.py).
+# Remove after F-13: docs/sops/wyoming-stt.md, "F-13 test resources".
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: wyoming-qwen-p
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    disableWait: true
+    remediation:
+      retries: 3
+  upgrade:
+    disableWait: true
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      wyoming-qwen-p:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+          - name: data
+            accessMode: ReadWriteOnce
+            size: 8Gi
+            storageClass: longhorn
+            globalMounts:
+            - path: /data
+        initContainers:
+          fetch-models:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/fetch_hf.py
+            env:
+              HF_MODELS: rhasspy/qwen3-asr-0.6b-onnx-int4-merged,craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+        containers:
+          q06s-m:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10350
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/music.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 3Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+          q06s-n:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10351
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/names.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 3Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+          q06s-nm:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10352
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/names_music.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 3Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+          q17s-m:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10353
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/music.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 3Gi
+              limits:
+                memory: 5Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+          q17s-n:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10354
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/names.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 3Gi
+              limits:
+                memory: 5Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+          q17s-nm:
+            image:
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command:
+            - /usr/src/.venv/bin/python3
+            - /eval-scripts/serve_quiet.py
+            args:
+            - --qwen3-asr-streaming
+            - --vad-clip
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10355
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: 'true'
+              WYO_WHISPER_CPU_THREADS: '8'
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: '1'
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+              WYO_WHISPER_INITIAL_PROMPT_FILE: /prompts/names_music.txt
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - /scripts/warmup.py
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - /usr/src/.venv/bin/python3
+                    - -m
+                    - wyoming_faster_whisper.health_check
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 3Gi
+              limits:
+                memory: 5Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+        pod:
+          nodeSelector:
+            kubernetes.io/hostname: k8s-nuc14-01
+    service:
+      app:
+        controller: wyoming-qwen-p
+        type: ClusterIP
+        ports:
+          q06s-m:
+            port: 10350
+          q06s-n:
+            port: 10351
+          q06s-nm:
+            port: 10352
+          q17s-m:
+            port: 10353
+          q17s-n:
+            port: 10354
+          q17s-nm:
+            port: 10355
+    persistence:
+      scripts:
+        type: configMap
+        name: wyoming-stt-scripts
+        globalMounts:
+        - path: /scripts
+          readOnly: true
+      eval-scripts:
+        type: configMap
+        name: wyoming-stt-eval-scripts
+        globalMounts:
+        - path: /eval-scripts
+          readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp
+      prompts:
+        type: secret
+        name: wyoming-stt-eval-prompts
+        globalMounts:
+        - path: /prompts
+          readOnly: true

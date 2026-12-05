@@ -13,3 +13,4 @@ resources:
   - ./eval-prompts.sops.yaml
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
+  - ./helmrelease-qwen-prompts.yaml
