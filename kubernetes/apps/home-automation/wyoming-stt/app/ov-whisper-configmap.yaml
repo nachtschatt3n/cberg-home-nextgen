@@ -149,3 +149,354 @@ data:
         await asyncio.gather(*servers)
 
     asyncio.run(main())
+  # F-21 (2026-12-05, evaluation): short-window copy of the Whisper IR with an
+  # encoded-silence tail (docs/sops/wyoming-stt.md, section 16). Not run by any
+  # workload in this repo yet; kept here so the measured variant can be rebuilt.
+  ctx_build.py: |
+    # F-21 (evaluation): build a short-window copy of an OpenVINO Whisper IR.
+    #   usage: ctx_build.py <src model dir> <dst model dir> <window seconds> [work dir]
+    # Whisper's encoder always processes 30 s (1500 positions); on the Arc iGPU
+    # that is ~0.8 s of the ~0.95 s per command. This script
+    #   1. cuts the encoder to the first <window> seconds (positional embedding
+    #      and the attention reshape constants), which alone makes the model
+    #      repeat and invent text, and therefore
+    #   2. appends an "encoded silence" tail to the encoder output, so the decoder
+    #      still sees 1500 positions that end in padding, as in training. The
+    #      tail is the mean state of the ORIGINAL encoder at those positions over
+    #      200 short public speech segments (FLEURS dev, DE + EN, CC-BY-4.0;
+    #      no bench or household audio),
+    #   3. patches preprocessor_config.json so GenAI pads/trims to the window.
+    # Audio longer than the window must go to the unmodified 30 s model.
+    import json
+    import os
+    import struct
+    import sys
+    import tarfile
+
+    import numpy as np
+    import openvino as ov
+    from openvino import opset13 as ops
+
+    SRC, DST, SEC = sys.argv[1], sys.argv[2], float(sys.argv[3])
+    WORK = sys.argv[4] if len(sys.argv) > 4 else "/data/f21"
+    FRAMES = int(round(SEC * 100))
+    CTX = FRAMES // 2
+    TAIL = f"{WORK}/tail_fleurs.npy"
+
+
+    def calibration_audio():
+        from huggingface_hub import hf_hub_download
+        rng = np.random.default_rng(21)
+        out = []
+        for lang in ("de_de", "en_us"):
+            path = hf_hub_download("google/fleurs", f"data/{lang}/audio/dev.tar.gz", repo_type="dataset",
+                                   local_dir=f"{WORK}/fleurs")
+            n = 0
+            with tarfile.open(path) as tar:
+                for member in tar:
+                    if not member.name.endswith(".wav"):
+                        continue
+                    raw = tar.extractfile(member).read()
+                    i, fmt, data = 12, None, None
+                    while i + 8 <= len(raw):  # minimal RIFF walk (float32 wavs, which the wave module rejects)
+                        cid, size = raw[i:i + 4], struct.unpack("<I", raw[i + 4:i + 8])[0]
+                        if cid == b"fmt ":
+                            fmt = struct.unpack("<HHIIHH", raw[i + 8:i + 24])
+                        if cid == b"data":
+                            data = raw[i + 8:i + 8 + size]
+                            break
+                        i += 8 + size + (size & 1)
+                    if fmt is None or data is None or fmt[1] != 1 or fmt[2] != 16000:
+                        continue
+                    if fmt[0] == 3:
+                        audio = np.frombuffer(data[:len(data) // 4 * 4], dtype=np.float32)
+                    else:
+                        audio = np.frombuffer(data[:len(data) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
+                    loud = np.flatnonzero(np.abs(audio) > 0.02)
+                    if len(loud) == 0:
+                        continue
+                    audio = audio[max(0, loud[0] - 1600):]  # skip leading silence, keep 1.2-3.8 s
+                    length = int(rng.uniform(1.2, 3.8) * 16000)
+                    if len(audio) < length:
+                        continue
+                    seg = audio[:length].copy()
+                    seg[-800:] *= np.linspace(1, 0, 800)
+                    out.append(seg)
+                    n += 1
+                    if n >= 100:
+                        break
+            print("calibration audio", lang, n, flush=True)
+        return out
+
+
+    def mel_filters(sr=16000, n_fft=400, n_mels=128):
+        def hz2mel(f):
+            f = np.asarray(f, dtype=np.float64)
+            m = f / (200.0 / 3)
+            k = f >= 1000
+            m[k] = 15.0 + np.log(f[k] / 1000.0) / (np.log(6.4) / 27.0)
+            return m
+
+        def mel2hz(m):
+            m = np.asarray(m, dtype=np.float64)
+            f = m * (200.0 / 3)
+            k = m >= 15
+            f[k] = 1000.0 * np.exp((np.log(6.4) / 27.0) * (m[k] - 15.0))
+            return f
+
+        freqs = np.linspace(0, sr / 2, n_fft // 2 + 1)
+        pts = mel2hz(np.linspace(hz2mel([0.0])[0], hz2mel([sr / 2.0])[0], n_mels + 2))
+        fd = np.diff(pts)
+        ramps = pts[:, None] - freqs[None, :]
+        fb = np.zeros((n_mels, len(freqs)))
+        for i in range(n_mels):
+            fb[i] = np.maximum(0, np.minimum(-ramps[i] / fd[i], ramps[i + 2] / fd[i + 1]))
+        return (fb * (2.0 / (pts[2:] - pts[:-2]))[:, None]).astype(np.float32)
+
+
+    def log_mel(audio, filters, n=480000):
+        audio = np.pad(audio.astype(np.float32), (0, max(0, n - len(audio))))[:n]
+        audio = np.pad(audio, 200, mode="reflect")
+        frames = np.lib.stride_tricks.sliding_window_view(audio, 400)[::160] * np.hanning(401)[:-1].astype(np.float32)
+        power = (np.abs(np.fft.rfft(frames, axis=1)) ** 2)[:-1].T
+        x = np.log10(np.maximum(filters @ power, 1e-10))
+        x = np.maximum(x, x.max() - 8.0)
+        return ((x + 4.0) / 4.0).astype(np.float32)[None]
+
+
+    def build_tail():
+        if os.path.exists(TAIL):
+            return np.load(TAIL)
+        audio = calibration_audio()
+        filters = mel_filters()
+        request = ov.Core().compile_model(f"{SRC}/openvino_encoder_model.xml", "GPU").create_infer_request()
+        total = 0
+        for a in audio:
+            request.infer({"input_features": log_mel(a, filters)})
+            total = total + request.get_output_tensor(0).data[0].astype(np.float64)
+        tail = (total / len(audio)).astype(np.float32)
+        np.save(TAIL, tail)
+        print("tail saved", TAIL, tail.shape, flush=True)
+        return tail
+
+
+    def main():
+        if os.path.exists(f"{DST}/.done"):
+            print("exists", DST)
+            return
+        os.makedirs(WORK, exist_ok=True)
+        os.makedirs(DST, exist_ok=True)
+        tail = build_tail()
+        for name in os.listdir(SRC):
+            if name.startswith("openvino_encoder_model") or name == "preprocessor_config.json":
+                continue
+            if not os.path.exists(f"{DST}/{name}"):
+                os.symlink(f"{SRC}/{name}", f"{DST}/{name}")
+        model = ov.Core().read_model(f"{SRC}/openvino_encoder_model.xml")
+        replaced = [0, 0]
+        for op in model.get_ops():
+            if op.get_type_name() != "Constant":
+                continue
+            shape = list(op.get_output_shape(0))
+            new = None
+            if shape == [1, 1500, 1280]:  # positional embedding
+                new = ops.constant(op.get_data()[:, :CTX, :].copy())
+                replaced[0] += 1
+            elif (op.get_output_element_type(0).is_integral() and 0 < int(np.prod(shape or [1])) <= 8
+                  and 1500 in op.get_data().flatten().tolist()):  # attention reshape targets
+                data = op.get_data().copy()
+                data[data == 1500] = CTX
+                new = ops.constant(data)
+                replaced[1] += 1
+            if new is not None:
+                for target in list(op.output(0).get_target_inputs()):
+                    target.replace_source_output(new.output(0))
+        assert replaced[0] == 1, replaced
+        # batch stays dynamic: on the Arc the static-shape encoder was ~25 % slower
+        model.get_parameters()[0].set_partial_shape(ov.PartialShape([-1, 128, FRAMES]))
+        model.validate_nodes_and_infer_types()
+        result = model.get_results()[0]
+        source = result.input(0).get_source_output()
+        names = source.get_names()
+        source.set_names(set())
+        cat = ops.concat([source, ops.constant(tail[None, CTX:, :].astype(np.float32))], axis=1)
+        cat.output(0).set_names(names)
+        result.input(0).replace_source_output(cat.output(0))
+        model.validate_nodes_and_infer_types()
+        ov.save_model(model, f"{DST}/openvino_encoder_model.xml", compress_to_fp16=False)
+        with open(f"{SRC}/preprocessor_config.json", encoding="utf-8") as f:
+            config = json.load(f)
+        config.update(chunk_length=int(SEC) if SEC == int(SEC) else SEC, n_samples=FRAMES * 160, nb_max_frames=FRAMES)
+        with open(f"{DST}/preprocessor_config.json", "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=1)
+        open(f"{DST}/.done", "w").close()
+        print("wrote", DST, "window", SEC, "s, encoder positions", CTX, "replaced", replaced, flush=True)
+
+
+    main()
+  # F-21 (2026-12-05, evaluation): bridge v2. Modes per port (OV_LISTEN=port:mode):
+  # plain | vad (Silero gate: no speech -> empty transcript, the model is not run) |
+  # early (gate + final pass started OV_EARLY_MS after the server's own speech end,
+  # so the transcript is usually ready when the client sends audio-stop).
+  # OV_MODEL = short-window model (ctx_build.py), OV_CTX_SEC its window,
+  # OV_MODEL_LONG = unmodified 30 s model for longer audio. Needs pysilero-vad
+  # on PYTHONPATH. Logs timings per request, never the transcript.
+  server_fast.py: |
+    import asyncio, logging, os, time
+    from functools import partial
+    import numpy as np
+    import openvino_genai as ov_genai
+    from wyoming.asr import Transcribe, Transcript
+    from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStart, AudioStop
+    from wyoming.event import Event
+    from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
+    from wyoming.server import AsyncEventHandler, AsyncServer
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    log = logging.getLogger("ov-whisper")
+    MODEL = os.environ["OV_MODEL"]
+    MODEL_LONG = os.environ.get("OV_MODEL_LONG", "")
+    CTX_SEC = float(os.environ.get("OV_CTX_SEC", "30"))
+    DEVICE = os.environ.get("OV_DEVICE", "GPU")
+    POOL = int(os.environ.get("OV_POOL", "1"))
+    LANGS = ["de", "en"]
+    MAX_NEW = int(os.environ.get("OV_MAX_NEW_TOKENS", "96"))
+    EARLY_MS = int(os.environ.get("OV_EARLY_MS", "300"))
+    VAD_THRESHOLD = float(os.environ.get("OV_VAD_THRESHOLD", "0.5"))
+    VAD_MIN_SPEECH_MS = int(os.environ.get("OV_VAD_MIN_SPEECH_MS", "160"))
+    STATS = os.environ.get("OV_STATS", "1") == "1"
+
+    def run(pipe, speech, lang):
+        cfg = pipe.get_generation_config()
+        cfg.task = "transcribe"
+        cfg.max_new_tokens = MAX_NEW
+        cfg.return_timestamps = False
+        if lang:
+            cfg.language = f"<|{lang.split('-')[0].split('_')[0]}|>"
+        return pipe.generate(speech, cfg).texts[0].strip()
+
+    class Engine:
+        def __init__(self):
+            self.short, self.long = asyncio.Queue(), asyncio.Queue()
+
+        def load(self):
+            for model, pool, n in ((MODEL, self.short, POOL), (MODEL_LONG, self.long, 1 if MODEL_LONG else 0)):
+                for i in range(n):
+                    t0 = time.monotonic()
+                    pipe = ov_genai.WhisperPipeline(model, DEVICE, CACHE_DIR="/data/ov-cache")
+                    t1 = time.monotonic()
+                    for lang in LANGS:
+                        run(pipe, np.zeros(16000, dtype=np.float32), lang)
+                    log.info("pipeline %s (%s) on %s: load/compile %.1fs, warm-up %.1fs", i, os.path.basename(model), DEVICE, t1 - t0, time.monotonic() - t1)
+                    pool.put_nowait(pipe)
+
+        async def transcribe(self, pcm, lang):
+            if len(pcm) < 3200:
+                return ""
+            speech = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+            pool = self.long if (MODEL_LONG and len(speech) > (CTX_SEC - 0.3) * 16000) else self.short
+            pipe = await pool.get()
+            try:
+                return await asyncio.to_thread(run, pipe, speech, lang)
+            finally:
+                pool.put_nowait(pipe)
+
+    class Handler(AsyncEventHandler):
+        def __init__(self, info, engine, mode, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.info, self.engine, self.mode = info, engine, mode
+            self.conv = AudioChunkConverter(rate=16000, width=2, channels=1)
+            self.lang = None
+            self.vad = None
+            if mode != "plain":
+                from pysilero_vad import SileroVoiceActivityDetector
+                self.vad = SileroVoiceActivityDetector()
+                self.vad_bytes = self.vad.chunk_bytes()
+            self.reset()
+
+        def reset(self):
+            self.buf = bytearray()
+            self.pos = 0            # bytes already seen by the VAD
+            self.speech_ms = 0.0    # total speech heard
+            self.speech_end = 0     # byte offset after the last speech chunk
+            self.early = None       # (task, speech_end at launch, started)
+            self.t_first = None
+
+        def feed_vad(self):
+            n = self.vad_bytes
+            while len(self.buf) - self.pos >= n:
+                if self.vad.process_chunk(bytes(self.buf[self.pos:self.pos + n])) >= VAD_THRESHOLD:
+                    self.speech_ms += n / 32.0
+                    self.speech_end = self.pos + n
+                self.pos += n
+
+        def heard_speech(self):
+            return self.speech_ms >= VAD_MIN_SPEECH_MS
+
+        def maybe_early(self):
+            if not self.heard_speech() or (self.pos - self.speech_end) / 32.0 < EARLY_MS:
+                return
+            if self.early and self.early[1] == self.speech_end:
+                return
+            # speech stopped EARLY_MS ago and nothing was decoded for this end point yet
+            task = asyncio.create_task(self.engine.transcribe(bytes(self.buf[:self.pos]), self.lang))
+            self.early = (task, self.speech_end, time.monotonic())
+
+        async def handle_event(self, event: Event) -> bool:
+            if Describe.is_type(event.type):
+                await self.write_event(self.info.event())
+                return True
+            if Transcribe.is_type(event.type):
+                self.lang = Transcribe.from_event(event).language
+                return True
+            if AudioStart.is_type(event.type):
+                self.reset()
+                return True
+            if AudioChunk.is_type(event.type):
+                if self.t_first is None:
+                    self.t_first = time.monotonic()
+                self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
+                if self.vad:
+                    self.feed_vad()
+                    if self.mode == "early":
+                        self.maybe_early()
+                return True
+            if AudioStop.is_type(event.type):
+                t0 = time.monotonic()
+                how = "full"
+                if self.vad:
+                    self.feed_vad()
+                if self.vad and not self.heard_speech():
+                    text, how = "", "no-speech"
+                elif self.early and self.early[1] == self.speech_end:
+                    text, how = await self.early[0], "early"
+                else:
+                    text = await self.engine.transcribe(bytes(self.buf), self.lang)
+                await self.write_event(Transcript(text=text).event())
+                if STATS:  # timings only, never the transcript
+                    log.info("req mode=%s how=%s audio=%.2fs speech=%.2fs tail=%.2fs after_stop=%.0fms early_lead=%s", self.mode, how,
+                             len(self.buf) / 32000, self.speech_ms / 1000, (len(self.buf) - self.speech_end) / 32000 if self.vad else -1,
+                             (time.monotonic() - t0) * 1000, f"{(t0 - self.early[2]) * 1000:.0f}ms" if self.early else "-")
+                self.reset()
+                return False
+            return True
+
+    async def main():
+        listen = [x.split(":") for x in os.environ.get("OV_LISTEN", "10330:plain").split(",")]
+        engine = Engine()
+        engine.load()
+        name = os.path.basename(MODEL.rstrip("/"))
+        servers = []
+        for port, mode in listen:
+            info = Info(asr=[AsrProgram(
+                name="openvino-whisper", description=f"OpenVINO GenAI Whisper on {DEVICE} ({mode})",
+                attribution=Attribution(name="OpenVINO", url="https://github.com/openvinotoolkit/openvino.genai"),
+                installed=True, version=ov_genai.__version__,
+                models=[AsrModel(name=name, description=name, languages=LANGS, installed=True, version=None,
+                                 attribution=Attribution(name="OpenAI", url="https://github.com/openai/whisper"))])])
+            server = AsyncServer.from_uri(f"tcp://0.0.0.0:{port}")
+            servers.append(server.run(partial(Handler, info, engine, mode)))
+            log.info("listening on %s (mode %s)", port, mode)
+        await asyncio.gather(*servers)
+
+    asyncio.run(main())

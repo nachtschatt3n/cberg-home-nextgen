@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text, Parakeet v3 + Kroko)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper) for the Home Assistant Assist pipelines.
-> Version: `2026.12.05-f13-cleanup`
+> Version: `2026.12.05-f21`
 > Last Updated: `2026-12-05`
 > Owner: `Platform`
 
@@ -406,8 +406,107 @@ secret (never a Secret-held HA URL, see the gotchas in 15.3).
 - Mac mini MLX (step C) not run: host under memory pressure with Playwright runs active (ollama-agent thresholds);
   owner decision 2026-12-05: not retried.
 
+## 16) Appendix: F-21 Whisper speed review on the Arc (evaluation, 2026-12-05, interim)
+
+Stopped early on 2026-12-05 (owner). Not done: 6 s window in the real-time harness, a clean two-pipeline rerun, the
+long-audio fallback test, and an end-to-end rerun of the tail calibration from `ctx_build.py` (its model-surgery part
+reproduces the measured 10 s model byte for byte).
+
+**Verdict:** Whisper large-v3-turbo INT8 on the Arc reaches the latency targets with a 10 s encoder window plus an
+"encoded silence" tail and an early final pass (P50 / P95 / P99 after audio end 1 / 332 / 397 ms, 0 / 1,000 failures
+at concurrency 2). Recognition drops about 1.5 points (83.3 % overall, Cloud 81.0 %); German stays inside the
+3-point margin (84.2 %), plain commands miss it by one clip (91.2 %, limit 92.0). Pilot = owner decision. Full
+write-up: lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-21 speed review").
+
+### 16.1 Where the 0.9 s goes (stock 30 s model, 40 clips, GPU idle before each request)
+
+| Stage | Time |
+|---|---|
+| Bridge audio conversion | 1-2 ms |
+| Feature extraction (CPU) | 9 ms |
+| Encoder (Arc), fixed 30 s window | 827 ms (87 %) |
+| Decoder (about 9 tokens, 10-14 ms each) | about 120 ms |
+| Detokenise / sampling | 1 ms |
+
+- Encoder time by window: 30 s 820 ms, 20 s 502, 15 s 355, 10 s 230, 8 s 189, 6 s 145, 5 s 132.
+- Arc power state (all three nodes): `rps_max_freq_mhz` 1500 of `rps_RP0_freq_mhz` 2200, boost 2200, RC6 when idle.
+  A single request after a pause is boosted (the numbers above); back-to-back load runs at about 1250 MHz and the
+  30 s encoder takes about 1150 ms. CPU governor `powersave` / `balance_power`. Read with
+  `cat /sys/class/drm/card0/gt/gt0/rps_*_freq_mhz` from any pod on the node. Not changed (host setting).
+- The Arc on nuc14-02 is shared with Frigate. Test pods with 100-250m CPU requests slow down when CI runners fill
+  the node; a pilot needs a real CPU request.
+
+### 16.2 What works and what does not
+
+| Variant (390 clips, same scorer) | plain | DE | EN | all | P50 / P95 / P99 ms after audio end |
+|---|---|---|---|---|---|
+| 30 s window (F-13 baseline) | 95.0 | 85.7 | 84.0 | 84.9 | 880 / 954 / 995 |
+| 10 s window + tail, early final pass | 91.2 | 84.2 | 82.5 | 83.3 | 1 / 332 / 397 |
+| same, concurrency 2, 1,000 requests | 90.5 | 83.3 | 82.9 | 83.1 | 1 / 322 / 421 |
+| 10 s window + tail, no early pass | (same model) | | | | 322 / 359 / 388 |
+| 6 s window + tail (offline; real-time run not done) | 92.5 | 78.6 | 84.5 | 81.5 | not run |
+| 8 s window + tail (offline) | 90.0 | 83.2 | 82.5 | 82.8 | not run |
+| 10 s / 8 s / 6 s window without tail (offline) | 71.2 / 40.0 / 13.8 | 66.8 / 40.3 / 13.3 | 74.2 / 57.2 / 35.6 | 70.5 / 48.7 / 24.4 | not run |
+
+- **Short window alone breaks turbo** (repeats and invented text). The tail fixes it: the short encoder's output is
+  concatenated with the mean state of the original encoder at the remaining positions, so the decoder still sees
+  1500 positions ending in encoded padding. Calibration audio matters: tail from pure silence or synthetic noise
+  79 %, from public speech (FLEURS dev, DE + EN, 200 segments) 81.5 %, at 6 s. Separate DE / EN tails: no gain.
+- **Early final pass:** Silero VAD (`pysilero-vad`) in the bridge; 300 ms after speech ends the final pass starts,
+  the result is returned at audio-stop. A pass is discarded if speech resumes (63 of 1,398 requests).
+- **VAD gate:** less than 160 ms of speech returns an empty transcript without running the model. Silence, room
+  noise and music-only: 0 / 30 non-empty (F-13 without gate: 30 / 30).
+- **Burst** (two commands ending together, one pipeline): 2 / 344 / 434 ms with the early pass, 569 / 738 / 801 ms
+  without (F-13: 1749 / 2035 / 2155). Two pipelines on the one Arc did not help
+  (partial runs: concurrency 2 3 / 632 / 886 ms over 166 requests, burst with early pass 110 / 335 / 366 ms).
+- **No gain:** static input shapes (slower: 1022 vs 820 ms), f32 precision (about 1900 ms), LATENCY hint, queue
+  throttle, auto language, beam 2, `max_new_tokens`. INT4 / distilled decoders were not tried: the decoder is 12 %.
+- **From the last spoken word:** 1.00 s median (F-13 1.87 s, Cloud 0.57 s). The rest is HA's wait for silence
+  (default 0.7 s; "aggressive" 0.25 s). Not changed.
+
+### 16.3 Rebuild (evaluation only)
+
+The scripts are keys of the ConfigMap `wyoming-stt-ov` (`ov-whisper-configmap.yaml`), mounted at `/ov` in
+`wyoming-ov`; no workload runs them. The built model and the tail are on the PVC `data-wyoming-ov-0`
+(`/data/f21/whisper-large-v3-turbo-int8-w10`, `/data/f21/tail_fleurs.npy`).
+
+```bash
+# in a pod with the openvino image, one Arc slot and the PVC (the tail step downloads about 400 MB and needs ~4 min of GPU)
+python3 /ov/ctx_build.py /data/models/whisper-large-v3-turbo-int8-ov /data/f21/whisper-large-v3-turbo-int8-w10 10
+pip install --target /data/pylib pysilero-vad==3.4.1
+OV_MODEL=/data/f21/whisper-large-v3-turbo-int8-w10 OV_CTX_SEC=10 \
+OV_MODEL_LONG=/data/models/whisper-large-v3-turbo-int8-ov \
+OV_LISTEN=10360:plain,10361:vad,10362:early python3 /ov/server_fast.py
+```
+
+Gotchas:
+
+- Never run experiments with `kubectl exec` inside `wyoming-ov-0`: a second pipeline plus a CPU compile exceeded the
+  6 Gi limit and the pod was OOM-killed once on 2026-12-05. Use a separate pod with its own limit.
+- Compiled encoders are not freed reliably inside one Python process; a sweep over many variants needs a process
+  per variant or about 1 GiB of limit per variant.
+- Keep the encoder batch dimension dynamic; the static-shape encoder is about 25 % slower on the Arc.
+- GenAI reads the window from `preprocessor_config.json` (`chunk_length`, `n_samples`, `nb_max_frames`); the build
+  script patches it. Audio longer than the window must go to the 30 s model (`OV_MODEL_LONG`); that path is coded
+  but untested (no bench clip is longer than 4 s).
+- The bridge logs timings per request (`req mode=... after_stop=...ms`), never the transcript.
+
+### 16.4 Test resources
+
+| Resource | Status |
+|---|---|
+| `helmrelease-ov-lab.yaml` (`wyoming-ov-lab`, one Arc slot on nuc14-02, mounted the `wyoming-ov` PVC) | added and removed 2026-12-05 (F-21 only) |
+| `ov-whisper-configmap.yaml`: keys `ctx_build.py`, `server_fast.py` | added 2026-12-05, unused by any workload |
+| `wyoming-ov`, `stt-bench`, PVC `data-wyoming-ov-0` (now also `/data/f21`) | unchanged, owner decision (section 15.1) |
+
+For a pilot: pinned image with bridge, `wyoming`, `pysilero-vad` and the prepared models baked in; two replicas on
+different nodes with a PDB (one Arc slot and 3 GiB each, 5-6 GiB with the 30 s fallback loaded); CPU request about
+500m; alerts extended to the new pods; and the open items of section 13.9.
+
 ## Version History
 
+- `2026.12.05-f21`: section 16 (F-21 speed review: profile, short encoder window with silence tail, early final pass,
+  VAD gate; lab pod added and removed; `ctx_build.py` / `server_fast.py` kept in the test ConfigMap).
 - `2026.12.05-f13-cleanup`: F-13 closed (no pilot, no MLX retry); Qwen servers, Qwen scripts and the HA-token
   secret removed, six orphaned test PVCs (44 Gi) deleted; `wyoming-ov` + `stt-bench` kept for F-21.
 - `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing, 15.3 results and verdict; test
