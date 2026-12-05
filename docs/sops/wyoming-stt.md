@@ -1,7 +1,7 @@
-# SOP: Wyoming STT (local speech-to-text, Parakeet v3 + Kroko)
+# SOP: Wyoming STT (local speech-to-text: Parakeet v3, Kroko, Whisper Arc fast)
 
-> Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper) for the Home Assistant Assist pipelines.
-> Version: `2026.12.05-f21`
+> Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
+> Version: `2026.12.05-f21-final`
 > Last Updated: `2026-12-05`
 > Owner: `Platform`
 
@@ -14,6 +14,10 @@ server (`rhasspy/wyoming-whisper`, pinned tag + digest) with two sherpa-onnx eng
 
 - **`wyoming-parakeet`**: NVIDIA Parakeet TDT 0.6B **v3** (int8), batch decoding after the audio ends. Multilingual: it picks EN/DE from the audio itself.
 - **`wyoming-kroko`**: Kroko streaming zipformers (one model per language, `de` and `en`), decoding while the audio arrives.
+
+Since F-21 (2026-12-05) there is a third engine with different code: **`wyoming-ov`, "Whisper Arc fast"**, Whisper
+large-v3-turbo INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU behind our own Wyoming bridge. It is the only
+local engine that recognises about as well as Cloud. Everything about it is in section 16.
 
 F-13 (2026-12-05) tested larger models (closed, no pilot); only `wyoming-ov` (Whisper turbo INT8 on the Arc) remains,
 for the F-21 speed work: see section 15.
@@ -34,7 +38,7 @@ decision, see Example B (section 5).
 | Probes | startup = a real DE + EN transcription (`/scripts/warmup.py`), so a pod only turns Ready with both languages loaded; readiness/liveness = the image's Wyoming Describe/Info round trip (`python -m wyoming_faster_whisper.health_check`) |
 | Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
 | Metrics | **No `/metrics`** upstream. Alerts from kube-state-metrics: `wyoming-stt-alerts.yaml` |
-| Home Assistant | two Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310. Titles "Parakeet STT (eval)" / "Kroko STT (eval)". Not assigned to any pipeline. |
+| Home Assistant | three Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310, `stt.whisper_arc_fast` = Whisper Arc fast :10330 (`wyoming-ov`, section 16). Titles "Parakeet STT (eval)" / "Kroko STT (eval)" / "Whisper Arc fast". Not assigned to any pipeline. |
 | Logs | Parakeet/Kroko log **every transcript at INFO** (the F-13 test servers do not, section 15.1); (not only with `--debug`); they reach Elasticsearch like all pod logs |
 
 ## 3) Blueprints
@@ -42,7 +46,8 @@ decision, see Example B (section 5).
 - `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
 - F-13 test resources (OpenVINO Whisper `wyoming-ov`, its bridge scripts and prompts; Qwen removed): section 15.1.
 - `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
-- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml`.
+- `app/{helmrelease-ov,ov-whisper-configmap}.yaml` (`wyoming-ov`, "Whisper Arc fast"): section 16.
+- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (Parakeet, Kroko, `wyoming-ov-0`).
 
 Gotchas found while deploying:
 
@@ -70,7 +75,8 @@ backend/routing changes, push, then repeat Test 1 and the Parakeet rows of 13.2 
 ### Example B: switching an assistant (owner decision, not done)
 
 Not part of this SOP's automation. Per pipeline: Settings -> Voice assistants -> pipeline -> Speech-to-text. Keep Home
-Assistant Cloud configured as the fallback. Recommended order: one non-critical pipeline first, a week of real use, then
+Assistant Cloud configured as the fallback. The candidate for a pilot is "Whisper Arc fast" (section 16), not
+Parakeet or Kroko. Recommended order: one non-critical pipeline first, a week of real use, then
 the rest.
 
 ## 6) Verification Tests
@@ -145,7 +151,8 @@ kubectl -n home-automation get pod <pod> -o jsonpath='{.status.containerStatuses
 ## 9) Health Check
 
 ```bash
-kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko
+kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko wyoming-ov
+kubectl -n home-automation logs wyoming-ov-0 -c prepare | tail -1        # "verified: ... nothing downloaded"
 kubectl -n home-automation get pdb wyoming-parakeet                      # allowed disruptions 1
 kubectl -n home-automation get endpointslice -l kubernetes.io/service-name=wyoming-parakeet
 kubectl -n monitoring get prometheusrule wyoming-stt-alerts
@@ -160,10 +167,15 @@ kubectl -n monitoring get prometheusrule wyoming-stt-alerts
   the log pipeline (gate for Example B).
 - F-13: the HA-token secret `wyoming-stt-hass` was removed with the Qwen servers on 2026-12-05; the token was never
   set, so nothing to revoke (section 15.2).
-  The F-13 pods follow the same pod security (non-root, read-only root, caps dropped; the OpenVINO pod adds
-  supplemental group 44 for `/dev/dri/renderD128`, no privileged mode). Their init containers download from
-  PyPI/Hugging Face at first start without hash or revision pins (test only). A pilot must bake an image with
-  hashed requirements and pin Hugging Face `revision` SHAs (security review 2026-12-05).
+  `wyoming-ov` follows the same pod security (non-root, read-only root, caps dropped; it adds supplemental group 44
+  for `/dev/dri/renderD128`, no privileged mode). Since F-21 it downloads nothing at start: the init container
+  checks the packages and models on the PVC against sha256 pins in the ConfigMap, and the refill path uses hashed
+  requirements and pinned Hugging Face revisions (section 16.4). The app container mounts the PVC read-only and
+  keeps no compile cache, so nothing it does changes what the next start loads (security check 2026-12-05: no
+  critical finding; the PVC-write bypass of the start check and the unbounded audio buffer were fixed the same
+  day). Still open: code and models live on a PVC and in a ConfigMap, not in a baked image; the build-only
+  packages on the PVC are not pinned; no NetworkPolicy (below).
+- `wyoming-ov` never logs transcripts (timings only). Parakeet and Kroko still do (above).
 - No NetworkPolicy in `home-automation` (namespace posture): any pod can open a Wyoming session, but only gets the
   transcript of audio it sends itself.
 
@@ -352,10 +364,10 @@ Owner decision 2026-12-05: no pilot, no Mac MLX retry (step C dropped); F-13 is 
 | `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`) | Qwen prompt variants (10350-10355) | removed earlier the same day |
 | `eval-scripts-configmap.yaml` (`wyoming-stt-eval-scripts`) | Qwen init/launcher scripts (`fetch_hf.py`, `serve_quiet.py`) | removed 2026-12-05 (only Qwen used it) |
 | `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA token for name biasing; never set (empty), so no HA token exists to revoke | removed 2026-12-05 |
-| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo INT8 via OpenVINO GenAI on the nuc14-02 Arc (pod `wyoming-ov-0`, 1 i915 slot), minimal Wyoming bridge, 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16/primeline/NPU controllers removed earlier | **kept**: used by L-stt-speed / F-21 (Whisper speed-up on the Arc) |
-| `ov-whisper-configmap.yaml` (`wyoming-stt-ov`) | OpenVINO bridge scripts | **kept** (wyoming-ov) |
-| `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts (Music Assistant artists/playlists, HA names snapshot), mounted by `wyoming-ov` | **kept** (wyoming-ov) |
-| `helmrelease-bench.yaml` (`stt-bench`) | benchmark client | **kept** (F-21) |
+| `helmrelease-ov.yaml` (`wyoming-ov`) | F-13: Whisper large-v3-turbo INT8 via OpenVINO GenAI on the nuc14-02 Arc, minimal Wyoming bridge with four prompt-variant ports (10330-10333) | **rebuilt 2026-12-05 (F-21)** as the candidate engine "Whisper Arc fast", one port 10330 (section 16) |
+| `ov-whisper-configmap.yaml` (`wyoming-stt-ov`) | OpenVINO bridge scripts | F-13 scripts (`fetch.py`, `convert.py`, `server.py`) replaced by the F-21 set (section 16.4) |
+| `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts (Music Assistant artists/playlists, HA names snapshot) | removed 2026-12-05 with the F-13 bridge (prompts gained +/- 1 point) |
+| `helmrelease-bench.yaml` (`stt-bench`) | benchmark client | **kept** (idle, 50m CPU): needed again for a pilot check; owner decision |
 
 PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod mounting it, Longhorn volume
 `detached`, no VolumeAttachment; models only): `data-wyoming-qwen-p-0` (8 Gi),
@@ -364,12 +376,10 @@ PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod 
 orphaned it: `data-wyoming-qwen-0` (8 Gi, PV and Longhorn volume gone with it). Total freed: 44 Gi. Still present:
 `data-wyoming-ov-0` (6 Gi, in use by `wyoming-ov`).
 
-When F-21 is done, `wyoming-ov`, its two config files, `stt-bench` and `data-wyoming-ov-0` go the same way (or
-become a pilot with alerts, section 15.3 options).
+F-21 is done: `wyoming-ov` and `data-wyoming-ov-0` stay as the candidate engine (section 16), with alerts
+(`wyoming-stt-alerts.yaml` now matches `wyoming-(parakeet|kroko|ov)-<ordinal>`).
 
-No alerts by design: `wyoming-stt-alerts.yaml` matches only `wyoming-(parakeet|kroko)`; extend it only for a pilot.
-
-Transcripts: `wyoming-ov` does not log transcripts (the OpenVINO bridge never logs them). Parakeet and Kroko still
+Transcripts: `wyoming-ov` does not log transcripts (the bridge logs timings only). Parakeet and Kroko still
 log them at INFO (open, section 10).
 
 ### 15.2 HA name biasing (historical)
@@ -406,17 +416,15 @@ secret (never a Secret-held HA URL, see the gotchas in 15.3).
 - Mac mini MLX (step C) not run: host under memory pressure with Playwright runs active (ollama-agent thresholds);
   owner decision 2026-12-05: not retried.
 
-## 16) Appendix: F-21 Whisper speed review on the Arc (evaluation, 2026-12-05, interim)
-
-Stopped early on 2026-12-05 (owner). Not done: 6 s window in the real-time harness, a clean two-pipeline rerun, the
-long-audio fallback test, and an end-to-end rerun of the tail calibration from `ctx_build.py` (its model-surgery part
-reproduces the measured 10 s model byte for byte).
+## 16) Appendix: F-21 Whisper speed review on the Arc and the candidate engine "Whisper Arc fast" (2026-12-05)
 
 **Verdict:** Whisper large-v3-turbo INT8 on the Arc reaches the latency targets with a 10 s encoder window plus an
-"encoded silence" tail and an early final pass (P50 / P95 / P99 after audio end 1 / 332 / 397 ms, 0 / 1,000 failures
-at concurrency 2). Recognition drops about 1.5 points (83.3 % overall, Cloud 81.0 %); German stays inside the
-3-point margin (84.2 %), plain commands miss it by one clip (91.2 %, limit 92.0). Pilot = owner decision. Full
-write-up: lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-21 speed review").
+"encoded silence" tail and an early final pass: P50 / P95 / P99 after audio end 1 / 255 / 402 ms on the deployed
+engine, 0 / 1,000 failures at concurrency 2. Recognition drops about 1.3 points
+(83.6 % overall, Cloud 81.0 %); German stays inside the 3-point margin (84.7 %), plain commands miss it by one clip
+(91.2 %, limit 92.0). The configuration runs as `wyoming-ov` and is registered in Home Assistant as "Whisper Arc
+fast" (`stt.whisper_arc_fast`), **assigned to no pipeline**. Pilot = owner decision. Full write-up: lane report
+(techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-21 speed review").
 
 ### 16.1 Where the 0.9 s goes (stock 30 s model, 40 clips, GPU idle before each request)
 
@@ -433,18 +441,20 @@ write-up: lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F
   A single request after a pause is boosted (the numbers above); back-to-back load runs at about 1250 MHz and the
   30 s encoder takes about 1150 ms. CPU governor `powersave` / `balance_power`. Read with
   `cat /sys/class/drm/card0/gt/gt0/rps_*_freq_mhz` from any pod on the node. Not changed (host setting).
-- The Arc on nuc14-02 is shared with Frigate. Test pods with 100-250m CPU requests slow down when CI runners fill
-  the node; a pilot needs a real CPU request.
+- The Arc on nuc14-02 is shared with Frigate. The same configuration measured under daytime CI load and in the
+  evening gave 1 / 332 / 397 and 1 / 352 / 401 ms.
 
 ### 16.2 What works and what does not
 
 | Variant (390 clips, same scorer) | plain | DE | EN | all | P50 / P95 / P99 ms after audio end |
 |---|---|---|---|---|---|
 | 30 s window (F-13 baseline) | 95.0 | 85.7 | 84.0 | 84.9 | 880 / 954 / 995 |
-| 10 s window + tail, early final pass | 91.2 | 84.2 | 82.5 | 83.3 | 1 / 332 / 397 |
-| same, concurrency 2, 1,000 requests | 90.5 | 83.3 | 82.9 | 83.1 | 1 / 322 / 421 |
 | 10 s window + tail, no early pass | (same model) | | | | 322 / 359 / 388 |
-| 6 s window + tail (offline; real-time run not done) | 92.5 | 78.6 | 84.5 | 81.5 | not run |
+| 10 s window + tail, early pass at 300 ms | 91.2 | 84.2 | 82.5 | 83.3 | 1 / 352 / 401 |
+| **10 s window + tail, early pass at 200 ms (deployed)** | 91.2 | 84.7 | 82.5 | 83.6 | 1 / 255 / 402 (lab pod 1 / 273 / 396) |
+| 10 s window + tail, early pass at 100 ms | 91.2 | 84.7 | 82.5 | 83.6 | 1 / 180 / 386 |
+| 10 s window + tail, beam 2 (offline) | 91.2 | 83.7 | 83.0 | 83.3 | about 60 ms slower |
+| 6 s window + tail, early pass at 300 ms | 92.5 | 78.6 | 84.5 | 81.5 | 1 / 212 / 248 (239 / 280 / 290 without early pass) |
 | 8 s window + tail (offline) | 90.0 | 83.2 | 82.5 | 82.8 | not run |
 | 10 s / 8 s / 6 s window without tail (offline) | 71.2 / 40.0 / 13.8 | 66.8 / 40.3 / 13.3 | 74.2 / 57.2 / 35.6 | 70.5 / 48.7 / 24.4 | not run |
 
@@ -452,59 +462,123 @@ write-up: lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F
   concatenated with the mean state of the original encoder at the remaining positions, so the decoder still sees
   1500 positions ending in encoded padding. Calibration audio matters: tail from pure silence or synthetic noise
   79 %, from public speech (FLEURS dev, DE + EN, 200 segments) 81.5 %, at 6 s. Separate DE / EN tails: no gain.
-- **Early final pass:** Silero VAD (`pysilero-vad`) in the bridge; 300 ms after speech ends the final pass starts,
-  the result is returned at audio-stop. A pass is discarded if speech resumes (63 of 1,398 requests).
+- **6 s window:** fastest, but German is 5 points outside the margin. Not used.
+- **Early final pass:** Silero VAD (`pysilero-vad`) in the bridge; `OV_EARLY_MS` after speech ends the final pass
+  starts, the result is returned at audio-stop. A pass is discarded if speech resumes (24 of 390 requests at 200 ms,
+  34 at 100 ms). Early passes run only while the audio fits the short window: on the 30 s model discarded passes
+  queued up (9.8 s instead of 3.4 s after audio end on 31-36 s clips with many pauses).
 - **VAD gate:** less than 160 ms of speech returns an empty transcript without running the model. Silence, room
-  noise and music-only: 0 / 30 non-empty (F-13 without gate: 30 / 30).
-- **Burst** (two commands ending together, one pipeline): 2 / 344 / 434 ms with the early pass, 569 / 738 / 801 ms
-  without (F-13: 1749 / 2035 / 2155). Two pipelines on the one Arc did not help
-  (partial runs: concurrency 2 3 / 632 / 886 ms over 166 requests, burst with early pass 110 / 335 / 366 ms).
+  noise and music-only: 0 / 30 non-empty on the deployed engine (F-13 without gate: 30 / 30).
+- **Concurrency and burst, deployed engine:** concurrency 2 1 / 374 / 525 ms over 1,000 requests; two commands ending
+  together 3 / 360 / 463 ms (F-13: 1749 / 2035 / 2155).
+- **Two pipelines on the one Arc are worse:** concurrency 2 7 / 474 / 657 ms, burst 164 / 391 / 472 ms (one pipeline:
+  1 / 322 / 421 and 2 / 344 / 434). Keep `OV_POOL=1`; more instances belong on other nodes, for failover.
+- **Long audio** (44 clips of 5-36 s built from bench commands): the 10 s model is clean up to 9.5 s; above 9.7 s
+  the 30 s model takes over and gives the stock server's transcripts word for word, about 1.3 s after audio end.
+  The 30 s model itself drops whole sentences on 14-20 s of back-to-back commands (5 of 10 clips, same on the stock
+  server). HA ends a command after 15 s.
 - **No gain:** static input shapes (slower: 1022 vs 820 ms), f32 precision (about 1900 ms), LATENCY hint, queue
   throttle, auto language, beam 2, `max_new_tokens`. INT4 / distilled decoders were not tried: the decoder is 12 %.
-- **From the last spoken word:** 1.00 s median (F-13 1.87 s, Cloud 0.57 s). The rest is HA's wait for silence
-  (default 0.7 s; "aggressive" 0.25 s). Not changed.
+- **From the last spoken word:** 0.98 s median (F-13 1.87 s, Cloud 0.57 s). The rest is HA's wait for silence
+  (default 0.7 s; "aggressive" 0.25 s). With clips cut 0.25 s after the last word: 0.63 s with the early pass at 200 ms (360 / 428 / 465 ms after audio end: the pass no longer starts before audio end), 0.55 s at 100 ms (285 / 373 / 397 ms). Not changed in HA.
 
-### 16.3 Rebuild (evaluation only)
+### 16.3 Tail calibration is not bit-reproducible
 
-The scripts are keys of the ConfigMap `wyoming-stt-ov` (`ov-whisper-configmap.yaml`), mounted at `/ov` in
-`wyoming-ov`; no workload runs them. The built model and the tail are on the PVC `data-wyoming-ov-0`
-(`/data/f21/whisper-large-v3-turbo-int8-w10`, `/data/f21/tail_fleurs.npy`).
+`ctx_build.py` was rerun end to end twice. The tails differ from the measured one by 0.04 % and 0.13 % (mean,
+relative) and from each other by 0.14 %: the calibration runs the encoder on the GPU. The rebuilt model scores the
+same in every slice (388 of 390 identical transcripts). The model surgery is byte-reproducible from a given tail,
+so `tail_fleurs.npy` (sha256 `c2c3aa56...`, on the PVC under `/data/f21/` and with the lane's raw results) is what
+makes the measured build reproducible.
+
+### 16.4 Operating the candidate (`wyoming-ov`, "Whisper Arc fast")
+
+| Item | Value |
+|---|---|
+| Workload | StatefulSet `wyoming-ov` (pod `wyoming-ov-0`, PVC `data-wyoming-ov-0`, 1 replica, nuc14-02, one `gpu.intel.com/i915` slot; requests 250m / 4.5 GiB, limit 8Gi: 4.5 GiB in use while serving, 5.4 GiB peak while compiling at start) |
+| Endpoint | `wyoming-ov.home-automation.svc.cluster.local:10330` (ClusterIP, Wyoming) |
+| Image | `openvino/ubuntu24_runtime:2026.5.0` pinned by digest (OpenVINO GenAI 2026.5, Arc compute runtime) |
+| Code and pins | ConfigMap `wyoming-stt-ov`: `server_fast.py` (bridge), `prepare.py`, `pins.json`, `requirements.txt`, `ctx_build.py`, `health.py`. Reloader restarts the pod when it changes |
+| Home Assistant | Wyoming entry "Whisper Arc fast" (`stt.whisper_arc_fast`), assigned to no pipeline |
+| Probes | startup: port open (it opens only after both models are compiled and warmed up); readiness / liveness: Wyoming Describe/Info round trip (`health.py`) |
+| Alerts | `wyoming-stt-alerts.yaml` covers `wyoming-ov-0` (not ready, crash loop, restarted) |
+| CPU | 250m requested (cluster CPU requests are at 90-94 %); up to 1.9 cores while transcribing |
+| Logs | one line of timings per request (`req mode=early how=early model=short ... after_stop=1ms`), never the transcript |
+
+**Start-up, no downloads.** The `prepare` init container hashes the two runtime packages (`wyoming` 1.12.0,
+`pysilero-vad` 3.4.1), the 19 files of the stock model (`OpenVINO/whisper-large-v3-turbo-int8-ov` at revision
+`b568445d`) and the short-window build (encoder, its config, the tail) and compares them with `pins.json`. Any
+difference fails the pod with the list of files; nothing is fetched. The other files of the short-window model
+must be links to the pinned stock files. The server runs with `HF_HUB_OFFLINE=1`.
+
+**The app cannot change what the next start loads.** It mounts the PVC read-only; the OpenVINO compile cache and
+Python bytecode live in `/tmp` (`OV_CACHE_DIR`, `PYTHONPYCACHEPREFIX`), so both models are compiled at every start
+(ready about 55 s after the pod is created). The checker runs as `python3 -I` and imports nothing from the PVC.
+Not covered: the build-only packages next to the two runtime packages in `/data/pylib` are not pinned (only the
+init container can write there), and there is no NetworkPolicy in the namespace (section 10).
+
+**Settings** (HelmRelease env): `OV_EARLY_MS` (delay of the early final pass after the server's own end of speech),
+`OV_VAD_MIN_SPEECH_MS` (gate: less speech than this returns an empty transcript), `OV_CTX_SEC` /
+`OV_LONG_AFTER_SEC` (audio longer than window minus 0.3 s goes to the 30 s model), `OV_POOL` (pipelines of the short
+model; a second one on the same Arc did not help), `OV_MAX_AUDIO_SEC` (audio beyond 120 s is ignored),
+`OV_NAME` (the name HA gives the STT entity).
+
+**Empty or damaged PVC** (pod stuck in `Init:Error`, log lists missing files):
+
+1. Set `OV_PREPARE: build` on the `prepare` init container, commit, push. It installs the hashed requirements,
+   downloads the stock model at the pinned revision, downloads FLEURS dev (DE + EN, about 400 MB, pinned revision)
+   and calibrates the tail on the Arc, then builds the 10 s model (3.5 min in the test of 2026-12-05).
+2. The rebuilt model is not bit-identical (section 16.3), so the init container still ends with an error, by
+   design, and prints the new checksums (`kubectl logs wyoming-ov-0 -c prepare`). Put them into `pins.json`, set
+   `OV_PREPARE` back to `verify`, commit, push. The pod starts once the pins match.
+3. To get the measured build back bit for bit instead, restore `tail_fleurs.npy` (sha256 `c2c3aa56...`, kept with
+   the lane's raw results) to `/data/f21/` before step 1: the model surgery itself is byte-reproducible.
+
+**Leftover:** `/data/ov-cache` on the PVC (old compile cache, more than 2 GiB) is no longer read. Delete it from a
+pod that mounts the PVC read-write when convenient (the app container cannot).
+
+**Bumping anything** (image, GenAI, model revision, packages): change the pin, rebuild in a lab pod, rerun the
+390-clip pass and the 1,000-request run before the candidate is updated. A new GenAI version may change how the
+window is read from `preprocessor_config.json`.
+
+### 16.5 Lab work (evaluation only)
+
+Experiments never run inside `wyoming-ov-0`. Use a lab pod: `helmrelease-ov-lab.yaml` from git history (commit
+`ee271bced`): same image, one Arc slot on nuc14-02, the `wyoming-ov` PVC, 12 Gi limit, `sleep infinity`; copy scripts
+in with `kubectl cp`, run with `kubectl exec`, remove it afterwards.
 
 ```bash
-# in a pod with the openvino image, one Arc slot and the PVC (the tail step downloads about 400 MB and needs ~4 min of GPU)
-python3 /ov/ctx_build.py /data/models/whisper-large-v3-turbo-int8-ov /data/f21/whisper-large-v3-turbo-int8-w10 10
-pip install --target /data/pylib pysilero-vad==3.4.1
-OV_MODEL=/data/f21/whisper-large-v3-turbo-int8-w10 OV_CTX_SEC=10 \
-OV_MODEL_LONG=/data/models/whisper-large-v3-turbo-int8-ov \
-OV_LISTEN=10360:plain,10361:vad,10362:early python3 /ov/server_fast.py
+# another window (models for comparison go to the lab pod's emptyDir, the tail is reused from /data/f21)
+python3 /lab/ctx_build.py /data/models/whisper-large-v3-turbo-int8-ov /lab/models/t6f 6
+# a bridge with several variants on separate ports (mode[@early_ms])
+OV_MODEL=/data/f21/whisper-large-v3-turbo-int8-w10 OV_CTX_SEC=10 OV_MODEL_LONG=/data/models/whisper-large-v3-turbo-int8-ov \
+OV_CACHE_DIR=/lab/cache OV_LISTEN=10360:plain,10361:vad,10362:early@300,10363:early@200 python3 /lab/server_fast.py
 ```
 
 Gotchas:
 
-- Never run experiments with `kubectl exec` inside `wyoming-ov-0`: a second pipeline plus a CPU compile exceeded the
-  6 Gi limit and the pod was OOM-killed once on 2026-12-05. Use a separate pod with its own limit.
+- A second pipeline plus a CPU compile inside `wyoming-ov-0` exceeded its 6 Gi limit once (OOM kill, 2026-12-05).
 - Compiled encoders are not freed reliably inside one Python process; a sweep over many variants needs a process
   per variant or about 1 GiB of limit per variant.
 - Keep the encoder batch dimension dynamic; the static-shape encoder is about 25 % slower on the Arc.
 - GenAI reads the window from `preprocessor_config.json` (`chunk_length`, `n_samples`, `nb_max_frames`); the build
-  script patches it. Audio longer than the window must go to the 30 s model (`OV_MODEL_LONG`); that path is coded
-  but untested (no bench clip is longer than 4 s).
-- The bridge logs timings per request (`req mode=... after_stop=...ms`), never the transcript.
+  script patches it.
+- Measure one thing at a time: the Arc is one GPU, and a compile or a second client shows up in P95 / P99.
+- Home Assistant names the STT entity after the Wyoming program name (`OV_NAME`).
 
-### 16.4 Test resources
+### 16.6 Before a pilot (owner decisions, lane report)
 
-| Resource | Status |
-|---|---|
-| `helmrelease-ov-lab.yaml` (`wyoming-ov-lab`, one Arc slot on nuc14-02, mounted the `wyoming-ov` PVC) | added and removed 2026-12-05 (F-21 only) |
-| `ov-whisper-configmap.yaml`: keys `ctx_build.py`, `server_fast.py` | added 2026-12-05, unused by any workload |
-| `wyoming-ov`, `stt-bench`, PVC `data-wyoming-ov-0` (now also `/data/f21`) | unchanged, owner decision (section 15.1) |
-
-For a pilot: pinned image with bridge, `wyoming`, `pysilero-vad` and the prepared models baked in; two replicas on
-different nodes with a PDB (one Arc slot and 3 GiB each, 5-6 GiB with the 30 s fallback loaded); CPU request about
-500m; alerts extended to the new pods; and the open items of section 13.9.
+Switch one Show's pipelines to "Whisper Arc fast" in HA (Example B); Cloud stays the way back. Open: "Stop" as an
+alternative to "stopp" in HA's German sentences (brings plain commands inside the margin), HA's "aggressive"
+finished-speaking setting, a baked image instead of PVC + pins, a second replica on another node, a CPU request of
+about 500m if the pilot shows slow-downs under CI load, and the open items of section 13.9 (real recordings,
+fallback design).
 
 ## Version History
 
+- `2026.12.05-f21-final`: F-21 finished. `wyoming-ov` is the candidate engine "Whisper Arc fast" (10 s window + tail, early
+  pass at 200 ms, VAD gate, 30 s fallback; checksum-verified start without downloads, read-only PVC, alerts), registered
+  in HA as `stt.whisper_arc_fast`, unassigned. Section 16 rewritten (final results, operating, rebuild, lab work);
+  F-13 bridge and prompt secret removed.
 - `2026.12.05-f21`: section 16 (F-21 speed review: profile, short encoder window with silence tail, early final pass,
   VAD gate; lab pod added and removed; `ctx_build.py` / `server_fast.py` kept in the test ConfigMap).
 - `2026.12.05-f13-cleanup`: F-13 closed (no pilot, no MLX retry); Qwen servers, Qwen scripts and the HA-token
