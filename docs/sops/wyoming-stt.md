@@ -360,8 +360,9 @@ Owner decision 2026-12-05: no pilot, no Mac MLX retry (step C dropped); F-13 is 
 PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod mounting it, Longhorn volume
 `detached`, no VolumeAttachment; models only): `data-wyoming-qwen-p-0` (8 Gi),
 `data-wyoming-ov-wyoming-ov-{int8,fp16,npu}-0` (6 Gi each), `data-wyoming-ov-wyoming-ov-de-0` (10 Gi) = 36 Gi
-(the 46 Gi stated earlier was a miscount). Still present after the Qwen removal: `data-wyoming-qwen-0` (8 Gi,
-orphaned by this cleanup, delete with owner approval) and `data-wyoming-ov-0` (6 Gi, in use by `wyoming-ov`).
+(the 46 Gi stated earlier was a miscount). Also deleted 2026-12-05 with owner approval, after the Qwen removal
+orphaned it: `data-wyoming-qwen-0` (8 Gi, PV and Longhorn volume gone with it). Total freed: 44 Gi. Still present:
+`data-wyoming-ov-0` (6 Gi, in use by `wyoming-ov`).
 
 When F-21 is done, `wyoming-ov`, its two config files, `stt-bench` and `data-wyoming-ov-0` go the same way (or
 become a pilot with alerts, section 15.3 options).
@@ -408,7 +409,7 @@ secret (never a Secret-held HA URL, see the gotchas in 15.3).
 ## Version History
 
 - `2026.12.05-f13-cleanup`: F-13 closed (no pilot, no MLX retry); Qwen servers, Qwen scripts and the HA-token
-  secret removed, five orphaned test PVCs (36 Gi) deleted; `wyoming-ov` + `stt-bench` kept for F-21.
+  secret removed, six orphaned test PVCs (44 Gi) deleted; `wyoming-ov` + `stt-bench` kept for F-21.
 - `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing, 15.3 results and verdict; test
   controllers FP16/primeline/NPU and the Qwen prompt release removed after their passes).
 - `2026.12.05`: initial SOP (evaluation deployment, gotchas, failover design, benchmark results).
