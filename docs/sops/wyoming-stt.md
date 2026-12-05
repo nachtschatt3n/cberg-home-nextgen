@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text, Parakeet v3 + Kroko)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper) for the Home Assistant Assist pipelines.
-> Version: `2026.12.05`
+> Version: `2026.12.05-f13`
 > Last Updated: `2026-12-05`
 > Owner: `Platform`
 
@@ -14,6 +14,8 @@ server (`rhasspy/wyoming-whisper`, pinned tag + digest) with two sherpa-onnx eng
 
 - **`wyoming-parakeet`**: NVIDIA Parakeet TDT 0.6B **v3** (int8), batch decoding after the audio ends. Multilingual: it picks EN/DE from the audio itself.
 - **`wyoming-kroko`**: Kroko streaming zipformers (one model per language, `de` and `en`), decoding while the audio arrives.
+
+F-13 (2026-12-05) adds test-only larger-model servers (`wyoming-qwen`, `wyoming-ov`): see section 15.
 
 It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in bursts since 2026-12-03
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
@@ -32,11 +34,12 @@ decision, see Example B (section 5).
 | Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
 | Metrics | **No `/metrics`** upstream. Alerts from kube-state-metrics: `wyoming-stt-alerts.yaml` |
 | Home Assistant | two Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310. Titles "Parakeet STT (eval)" / "Kroko STT (eval)". Not assigned to any pipeline. |
-| Logs | the server logs **every transcript at INFO** (not only with `--debug`); they reach Elasticsearch like all pod logs |
+| Logs | Parakeet/Kroko log **every transcript at INFO** (the F-13 test servers do not, section 15.1); (not only with `--debug`); they reach Elasticsearch like all pod logs |
 
 ## 3) Blueprints
 
 - `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
+- F-13 test resources (Qwen3-ASR, OpenVINO Whisper, prompts, HA-token secret): section 15.1.
 - `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
 - Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml`.
 
@@ -154,6 +157,12 @@ kubectl -n monitoring get prometheusrule wyoming-stt-alerts
 - **Transcripts are logged at INFO** and reach Elasticsearch. Before any pipeline is switched, decide with the owner
   between a log-level override for the `wyoming_faster_whisper.dispatch_handler` logger and dropping those lines in
   the log pipeline (gate for Example B).
+- F-13: `wyoming-stt-hass` holds (once the owner sets it) an HA **administrator** token, mounted as a file into
+  `wyoming-qwen` `q06s-h`/`q17s-h` only, never logged; revoke it in HA when those servers are removed (section 15.2).
+  The F-13 pods follow the same pod security (non-root, read-only root, caps dropped; the OpenVINO pod adds
+  supplemental group 44 for `/dev/dri/renderD128`, no privileged mode). Their init containers download from
+  PyPI/Hugging Face at first start without hash or revision pins (test only). A pilot must bake an image with
+  hashed requirements and pin Hugging Face `revision` SHAs (security review 2026-12-05).
 - No NetworkPolicy in `home-automation` (namespace posture): any pod can open a Wyoming session, but only gets the
   transcript of audio it sends itself.
 
@@ -328,18 +337,21 @@ All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive 
 
 ## 15) Appendix: F-13 larger models (evaluation, 2026-12-05)
 
-Results: section 15.3; full write-up in the lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-13 results").
+**Verdict:** no engine meets both the accuracy and the latency targets; no pilot under the agreed rule (owner
+decision on the options in the lane report). Results: section 15.3; full write-up in the lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-13 results").
 
 ### 15.1 Test resources (all EVALUATION ONLY, none in any Assist pipeline)
 
 | Resource (`app/`) | What | Remove after F-13 |
 |---|---|---|
-| `helmrelease-qwen.yaml` (`wyoming-qwen`, nuc14-03 by scheduling) | Qwen3-ASR 0.6B / 1.7B int4 ONNX, same image: 10320 0.6B batch, 10321 0.6B streaming + `--vad-clip`, 10322 1.7B batch, 10323 1.7B streaming, 10324 / 10325 0.6B / 1.7B streaming + HA name biasing | yes |
-| `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`, nuc14-01) | Qwen streaming with `--initial-prompt` variants (10350-10355) | yes |
-| `helmrelease-ov.yaml` (`wyoming-ov`: `-int8`, `-fp16`, `-de` on nuc14-02 Arc, `-npu` on nuc14-01 NPU) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`), four prompt-variant ports each | yes |
+| `helmrelease-qwen.yaml` (`wyoming-qwen`, nuc14-03 by scheduling) | Qwen3-ASR 0.6B / 1.7B int4 ONNX, same image: 10321 0.6B streaming + `--vad-clip`, 10323 1.7B streaming (batch servers 10320/10322 removed after their passes), 10324 / 10325 0.6B / 1.7B streaming + HA name biasing | yes |
+| `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`) | Qwen prompt variants (10350-10355) | removed 2026-12-05 after its passes (PVC `data-wyoming-qwen-p-0` left) |
+| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`). Now only `wyoming-ov-wyoming-ov-int8` (nuc14-02 Arc, 1 i915 slot): 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16 (10334-10337), primeline (10342-10345) and NPU (10338-10341, nuc14-01) removed after their passes; PVCs left | yes |
 | `eval-scripts-configmap.yaml`, `ov-whisper-configmap.yaml` | init/launcher scripts (`serve_quiet.py` keeps transcripts out of the logs) | yes |
 | `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts: Music Assistant top artists/playlists, offline snapshot of HA names | yes |
 | `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA admin token for name biasing (empty by default) | with the Qwen releases, unless a pilot uses biasing |
+
+No alerts by design: `wyoming-stt-alerts.yaml` matches only `wyoming-(parakeet|kroko)`; extend it only for a pilot.
 
 Removal: drop the files from `app/kustomization.yaml` and the repo, push; then delete the PVCs the StatefulSets
 leave behind (`data-wyoming-qwen-0`, `data-wyoming-qwen-p-0`, `data-wyoming-ov-wyoming-ov-{int8,fp16,de,npu}-0`)
@@ -399,5 +411,6 @@ in HA when the Qwen test releases are removed.
 
 ## Version History
 
-- `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing).
+- `2026.12.05-f13`: section 15 (F-13 test resources, HA token for name biasing, 15.3 results and verdict; test
+  controllers FP16/primeline/NPU and the Qwen prompt release removed after their passes).
 - `2026.12.05`: initial SOP (evaluation deployment, gotchas, failover design, benchmark results).

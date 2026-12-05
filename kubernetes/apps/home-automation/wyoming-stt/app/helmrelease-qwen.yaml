@@ -3,8 +3,9 @@
 # cluster CPU with the same wyoming-faster-whisper image as Parakeet/Kroko.
 # One pod, one server per variant on its own port, benchmarked one at a time
 # from stt-bench:
-#   10320 q06b  0.6B batch           10321 q06s  0.6B --qwen3-asr-streaming --vad-clip
-#   10322 q17b  1.7B batch           10323 q17s  1.7B --qwen3-asr-streaming --vad-clip
+#   10321 q06s  0.6B --qwen3-asr-streaming --vad-clip
+#   10323 q17s  1.7B --qwen3-asr-streaming --vad-clip
+#   (batch servers q06b :10320 / q17b :10322 removed 2026-12-05 after their passes)
 #   10324 q06s-h / 10325 q17s-h: streaming + HA name biasing (--hass-token from
 #   the SOPS secret wyoming-stt-hass; empty until the owner sets it = no biasing)
 # Not registered in any Assist pipeline. Transcripts are NOT logged
@@ -82,11 +83,12 @@ spec:
               capabilities:
                 drop: ["ALL"]
         containers:
-          q06b:
+          q06s:
             image: *image
             command: &cmd ["/usr/src/.venv/bin/python3", "/eval-scripts/serve_quiet.py"]
+            args: ["--qwen3-asr-streaming", "--vad-clip"]
             env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10320
+              WYO_WHISPER_URI: tcp://0.0.0.0:10321
               WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
               WYO_WHISPER_STT_LIBRARY: qwen3-asr
               WYO_WHISPER_DATA_DIR: /data
@@ -125,48 +127,6 @@ spec:
               limits:
                 memory: 3Gi
             securityContext: *sc
-          q06s:
-            image: *image
-            command: *cmd
-            args: ["--qwen3-asr-streaming", "--vad-clip"]
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10321
-              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
-              WYO_WHISPER_STT_LIBRARY: qwen3-asr
-              WYO_WHISPER_DATA_DIR: /data
-              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
-              WYO_WHISPER_CPU_THREADS: "8"
-              STT_WARMUP_LANGS: de,en
-              HF_HOME: /tmp/hf
-              HF_HUB_OFFLINE: "1"
-              HOME: /tmp
-              PYTHONPATH: /usr/src
-            probes: *probes
-            resources: *res06
-            securityContext: *sc
-          q17b:
-            image: *image
-            command: *cmd
-            env:
-              WYO_WHISPER_URI: tcp://0.0.0.0:10322
-              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
-              WYO_WHISPER_STT_LIBRARY: qwen3-asr
-              WYO_WHISPER_DATA_DIR: /data
-              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
-              WYO_WHISPER_CPU_THREADS: "8"
-              STT_WARMUP_LANGS: de,en
-              HF_HOME: /tmp/hf
-              HF_HUB_OFFLINE: "1"
-              HOME: /tmp
-              PYTHONPATH: /usr/src
-            probes: *probes
-            resources: &res17
-              requests:
-                cpu: 250m
-                memory: 3Gi
-              limits:
-                memory: 5Gi
-            securityContext: *sc
           q17s:
             image: *image
             command: *cmd
@@ -184,7 +144,12 @@ spec:
               HOME: /tmp
               PYTHONPATH: /usr/src
             probes: *probes
-            resources: *res17
+            resources: &res17
+              requests:
+                cpu: 250m
+                memory: 3Gi
+              limits:
+                memory: 5Gi
             securityContext: *sc
           q06s-h:
             image: *image
@@ -237,12 +202,8 @@ spec:
         controller: wyoming-qwen
         type: ClusterIP
         ports:
-          q06b:
-            port: 10320
           q06s:
             port: 10321
-          q17b:
-            port: 10322
           q17s:
             port: 10323
           q06s-h:
@@ -257,11 +218,17 @@ spec:
           - path: /scripts
             readOnly: true
       hass:
+        # Only the two biasing servers see the (admin) token.
         type: secret
         name: wyoming-stt-hass
-        globalMounts:
-          - path: /hass
-            readOnly: true
+        advancedMounts:
+          wyoming-qwen:
+            q06s-h:
+              - path: /hass
+                readOnly: true
+            q17s-h:
+              - path: /hass
+                readOnly: true
       eval-scripts:
         type: configMap
         name: wyoming-stt-eval-scripts
