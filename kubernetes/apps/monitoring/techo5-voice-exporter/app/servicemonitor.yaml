@@ -1,0 +1,17 @@
+---
+# job label = service name: techo5-voice-exporter. 30s because VoiceSatelliteStuck
+# keys on a 2-minute threshold.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: techo5-voice-exporter
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: techo5-voice-exporter
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
