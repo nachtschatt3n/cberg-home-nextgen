@@ -1,0 +1,216 @@
+---
+# EVALUATION ONLY (F-13, 2026-12-05): Qwen3-ASR (speech LLM, int4 ONNX) on the
+# cluster CPU with the same wyoming-faster-whisper image as Parakeet/Kroko.
+# One pod, one server per variant on its own port, benchmarked one at a time
+# from stt-bench:
+#   10320 q06b  0.6B batch           10321 q06s  0.6B --qwen3-asr-streaming --vad-clip
+#   10322 q17b  1.7B batch           10323 q17s  1.7B --qwen3-asr-streaming --vad-clip
+# Not registered in any Assist pipeline. Transcripts are NOT logged
+# (serve_quiet.py). ClusterIP only (unencrypted microphone audio).
+# Remove after F-13: docs/sops/wyoming-stt.md, "F-13 test resources".
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: wyoming-qwen
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      wyoming-qwen:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+            - name: data
+              accessMode: ReadWriteOnce
+              size: 8Gi
+              storageClass: longhorn
+              globalMounts:
+                - path: /data
+        initContainers:
+          fetch-models:
+            image: &image
+              repository: rhasspy/wyoming-whisper
+              tag: 3.10.1@sha256:58aa3cd23339e8afec8c5b0107c0a1b540ed7497b4c86e64a694d1482ec02074
+            command: ["/usr/src/.venv/bin/python3", "/eval-scripts/fetch_hf.py"]
+            env:
+              HF_MODELS: rhasspy/qwen3-asr-0.6b-onnx-int4-merged,craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext: &sc
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+        containers:
+          q06b:
+            image: *image
+            command: &cmd ["/usr/src/.venv/bin/python3", "/eval-scripts/serve_quiet.py"]
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10320
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: &probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["/usr/src/.venv/bin/python3", "/scripts/warmup.py"]
+                  periodSeconds: 10
+                  timeoutSeconds: 60
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["/usr/src/.venv/bin/python3", "-m", "wyoming_faster_whisper.health_check"]
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources: &res06
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 3Gi
+            securityContext: *sc
+          q06s:
+            image: *image
+            command: *cmd
+            args: ["--qwen3-asr-streaming", "--vad-clip"]
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10321
+              WYO_WHISPER_MODEL: rhasspy/qwen3-asr-0.6b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: *probes
+            resources: *res06
+            securityContext: *sc
+          q17b:
+            image: *image
+            command: *cmd
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10322
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: *probes
+            resources: &res17
+              requests:
+                cpu: 250m
+                memory: 3Gi
+              limits:
+                memory: 5Gi
+            securityContext: *sc
+          q17s:
+            image: *image
+            command: *cmd
+            args: ["--qwen3-asr-streaming", "--vad-clip"]
+            env:
+              WYO_WHISPER_URI: tcp://0.0.0.0:10323
+              WYO_WHISPER_MODEL: craigandrews/qwen3-asr-1.7b-onnx-int4-merged
+              WYO_WHISPER_STT_LIBRARY: qwen3-asr
+              WYO_WHISPER_DATA_DIR: /data
+              WYO_WHISPER_LOCAL_FILES_ONLY: "true"
+              WYO_WHISPER_CPU_THREADS: "8"
+              STT_WARMUP_LANGS: de,en
+              HF_HOME: /tmp/hf
+              HF_HUB_OFFLINE: "1"
+              HOME: /tmp
+              PYTHONPATH: /usr/src
+            probes: *probes
+            resources: *res17
+            securityContext: *sc
+    service:
+      app:
+        controller: wyoming-qwen
+        type: ClusterIP
+        ports:
+          q06b:
+            port: 10320
+          q06s:
+            port: 10321
+          q17b:
+            port: 10322
+          q17s:
+            port: 10323
+    persistence:
+      scripts:
+        type: configMap
+        name: wyoming-stt-scripts
+        globalMounts:
+          - path: /scripts
+            readOnly: true
+      eval-scripts:
+        type: configMap
+        name: wyoming-stt-eval-scripts
+        globalMounts:
+          - path: /eval-scripts
+            readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp

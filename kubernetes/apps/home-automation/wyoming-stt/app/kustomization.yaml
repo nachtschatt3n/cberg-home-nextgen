@@ -7,3 +7,6 @@ resources:
   - ./pdb.yaml
   - ./helmrelease-kroko.yaml
   - ./helmrelease-bench.yaml
+  # F-13 evaluation only (remove after F-13, see docs/sops/wyoming-stt.md)
+  - ./eval-scripts-configmap.yaml
+  - ./helmrelease-qwen.yaml
