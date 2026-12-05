@@ -66,8 +66,8 @@ rollback_class: git-revert              # one commit per leg, reverted alone; al
 backup_gate: "n/a - none of the three members holds durable state (--save \"\" --appendonly no, no volume; measured 2026-12-05). The only state that matters is re-derivable: BullMQ jobs are drained first (gate), Sure's cron schedule is re-registered by the worker restart, Nextcloud sessions are an accepted sign-out."
 finding_refs: [F-6c40830f, F-c637a09a, F-2e326f86, F-3fcdca7b]   # F-6c40830f = AR-029 newest-tag image row; F-c637a09a / F-2e326f86 / F-3fcdca7b = the per-consumer version findings (immich-redis / sure-redis / nextcloud-redis), reviewer-verified 2026-12-05
 security_ref: F-6c40830f                # detail lives in the DB only (docs/sops/vulnerability-disclosure.md). Coverage reports security_driven: false for this group; 8.12.1 is a patch with one TLS fix, not a security release.
-status: draft
-review: null
+status: vetted
+review: ready-for-go@2026-12-05
 window: null                            # nightly (03:30 unattended) is acceptable: SD-11 accepts the Nextcloud sign-out; the drain gates simply WAIT if a queue is busy
 sops_refs:
   - docs/sops/application-update.md

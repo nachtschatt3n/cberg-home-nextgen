@@ -28,8 +28,8 @@ security_ref: F-4a274126              # image CVE detail lives in the findings D
 capability_change: false              # same server source, same env contract, same port; no new route, exposure or permission on our side
 rollback_class: git-revert
 finding_refs: [F-4a274126, F-6a783050]  # open findings for this component (reviewer-verified against the DB 2026-12-05); the earlier F-8217b62a was filed against v1.6.51 and is resolved
-review: null
-status: draft
+review: ready-for-go@2026-12-05
+status: vetted
 window: null
 premises:
   - id: dashcast-live-image
