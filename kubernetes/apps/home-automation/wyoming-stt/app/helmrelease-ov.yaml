@@ -154,8 +154,8 @@ spec:
             resources:
               requests:
                 cpu: 250m
-                # 4.5 GiB in use when serving (3 GiB of it GPU buffers); compiling both models at start peaks at 5.4 GiB
-                memory: 4500Mi
+                # 4.6 GiB in use when serving (3 GiB of it GPU buffers); compiling both models at start peaks at 5.4 GiB
+                memory: 4800Mi
                 gpu.intel.com/i915: 1
               limits:
                 memory: 8Gi

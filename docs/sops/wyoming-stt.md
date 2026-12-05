@@ -19,8 +19,8 @@ Since F-21 (2026-12-05) there is a third engine with different code: **`wyoming-
 large-v3-turbo INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU behind our own Wyoming bridge. It is the only
 local engine that recognises about as well as Cloud. Everything about it is in section 16.
 
-F-13 (2026-12-05) tested larger models (closed, no pilot); only `wyoming-ov` (Whisper turbo INT8 on the Arc) remains,
-for the F-21 speed work: see section 15.
+F-13 (2026-12-05) tested larger models (closed, no pilot; section 15). Its Whisper-on-Arc server was the starting
+point for F-21 and is now the candidate engine of section 16.
 
 It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in bursts since 2026-12-03
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
@@ -32,19 +32,19 @@ decision, see Example B (section 5).
 
 | Item | Value |
 |---|---|
-| Namespace / workloads | `home-automation` / StatefulSets `wyoming-parakeet` (2 replicas, required anti-affinity, PDB `minAvailable: 1`) and `wyoming-kroko` (1 replica) |
-| Endpoints (ClusterIP only) | `wyoming-parakeet.home-automation.svc.cluster.local:10300`, `wyoming-kroko.home-automation.svc.cluster.local:10310` (Wyoming, unencrypted microphone audio: never expose) |
+| Namespace / workloads | `home-automation` / StatefulSets `wyoming-parakeet` (2 replicas, required anti-affinity, PDB `minAvailable: 1`), `wyoming-kroko` (1 replica) and `wyoming-ov` (1 replica, nuc14-02 Arc; section 16.4) |
+| Endpoints (ClusterIP only) | `wyoming-parakeet.home-automation.svc.cluster.local:10300`, `wyoming-kroko.home-automation.svc.cluster.local:10310`, `wyoming-ov.home-automation.svc.cluster.local:10330` (Wyoming, unencrypted microphone audio: never expose) |
 | Model cache | per-pod Longhorn PVC (`volumeClaimTemplates`, `data-<pod>`), filled once by the `fetch-models` init container from the sherpa-onnx GitHub release; the server runs `--local-files-only`, so a restart needs no internet |
 | Probes | startup = a real DE + EN transcription (`/scripts/warmup.py`), so a pod only turns Ready with both languages loaded; readiness/liveness = the image's Wyoming Describe/Info round trip (`python -m wyoming_faster_whisper.health_check`) |
 | Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
 | Metrics | **No `/metrics`** upstream. Alerts from kube-state-metrics: `wyoming-stt-alerts.yaml` |
 | Home Assistant | three Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310, `stt.whisper_arc_fast` = Whisper Arc fast :10330 (`wyoming-ov`, section 16). Titles "Parakeet STT (eval)" / "Kroko STT (eval)" / "Whisper Arc fast". Not assigned to any pipeline. |
-| Logs | Parakeet/Kroko log **every transcript at INFO** (the F-13 test servers do not, section 15.1); (not only with `--debug`); they reach Elasticsearch like all pod logs |
+| Logs | Parakeet/Kroko log **every transcript at INFO**, not only with `--debug` (`wyoming-ov` logs timings only, section 16.4); they reach Elasticsearch like all pod logs |
 
 ## 3) Blueprints
 
 - `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
-- F-13 test resources (OpenVINO Whisper `wyoming-ov`, its bridge scripts and prompts; Qwen removed): section 15.1.
+- Removed F-13 test resources (Qwen servers, the F-13 Whisper bridge and its prompts): section 15.1 (historical).
 - `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
 - `app/{helmrelease-ov,ov-whisper-configmap}.yaml` (`wyoming-ov`, "Whisper Arc fast"): section 16.
 - Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (Parakeet, Kroko, `wyoming-ov-0`).
@@ -84,7 +84,7 @@ the rest.
 ### Test 1: rollout and a real transcription
 
 ```bash
-kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko   # 2/2 and 1/1
+kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko wyoming-ov   # 2/2, 1/1 and 1/1
 kubectl -n home-automation get pods -o wide | grep wyoming           # parakeet replicas on different nodes
 kubectl -n home-automation exec wyoming-parakeet-0 -- /usr/src/.venv/bin/python3 -m wyoming_faster_whisper.health_check
 ```
@@ -124,18 +124,19 @@ Expected from the design (table above): (1) the requests in flight on that pod f
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Pod never Ready, startup probe failing | model download blocked (empty PVC) or a language model failed to load in `warmup.py` | `kubectl -n home-automation logs <pod> -c fetch-models`, then `-c t8` / `-c t4` |
+| Pod never Ready, startup probe failing | model download blocked (empty PVC) or a language model failed to load in `warmup.py` | `kubectl -n home-automation logs <pod> -c fetch-models`, then `-c app` (Parakeet) / `-c t4` (Kroko) |
 | `--stt-library sherpa` fails at start (`sherpa_session.cfg`) | image older than 3.10.1 | pin >= 3.10.1 (gotcha 1) |
 | English transcribed by Parakeet v2 | `WYO_WHISPER_MODEL` unpinned (`auto`) | pin `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (gotcha 2) |
 | `ModuleNotFoundError: wyoming_faster_whisper` in probes/init | missing `PYTHONPATH=/usr/src` | gotcha 3 |
 | HA voice request stalls ~40-50 s | node lost, pod still in the Service endpoints | Test 2 table; nothing to fix server-side |
+| `wyoming-ov-0` stuck in `Init:Error` | a file on the PVC does not match `pins.json`, or the PVC is empty | `kubectl -n home-automation logs wyoming-ov-0 -c prepare` lists the files; section 16.4 |
 
 ## 8) Diagnose Examples
 
 ### Diagnose Example 1: WyomingSttPodNotReady
 
 ```bash
-kubectl -n home-automation get pods -o wide | grep -E 'wyoming-(parakeet|kroko)'
+kubectl -n home-automation get pods -o wide | grep -E 'wyoming-(parakeet|kroko|ov)'
 kubectl -n home-automation describe pod <pod>
 kubectl -n home-automation logs <pod> --all-containers --tail=100
 ```
@@ -146,7 +147,8 @@ kubectl -n home-automation logs <pod> --all-containers --tail=100
 kubectl -n home-automation get pod <pod> -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}'
 ```
 
-`OOMKilled`: raise the memory limit (Parakeet RSS is 1.3-1.4 GiB). Anything else: read the previous log (`--previous`).
+`OOMKilled`: raise the memory limit (Parakeet RSS is 1.3-1.4 GiB; `wyoming-ov` uses 4.6 GiB when serving and peaks at
+5.4 GiB while compiling at start, limit 8Gi). Anything else: read the previous log (`--previous`).
 
 ## 9) Health Check
 
@@ -184,7 +186,7 @@ kubectl -n monitoring get prometheusrule wyoming-stt-alerts
 - Assistants: switch the pipeline STT back to Home Assistant Cloud in the HA UI (no cluster change).
 - Image/config: `git revert <commit>`; the HelmRelease upgrade remediation rolls back.
 - Remove entirely: take `./wyoming-stt/ks.yaml` out of `kubernetes/apps/home-automation/kustomization.yaml`, delete
-  the two HA Wyoming entries, drop `wyoming-stt-alerts.yaml` (`docs/sops/app-decommission.md`; PVCs per
+  the three HA Wyoming entries, drop `wyoming-stt-alerts.yaml` (`docs/sops/app-decommission.md`; PVCs per
   `docs/sops/storage-safety.md`).
 
 ## 12) References
@@ -419,8 +421,8 @@ secret (never a Secret-held HA URL, see the gotchas in 15.3).
 ## 16) Appendix: F-21 Whisper speed review on the Arc and the candidate engine "Whisper Arc fast" (2026-12-05)
 
 **Verdict:** Whisper large-v3-turbo INT8 on the Arc reaches the latency targets with a 10 s encoder window plus an
-"encoded silence" tail and an early final pass: P50 / P95 / P99 after audio end 1 / 255 / 402 ms on the deployed
-engine, 0 / 1,000 failures at concurrency 2. Recognition drops about 1.3 points
+"encoded silence" tail and an early final pass: on the deployed engine P50 / P95 / P99 after audio end are
+1 / 255 / 402 ms over the 390 clips and 1 / 374 / 525 ms at concurrency 2 (1,000 requests, 0 failures). Recognition drops about 1.3 points
 (83.6 % overall, Cloud 81.0 %); German stays inside the 3-point margin (84.7 %), plain commands miss it by one clip
 (91.2 %, limit 92.0). The configuration runs as `wyoming-ov` and is registered in Home Assistant as "Whisper Arc
 fast" (`stt.whisper_arc_fast`), **assigned to no pipeline**. Pilot = owner decision. Full write-up: lane report
@@ -436,13 +438,13 @@ fast" (`stt.whisper_arc_fast`), **assigned to no pipeline**. Pilot = owner decis
 | Decoder (about 9 tokens, 10-14 ms each) | about 120 ms |
 | Detokenise / sampling | 1 ms |
 
-- Encoder time by window: 30 s 820 ms, 20 s 502, 15 s 355, 10 s 230, 8 s 189, 6 s 145, 5 s 132.
+- Encoder time by window (separate sweep, hence 820 not 827 ms): 30 s 820 ms, 20 s 502, 15 s 355, 10 s 230, 8 s 189, 6 s 145, 5 s 132.
 - Arc power state (all three nodes): `rps_max_freq_mhz` 1500 of `rps_RP0_freq_mhz` 2200, boost 2200, RC6 when idle.
   A single request after a pause is boosted (the numbers above); back-to-back load runs at about 1250 MHz and the
   30 s encoder takes about 1150 ms. CPU governor `powersave` / `balance_power`. Read with
   `cat /sys/class/drm/card0/gt/gt0/rps_*_freq_mhz` from any pod on the node. Not changed (host setting).
-- The Arc on nuc14-02 is shared with Frigate. The same configuration measured under daytime CI load and in the
-  evening gave 1 / 332 / 397 and 1 / 352 / 401 ms.
+- The Arc on nuc14-02 is shared with Frigate. The 300 ms early-pass variant measured under daytime CI load and in
+  the evening gave 1 / 332 / 397 and 1 / 352 / 401 ms.
 
 ### 16.2 What works and what does not
 
@@ -471,8 +473,9 @@ fast" (`stt.whisper_arc_fast`), **assigned to no pipeline**. Pilot = owner decis
   noise and music-only: 0 / 30 non-empty on the deployed engine (F-13 without gate: 30 / 30).
 - **Concurrency and burst, deployed engine:** concurrency 2 1 / 374 / 525 ms over 1,000 requests; two commands ending
   together 3 / 360 / 463 ms (F-13: 1749 / 2035 / 2155).
-- **Two pipelines on the one Arc are worse:** concurrency 2 7 / 474 / 657 ms, burst 164 / 391 / 472 ms (one pipeline:
-  1 / 322 / 421 and 2 / 344 / 434). Keep `OV_POOL=1`; more instances belong on other nodes, for failover.
+- **Two pipelines on the one Arc are worse:** concurrency 2 7 / 474 / 657 ms, burst 164 / 391 / 472 ms (one pipeline
+  in the same lab pod, early pass at 300 ms: 1 / 322 / 421 and 2 / 344 / 434). Keep `OV_POOL=1`; more instances
+  belong on other nodes, for failover.
 - **Long audio** (44 clips of 5-36 s built from bench commands): the 10 s model is clean up to 9.5 s; above 9.7 s
   the 30 s model takes over and gives the stock server's transcripts word for word, about 1.3 s after audio end.
   The 30 s model itself drops whole sentences on 14-20 s of back-to-back commands (5 of 10 clips, same on the stock
@@ -494,7 +497,7 @@ makes the measured build reproducible.
 
 | Item | Value |
 |---|---|
-| Workload | StatefulSet `wyoming-ov` (pod `wyoming-ov-0`, PVC `data-wyoming-ov-0`, 1 replica, nuc14-02, one `gpu.intel.com/i915` slot; requests 250m / 4.5 GiB, limit 8Gi: 4.5 GiB in use while serving, 5.4 GiB peak while compiling at start) |
+| Workload | StatefulSet `wyoming-ov` (pod `wyoming-ov-0`, PVC `data-wyoming-ov-0`, 1 replica, nuc14-02, one `gpu.intel.com/i915` slot; requests 250m / 4800Mi, limit 8Gi: 4.6 GiB in use while serving, 5.4 GiB peak while compiling at start) |
 | Endpoint | `wyoming-ov.home-automation.svc.cluster.local:10330` (ClusterIP, Wyoming) |
 | Image | `openvino/ubuntu24_runtime:2026.5.0` pinned by digest (OpenVINO GenAI 2026.5, Arc compute runtime) |
 | Code and pins | ConfigMap `wyoming-stt-ov`: `server_fast.py` (bridge), `prepare.py`, `pins.json`, `requirements.txt`, `ctx_build.py`, `health.py`. Reloader restarts the pod when it changes |
@@ -510,13 +513,15 @@ makes the measured build reproducible.
 difference fails the pod with the list of files; nothing is fetched. The other files of the short-window model
 must be links to the pinned stock files. The server runs with `HF_HUB_OFFLINE=1`.
 
-**The app cannot change what the next start loads.** It mounts the PVC read-only; the OpenVINO compile cache and
-Python bytecode live in `/tmp` (`OV_CACHE_DIR`, `PYTHONPYCACHEPREFIX`), so both models are compiled at every start
-(ready about 55 s after the pod is created). The checker runs as `python3 -I` and imports nothing from the PVC.
+**The app cannot change what the next start loads.** It mounts the PVC read-only, keeps no OpenVINO compile cache
+(`OV_CACHE_DIR` unset) and writes Python bytecode only to `/tmp` (`PYTHONPYCACHEPREFIX`), so both models are
+compiled at every start (ready about 50 s after the pod is created). The checker runs as `python3 -I` and imports nothing from the PVC.
 Not covered: the build-only packages next to the two runtime packages in `/data/pylib` are not pinned (only the
 init container can write there), and there is no NetworkPolicy in the namespace (section 10).
 
-**Settings** (HelmRelease env): `OV_EARLY_MS` (delay of the early final pass after the server's own end of speech),
+**Settings** (env of the `app` container; `OV_LONG_AFTER_SEC` and `OV_MAX_AUDIO_SEC` are script defaults, not set in
+the HelmRelease): `OV_MODEL` / `OV_MODEL_LONG` (the 10 s build and the stock model), `OV_DEVICE`, `OV_LISTEN`
+(`port:mode[@early_ms]`), `OV_EARLY_MS` (delay of the early final pass after the server's own end of speech),
 `OV_VAD_MIN_SPEECH_MS` (gate: less speech than this returns an empty transcript), `OV_CTX_SEC` /
 `OV_LONG_AFTER_SEC` (audio longer than window minus 0.3 s goes to the 30 s model), `OV_POOL` (pipelines of the short
 model; a second one on the same Arc did not help), `OV_MAX_AUDIO_SEC` (audio beyond 120 s is ignored),
@@ -556,7 +561,7 @@ OV_CACHE_DIR=/lab/cache OV_LISTEN=10360:plain,10361:vad,10362:early@300,10363:ea
 
 Gotchas:
 
-- A second pipeline plus a CPU compile inside `wyoming-ov-0` exceeded its 6 Gi limit once (OOM kill, 2026-12-05).
+- A second pipeline plus a CPU compile inside `wyoming-ov-0` exceeded its limit (then 6 Gi) once (OOM kill, 2026-12-05).
 - Compiled encoders are not freed reliably inside one Python process; a sweep over many variants needs a process
   per variant or about 1 GiB of limit per variant.
 - Keep the encoder batch dimension dynamic; the static-shape encoder is about 25 % slower on the Arc.
