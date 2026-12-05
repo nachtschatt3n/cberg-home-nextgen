@@ -169,7 +169,10 @@ spec:
             description: "The arag-scrape metrics endpoint on {{ $labels.instance }} has been unreachable for more than 15 minutes. The menubar app may have been quit or the Mac may be offline."
 
         - alert: AragScrapeStale
-          expr: time() - arag_scrape_last_success_timestamp_seconds > 46800
+          # 1296000s = 15d = the 14-day on-demand cadence (since 2026-12-05)
+          # plus 1d margin. AragScrapeCycleOverdue (due + 1d) is the earlier
+          # signal for a missed cycle; this is the backstop.
+          expr: time() - arag_scrape_last_success_timestamp_seconds > 1296000
           for: 10m
           labels:
             severity: warning
@@ -177,7 +180,7 @@ spec:
             component: arag-scrape
           annotations:
             summary: "ARAG scrape has not succeeded recently"
-            description: "The last successful ARAG scrape on {{ $labels.instance }} was {{ $value | humanizeDuration }} ago. Expected cycle is every 6 hours; this exceeds ~2 missed cycles."
+            description: "The last successful ARAG scrape on {{ $labels.instance }} was {{ $value | humanizeDuration }} ago. Expected cycle is every 14 days (on-demand mode); this exceeds one cycle plus 1 day margin."
 
         - alert: AragScrapeFailing
           # increase() extrapolates to the range boundaries, so a genuine
@@ -185,7 +188,10 @@ spec:
           # evaluates to ~3.01. Comparing against 3.5 keeps that single-cycle
           # case silent while 2+ cycles of best-effort failures (~4.01+) or
           # best-effort churn combined with a core-step failure still fire.
-          # AragScrapeStale (13h) remains the real down-signal.
+          # AragScrapeCycleOverdue (due + 1d) and AragScrapeStale (15d)
+          # remain the real down-signals. In on-demand mode a cycle runs only
+          # every 14 days (retried after 6h on failure), so this mostly sees
+          # repeated failures within one cycle and its retries.
           expr: increase(arag_scrape_errors_total[6h]) > 3.5
           for: 10m
           labels:
@@ -200,7 +206,8 @@ spec:
         # build, which exports arag_scrape_emulator_process_up (qemu alive,
         # regardless of adb) next to arag_scrape_emulator_up (adb has a usable
         # device), and relaunches a dead emulator itself (idle watchdog, every
-        # 15 min). Motivation: on 2026-10-03 the qemu process exited at 01:54Z
+        # 15 min -- LEGACY always-on mode only, off since 2026-12-05, see
+        # below). Motivation: on 2026-10-03 the qemu process exited at 01:54Z
         # and 07:23Z under host load ~150-280 (parallel Playwright runs) and
         # stayed dead until the next 6h cycle cold-booted it.
         #   Down         = DEAD (no process, or no adb device) and auto-restart
@@ -221,8 +228,22 @@ spec:
         # user_stopped series, so nothing is removed). AragScrapeEmulator-
         # UserStoppedLong (7h > the 6h cycle) keeps the exclusion from
         # blinding us if the scheduled restart never happens.
+        # The idle watchdog and 6h-cycle text above describes the LEGACY
+        # always-on mode only. Since 2026-12-05 the live config is ON-DEMAND
+        # mode (manageEmulator=false, emulatorOnDemand=true): the watchdog is
+        # off, a cycle runs every 14 days (retry after 6h on failure), boots
+        # the emulator, and always stops it afterwards. Between cycles the
+        # emulator is down BY DESIGN and the app exports
+        # arag_scrape_emulator_on_demand_idle == 1 (0 only while a cycle holds
+        # the emulator). Down and UserStoppedLong exclude that state with a
+        # further `unless`, again backward-compatible (no idle series on an
+        # older build, so nothing is removed). In on-demand mode Down therefore
+        # only fires when the emulator dies or fails to come up DURING a
+        # cycle. No absent(on_demand_idle) inertness guard: if an older build
+        # without the series came back, the exclusion just disappears and Down
+        # fires loudly between cycles, so the failure mode is noisy, not blind.
         - alert: AragScrapeEmulatorDown
-          expr: (arag_scrape_emulator_up == 0 unless on(instance, job) arag_scrape_emulator_process_up == 1) unless on(instance, job) arag_scrape_emulator_user_stopped == 1
+          expr: ((arag_scrape_emulator_up == 0 unless on(instance, job) arag_scrape_emulator_process_up == 1) unless on(instance, job) arag_scrape_emulator_user_stopped == 1) unless on(instance, job) arag_scrape_emulator_on_demand_idle == 1
           for: 30m
           labels:
             severity: warning
@@ -233,15 +254,15 @@ spec:
             description: >-
               The Android emulator backing the arag-scrape pipeline on
               {{ $labels.instance }} has been DEAD (no qemu process, or no adb
-              device) for more than 30 minutes, and the app's auto-restart
-              (attempted every 15 min while idle) did not bring it back. Scrapes
-              cannot run without it. A deliberate stop (clean exit,
-              arag_scrape_emulator_user_stopped == 1) is excluded; see
-              AragScrapeEmulatorUserStoppedLong for that case. Check
-              data/logs/emulator.log on the Mac mini.
+              device) for more than 30 minutes while it was expected to run
+              (during an on-demand cycle, or in legacy always-on mode where the
+              15-min idle auto-restart did not bring it back). Scrapes cannot
+              run without it. A deliberate stop (arag_scrape_emulator_user_stopped
+              == 1) and on-demand idle (arag_scrape_emulator_on_demand_idle == 1)
+              are excluded. Check data/logs/emulator.log on the Mac mini.
 
         - alert: AragScrapeEmulatorUserStoppedLong
-          expr: arag_scrape_emulator_user_stopped == 1
+          expr: arag_scrape_emulator_user_stopped == 1 unless on(instance, job) arag_scrape_emulator_on_demand_idle == 1
           for: 7h
           labels:
             severity: warning
@@ -252,9 +273,63 @@ spec:
             description: >-
               The Android emulator on {{ $labels.instance }} was deliberately
               stopped (clean exit) more than 7 hours ago, but the scheduled
-              6h sync cycle should have restarted it and reset
-              arag_scrape_emulator_user_stopped to 0. Check the AragScrape
-              menubar app and its sync timer on the Mac mini.
+              6h sync cycle (legacy always-on mode) should have restarted it and
+              reset arag_scrape_emulator_user_stopped to 0. On-demand idle is
+              excluded. Check the AragScrape menubar app and its sync timer on
+              the Mac mini.
+
+        - alert: AragScrapeCycleOverdue
+          # Equivalent to `next_due > 0 and time() - next_due > 86400`, with
+          # the operands swapped so $value is the overdue duration rather than
+          # the raw due timestamp. next_due is 0 when scheduling is off.
+          expr: time() - arag_scrape_cycle_next_due_timestamp_seconds > 86400 and arag_scrape_cycle_next_due_timestamp_seconds > 0
+          for: 10m
+          labels:
+            severity: warning
+            category: macos
+            component: arag-scrape
+          annotations:
+            summary: "ARAG on-demand sync cycle is overdue"
+            description: >-
+              The scheduled on-demand ARAG cycle on {{ $labels.instance }} has
+              been due for {{ $value | humanizeDuration }} without succeeding
+              (threshold 1 day). Likely causes: the cycle keeps failing (it
+              retries every 6h), the memory guard is skipping it (see
+              AragScrapeMemoryGuardBlocking), or the menubar app is not running
+              (see AragScrapeDown). Fires well before AragScrapeStale (15d).
+
+        - alert: AragScrapeEmulatorLeftRunning
+          expr: arag_scrape_emulator_process_up == 1 and on(instance, job) arag_scrape_emulator_on_demand_idle == 1
+          for: 2h
+          labels:
+            severity: warning
+            category: macos
+            component: arag-scrape
+          annotations:
+            summary: "ARAG emulator left running outside an on-demand cycle"
+            description: >-
+              The Android emulator on {{ $labels.instance }} has been running for
+              more than 2h while no on-demand cycle holds it (a post-cycle stop
+              failed, or it was started by hand and forgotten). It costs ~3 GB
+              RAM on the shared Mac mini. Stop it with
+              `adb -s emulator-5558 emu kill` or the menubar "Stop emulator".
+
+        - alert: AragScrapeMemoryGuardBlocking
+          expr: arag_scrape_memory_guard_blocked == 1
+          for: 24h
+          labels:
+            severity: warning
+            category: macos
+            component: arag-scrape
+          annotations:
+            summary: "ARAG cycle blocked by the memory guard for over 24h"
+            description: >-
+              The last due ARAG cycle on {{ $labels.instance }} has been skipped
+              for memory pressure / low available memory for more than a day (it
+              re-checks hourly). Check what else holds memory on the shared Mac
+              mini (arag_scrape_memory_available_bytes,
+              arag_scrape_memory_pressure_level). Never stop Ollama or other
+              workloads in response to this alert.
 
         - alert: AragScrapeEmulatorUnresponsive
           expr: arag_scrape_emulator_up == 0 and on(instance, job) arag_scrape_emulator_process_up == 1
@@ -307,17 +382,18 @@ spec:
         # arag_scrape_last_push_success_timestamp_seconds advances ONLY when the
         # `push` step itself exits 0. It is persisted to disk and monotonic.
         - alert: AragPushStale
-          # 46800s = 13h, matching AragScrapeStale, i.e. ~2 missed cycles.
-          # Measured from the last 29 real cycle gaps in sync_runs: mean 6.00h,
-          # max 6.53h, p95 6.33h — so 13h clears the worst observed gap with
-          # margin.
+          # 1296000s = 15d, matching AragScrapeStale: since 2026-12-05 the
+          # pipeline runs ON DEMAND every 14 days (retry after 6h on failure),
+          # so 15d ≈ one missed 14-day cycle plus 1d margin. (Historical: under
+          # the legacy 6h cadence this was 46800s = 13h, sized from 29 real
+          # cycle gaps: mean 6.00h, max 6.53h, p95 6.33h.)
           # NO `> 0` guard, deliberately: the gauge is persisted to disk and
           # monotonic, so it never resets on restart (unlike the in-memory
           # bank_refresh_* timestamps above, which DO need the guard). A gauge
           # sitting at 0 means "push has never succeeded", which is a real
           # outage and must fire. Do not add the guard and do not raise the
           # threshold to silence a never-succeeded push.
-          expr: time() - arag_scrape_last_push_success_timestamp_seconds > 46800
+          expr: time() - arag_scrape_last_push_success_timestamp_seconds > 1296000
           for: 10m
           labels:
             severity: warning
@@ -332,7 +408,7 @@ spec:
               0, so this reads as decades; that is the outage signal itself, not
               a broken rule{{ else }}has not successfully PUSHED to the web app
               for {{ $value | humanizeDuration }}{{ end }}
-              (threshold 13h ≈ 2 missed 6h cycles). This tracks the PUSH leg
+              (threshold 15 d ≈ one missed 14-day cycle). This tracks the PUSH leg
               specifically: AragScrapeStale tracks the SCRAPE and stays green
               while the push is dead, because the sync_runs row it reads is
               written by the normalise step before push runs. Scraped data is

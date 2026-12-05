@@ -10,6 +10,14 @@ guard AragScrapeEmulatorUserStoppedLong:
   - user_stopped=1 for 8h                      -> UserStoppedLong fires
   - user_stopped=1 for 6h                      -> UserStoppedLong not yet
 
+On-demand mode (2026-12-05: emulator down by design between 14-day cycles):
+  - up=0, process_up=0, user_stopped=0, on_demand_idle=1 for 60m -> Down must NOT fire
+  - same with on_demand_idle=0 (cycle holds it)                  -> Down MUST fire
+  - user_stopped=1 + on_demand_idle=1 for 8h                     -> UserStoppedLong must NOT fire
+  - process_up=1 + on_demand_idle=1: 3h -> LeftRunning fires, 1h -> not yet
+  - cycle next_due 2d in the past -> CycleOverdue fires; 12h -> not; next_due=0 -> never
+  - memory_guard_blocked=1: 25h -> MemoryGuardBlocking fires; 23h -> not yet
+
 Both ways: the live rules must pass every case, AND each mutant must FAIL at
 least one case -- otherwise the suite could not see the bug it guards.
 
@@ -36,6 +44,10 @@ JOB = "scrapeConfig/monitoring/arag-scrape"
 SEL = f'instance="{INST}",job="{JOB}"'
 DOWN = "AragScrapeEmulatorDown"
 LONG = "AragScrapeEmulatorUserStoppedLong"
+LEFT = "AragScrapeEmulatorLeftRunning"
+OVERDUE = "AragScrapeCycleOverdue"
+MEMBLOCK = "AragScrapeMemoryGuardBlocking"
+DAY = 86400
 
 
 def find_promtool():
@@ -54,6 +66,10 @@ def load_groups():
 
 def s(metric, values):
     return {"series": f"arag_scrape_emulator_{metric}{{{SEL}}}", "values": values}
+
+
+def m(name, values):
+    return {"series": f"arag_scrape_{name}{{{SEL}}}", "values": values}
 
 
 def labels():
@@ -83,6 +99,29 @@ def tests():
         case([s("user_stopped", "1x480")], LONG, "8h", True),
         case([s("user_stopped", "1x360")], LONG, "6h", False),
         case([s("user_stopped", "0x480")], LONG, "8h", False),
+        # on-demand idle: emulator down by design -> Down must NOT fire
+        case([s("up", "0x60"), s("process_up", "0x60"), s("user_stopped", "0x60"),
+              s("on_demand_idle", "1x60")], DOWN, "60m", False),
+        # cycle running (idle=0) and emulator dead -> Down MUST fire
+        case([s("up", "0x60"), s("process_up", "0x60"), s("user_stopped", "0x60"),
+              s("on_demand_idle", "0x60")], DOWN, "60m", True),
+        # user_stopped + on-demand idle: not a stuck legacy stop
+        case([s("user_stopped", "1x480"), s("on_demand_idle", "1x480")], LONG, "8h", False),
+        # emulator left running outside a cycle
+        case([s("process_up", "1x180"), s("on_demand_idle", "1x180")], LEFT, "3h", True),
+        case([s("process_up", "1x60"), s("on_demand_idle", "1x60")], LEFT, "1h", False),
+        case([s("process_up", "1x180"), s("on_demand_idle", "0x180")], LEFT, "3h", False),
+        # cycle overdue: due at t=1d; eval at 3d (2d late) fires, 1d12h (12h late) not
+        case([m("cycle_next_due_timestamp_seconds", f"{DAY}x{3 * 1440}")],
+             OVERDUE, "3d", True),
+        case([m("cycle_next_due_timestamp_seconds", f"{DAY}x{36 * 60}")],
+             OVERDUE, "36h", False),
+        # scheduling off (next_due=0) never fires
+        case([m("cycle_next_due_timestamp_seconds", f"0x{3 * 1440}")],
+             OVERDUE, "3d", False),
+        # memory guard blocking
+        case([m("memory_guard_blocked", f"1x{25 * 60}")], MEMBLOCK, "25h", True),
+        case([m("memory_guard_blocked", f"1x{23 * 60}")], MEMBLOCK, "23h", False),
     ]
 
 
@@ -106,6 +145,23 @@ def mutants(groups):
             expr="(arag_scrape_emulator_up == 0 unless on(instance, job) "
                  "arag_scrape_emulator_process_up == 1) unless on(instance, job) "
                  "arag_scrape_emulator_user_stopped"),
+        "Down without on_demand_idle exclusion": set_rule(
+            groups, DOWN,
+            expr="(arag_scrape_emulator_up == 0 unless on(instance, job) "
+                 "arag_scrape_emulator_process_up == 1) unless on(instance, job) "
+                 "arag_scrape_emulator_user_stopped == 1"),
+        "UserStoppedLong without on_demand_idle exclusion": set_rule(
+            groups, LONG, expr="arag_scrape_emulator_user_stopped == 1"),
+        "LeftRunning ignores idle": set_rule(
+            groups, LEFT, expr="arag_scrape_emulator_process_up == 1"),
+        "CycleOverdue without next_due > 0 guard": set_rule(
+            groups, OVERDUE,
+            expr="time() - arag_scrape_cycle_next_due_timestamp_seconds > 86400"),
+        "CycleOverdue threshold 0": set_rule(
+            groups, OVERDUE,
+            expr="time() - arag_scrape_cycle_next_due_timestamp_seconds > 0 "
+                 "and arag_scrape_cycle_next_due_timestamp_seconds > 0"),
+        "MemoryGuardBlocking for: 0m": set_rule(groups, MEMBLOCK, **{"for": "0m"}),
         "UserStoppedLong for: 0m": set_rule(groups, LONG, **{"for": "0m"}),
         "UserStoppedLong for: 9h": set_rule(groups, LONG, **{"for": "9h"}),
     }
