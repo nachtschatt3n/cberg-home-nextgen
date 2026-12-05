@@ -406,7 +406,7 @@ data:
     LONG_AFTER = float(os.environ.get("OV_LONG_AFTER_SEC", str(CTX_SEC - 0.3)))
     DEVICE = os.environ.get("OV_DEVICE", "GPU")
     POOL = int(os.environ.get("OV_POOL", "1"))
-    CACHE = os.environ.get("OV_CACHE_DIR", "/data/ov-cache")
+    CACHE = os.environ.get("OV_CACHE_DIR", "")  # empty = no compile cache: both models are compiled at every start
     LANGS = ["de", "en"]
     MAX_NEW = int(os.environ.get("OV_MAX_NEW_TOKENS", "96"))
     BEAMS = int(os.environ.get("OV_BEAMS", "1"))
@@ -438,7 +438,7 @@ data:
             for model, pool, n in ((MODEL, self.short, POOL), (MODEL_LONG, self.long, 1 if MODEL_LONG else 0)):
                 for i in range(n):
                     t0 = time.monotonic()
-                    pipe = ov_genai.WhisperPipeline(model, DEVICE, CACHE_DIR=CACHE)
+                    pipe = ov_genai.WhisperPipeline(model, DEVICE, **({"CACHE_DIR": CACHE} if CACHE else {}))
                     t1 = time.monotonic()
                     for lang in LANGS:
                         run(pipe, np.zeros(16000, dtype=np.float32), lang)

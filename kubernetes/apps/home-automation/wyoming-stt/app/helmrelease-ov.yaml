@@ -10,8 +10,8 @@
 # packages and models on the PVC against the sha256 pins in the ConfigMap
 # (OV_PREPARE=verify) and fails the pod on any difference. OV_PREPARE=build
 # refills an empty PVC (hashed pip requirements, pinned Hugging Face revisions).
-# The app container mounts the PVC read-only and keeps its compile cache and
-# Python bytecode in /tmp.
+# The app container mounts the PVC read-only: no compile cache (both models are
+# compiled at every start, about 30 s more), Python bytecode in /tmp.
 # Transcripts are never logged. ClusterIP only (unencrypted microphone audio).
 # Image: OpenVINO runtime incl. GenAI 2026.5 and the Arc compute runtime,
 # pinned by digest. Non-root; renderD128 via supplemental group 44.
@@ -115,8 +115,6 @@ spec:
               PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
               # bytecode only from /tmp: __pycache__ directories on the volume are never read
               PYTHONPYCACHEPREFIX: /tmp/pycache
-              # compiled models are rebuilt at every start (about 20 s more) instead of loaded from the volume
-              OV_CACHE_DIR: /tmp/ov-cache
               OV_NAME: Whisper Arc fast
               OV_DEVICE: GPU
               OV_POOL: "1"
@@ -159,7 +157,8 @@ spec:
                 memory: 3500Mi
                 gpu.intel.com/i915: 1
               limits:
-                memory: 6Gi
+                # 3.5 GiB in use when serving; compiling both models at start peaked at the old 6Gi limit
+                memory: 8Gi
                 gpu.intel.com/i915: 1
             securityContext: *security
         pod:
