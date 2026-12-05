@@ -1,0 +1,112 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+#
+# techo5-voice-exporter image (2026-12-05). Same scheme as sweep-dashboard.yaml:
+#   push      -> sha-<7hex> + latest   (7hex = GITHUB_SHA of the push)
+#   schedule  -> sha-<7hex>-b<YYYYMMDD> + weekly, no-cache rebuild for Debian
+#                security updates; <7hex> = last commit touching the container.
+# The cluster pins an exact sha tag (kubernetes/apps/monitoring/techo5-voice-exporter).
+# Smoke test: the image starts without a token and serves /metrics with
+# techo5_voice_exporter_ha_enabled 0.
+name: "TECHO5 Voice Exporter Image"
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - containers/techo5-voice-exporter/**
+      - .github/workflows/techo5-voice-exporter.yaml
+  schedule:
+    - cron: "15 5 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+  actions: write   # keepalive step re-enables this workflow
+
+concurrency:
+  group: techo5-voice-exporter-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # needed for `git log -- containers/techo5-voice-exporter`
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image and tag
+        id: meta
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${OWNER_LC}/techo5-voice-exporter" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "tag=sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+            echo "float=latest" >> "$GITHUB_OUTPUT"
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+          else
+            SHA7=$(git log -1 --format=%H -- containers/techo5-voice-exporter | cut -c1-7)
+            [ -n "$SHA7" ] || { echo "no commit touches containers/techo5-voice-exporter"; exit 1; }
+            echo "tag=sha-${SHA7}-b$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+            echo "float=weekly" >> "$GITHUB_OUTPUT"
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build (loaded locally so the smoke-tested image is what gets pushed)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: containers/techo5-voice-exporter/Dockerfile
+          platforms: linux/amd64
+          load: true
+          pull: ${{ steps.meta.outputs.rebuild == 'true' }}
+          no-cache: ${{ steps.meta.outputs.rebuild == 'true' }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.float }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test (starts without a token, /metrics answers)
+        env:
+          REF: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+        run: |
+          docker run -d --name exp --network host --read-only --user 1000:1000 "$REF"
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:9104/healthz >/dev/null 2>&1 && break
+            [ "$(docker inspect -f '{{.State.Running}}' exp)" = true ] || { docker logs exp; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:9104/metrics | grep -qx 'techo5_voice_exporter_ha_enabled 0.0' \
+            || { docker logs exp; curl -s http://127.0.0.1:9104/metrics | head -20; exit 1; }
+          docker rm -f exp
+
+      - name: Push
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          FLOAT: ${{ steps.meta.outputs.float }}
+        run: |
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:$FLOAT"
+          docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest.Digest}}'
+
+      - name: Keepalive (re-enable this workflow; resets the 60-day inactivity timer)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/techo5-voice-exporter.yaml/enable"
