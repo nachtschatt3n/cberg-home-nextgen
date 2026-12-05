@@ -1,0 +1,207 @@
+---
+# Household voice assistants (TECHO5 Echo Shows living/dining/kitchen + bedroom Dot), 2026-12-05.
+#
+# Sources:
+#   ha_* / techo5_voice_exporter_*  monitoring/techo5-voice-exporter (job techo5-voice-exporter),
+#       Home Assistant data only: assist_satellite state/age, the TECHO5 firmware update entity,
+#       assist pipeline debug runs. Needs HA_TOKEN in its SOPS secret; until then
+#       techo5_voice_exporter_ha_enabled == 0 and the HA-based rules below cannot fire.
+#   probe_success{probe_component="techo5"}  blackbox tcp_ssh_banner Probes (probes.yaml).
+# Device label everywhere: living | dining | kitchen | bedroom (pipeline runs of other
+# satellites: other). Device-side metrics come later from a native TECHO5 /metrics endpoint.
+# Dashboard: grafana/app/dashboards/voice-assistants.yaml. SOP: docs/sops/monitoring.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: voice-assistants-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: voice-assistants.devices
+      interval: 30s
+      rules:
+        - alert: VoiceShowOffline
+          expr: max by (device) (probe_success{probe_component="techo5"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+            category: voice
+            component: techo5
+          annotations:
+            summary: "Voice device {{ $labels.device }} is offline"
+            description: >-
+              The {{ $labels.device }} Echo device has not answered on its SSH port from the
+              cluster for 5+ minutes (Wi-Fi drop, power, or a hung kernel). Voice commands in that
+              room do not work. Check power and Wi-Fi first, then the device over SSH.
+
+        - alert: VoiceShowNoPipeline
+          # Device answers on the network, but HA's assist_satellite for it is unavailable: HA has
+          # no ESPHome connection / voice pipeline on it, so the wake word is heard and ignored.
+          expr: |
+            max by (device) (ha_assist_satellite_state{state="unavailable"}) == 1
+            and on (device) max by (device) (probe_success{probe_component="techo5"}) == 1
+          for: 10m
+          labels:
+            severity: critical
+            category: voice
+            component: techo5
+          annotations:
+            summary: "Voice device {{ $labels.device }} is online but has no HA voice pipeline"
+            description: >-
+              {{ $labels.device }} answers on the network but its assist_satellite entity in Home
+              Assistant has been unavailable for 10+ minutes. Reload the device's ESPHome config
+              entry in HA; if it stays unavailable, restart echod on the device.
+
+        - alert: VoiceSatelliteStuck
+          expr: |
+            max by (device) (ha_assist_satellite_state{state=~"listening|processing"}) == 1
+            and on (device) max by (device) (ha_assist_satellite_state_age_seconds) > 120
+          for: 30s
+          labels:
+            severity: warning
+            category: voice
+            component: techo5
+          annotations:
+            summary: "Voice device {{ $labels.device }} stuck listening/processing"
+            description: >-
+              The {{ $labels.device }} assist satellite has been listening or processing one
+              request for more than 2 minutes; the microphone may still be streaming to HA. Say the
+              stop word or tap the device; if it repeats, check the pipeline debug view in HA.
+
+        - alert: VoiceSTTFailures
+          # Counter delta, not increase(): increase() extrapolates 3 events to >3.
+          expr: |
+            sum by (device) (
+              ha_assist_pipeline_errors_total{code="stt-stream-failed"}
+              - ha_assist_pipeline_errors_total{code="stt-stream-failed"} offset 15m
+            ) > 3
+          for: 0m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5
+          annotations:
+            summary: "{{ $value | printf \"%.0f\" }} speech-to-text failures on {{ $labels.device }} in 15 min"
+            description: >-
+              More than 3 stt-stream-failed pipeline errors for {{ $labels.device }} within 15
+              minutes. Check the pipeline's STT engine (Home Assistant Cloud STT errors are on the
+              Voice Assistants dashboard) and the device Wi-Fi.
+
+        - alert: VoiceShowWrongBuild
+          # The Shows run TECHO5 house builds, which report installed_version v0.0.0-dev. A
+          # release version means the flashed release booted instead (e.g. after a reboot that fell
+          # back to the stock slot). The Dot runs releases on purpose and is excluded.
+          expr: max by (device) (ha_techo5_house_build{device=~"living|dining|kitchen"}) == 0
+          for: 5m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5
+          annotations:
+            summary: "{{ $labels.device }} Show booted a release build instead of the house build"
+            description: >-
+              The TECHO5 firmware update entity for {{ $labels.device }} reports a release
+              installed_version instead of the house build (v0.0.0-dev). House-only fixes are not
+              running on it. Redeploy the current house build (techo5-agent).
+
+    - name: voice-assistants.guards
+      interval: 60s
+      rules:
+        - alert: VoiceExporterDown
+          expr: up{job="techo5-voice-exporter"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "techo5-voice-exporter is not being scraped"
+            description: "The voice exporter in monitoring has been down for 10+ minutes; the HA-based voice alerts are blind (VoiceShowOffline still works)."
+
+        - alert: VoiceExporterAbsent
+          expr: absent(up{job="techo5-voice-exporter"})
+          for: 15m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "techo5-voice-exporter scrape target is missing"
+            description: "No scrape target for job techo5-voice-exporter; check the Deployment and ServiceMonitor in monitoring."
+
+        - alert: VoiceHAPollFailing
+          # The exporter's "stream" from HA: REST state reads or the pipeline debug websocket fail.
+          expr: |
+            max(techo5_voice_exporter_ha_enabled) == 1
+            and (
+              max(ha_assist_pipeline_poll_ok) == 0
+              or min(ha_assist_satellite_poll_ok) == 0
+            )
+          for: 10m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "Voice exporter cannot read Home Assistant"
+            description: >-
+              techo5-voice-exporter has had failing HA reads for 10+ minutes (token revoked or not
+              admin, HA down, or an entity renamed). See the exporter pod log.
+
+        - alert: VoiceProbeAbsent
+          expr: absent(probe_success{probe_component="techo5"})
+          for: 15m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5
+          annotations:
+            summary: "TECHO5 offline probes are missing"
+            description: "No probe_success series for the voice devices; VoiceShowOffline cannot fire. Check the tcp-techo5-ssh-* Probes."
+
+    - name: techo5-voice-exporter.pod
+      rules:
+        - alert: TECHO5VoiceExporterPodNotReady
+          expr: |
+            sum by (namespace, pod) (
+              kube_pod_status_ready{namespace="monitoring", pod=~"techo5-voice-exporter-.*", condition="true"}
+            ) == 0
+            unless on (namespace, pod) kube_pod_status_phase{phase="Succeeded"} == 1
+          for: 5m
+          labels:
+            severity: critical
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "techo5-voice-exporter pod not ready"
+            description: "Pod {{ $labels.pod }} has not been ready for 5 minutes."
+
+        - alert: TECHO5VoiceExporterPodCrashLooping
+          expr: |
+            max by (namespace, pod) (
+              kube_pod_container_status_waiting_reason{namespace="monitoring", pod=~"techo5-voice-exporter-.*", reason="CrashLoopBackOff"}
+            ) == 1
+          for: 5m
+          labels:
+            severity: critical
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "techo5-voice-exporter pod crash looping"
+            description: "Pod {{ $labels.pod }} is in CrashLoopBackOff."
+
+        - alert: TECHO5VoiceExporterPodRestarted
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="monitoring", pod=~"techo5-voice-exporter-.*"}[10m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            category: voice
+            component: techo5-voice-exporter
+          annotations:
+            summary: "techo5-voice-exporter pod restarted"
+            description: "Pod {{ $labels.pod }} restarted in the last 10 minutes."

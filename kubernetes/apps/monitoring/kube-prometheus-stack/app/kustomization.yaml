@@ -61,6 +61,7 @@ resources:
   - ./macos-apps-alerts.yaml
   - ./headless-cron-path-alerts.yaml
   - ./macos-scrapeconfigs.yaml
+  - ./voice-assistants-alerts.yaml
   - ./superset-alerts.yaml
   - ./sure-alerts.yaml
   - ./rainbow-rescue-alerts.yaml
