@@ -24,8 +24,7 @@ security_ref: null
 capability_change: true                # new capability: wake-word second opinion and end-of-command detection
 rollback_class: git-revert
 finding_refs: []
-review: null
-status: draft
+status: superseded   # 2026-12-05 re-plan check (nightly Step 0.5): work already applied outside the window pipeline. GitOps half landed in e1eacb628 (2026-12-03); live pod home-automation/voice-support Running 40h on ghcr.io/ohf-voice/app-voice-support-standalone:0.2.2; HA-side half done too (app log shows HA runs from Voice PE + Show satellites, Voice PE "Okay Nabu: accepted (298 ms)"). Premise no-voice-support-yet=1 is the work itself, not drift. Remaining household acceptance gate (section 7 test 6) is operator observation, not a window action
 window: null
 sops_refs:
   - docs/sops/new-deployment-blueprint.md
@@ -53,11 +52,12 @@ premises:
     why: The investigation used a scratch namespace voice-bench; it must be gone.
     run: kubectl get ns --no-headers | grep -c voice-bench
     expect_exact: "0"
-needs_replan: "premise-fail: no-voice-support-yet: got '1', want exactly '0'; image-tag-exists: REFUSED: command contains ';' \u2014 premises must be a simple pipeline"
-needs_replan_since: "2026-12-04"
 ---
 
-# Home Assistant "Next-generation voice" = the Voice Support app (plan, NOT rolled out)
+# Home Assistant "Next-generation voice" = the Voice Support app (SUPERSEDED 2026-12-05: already rolled out)
+
+> **Status note 2026-12-05 (re-plan dispatch from nightly Step 0.5).** This plan was flagged `needs_replan` because premise `no-voice-support-yet` read `1`. Re-verification (read-only) shows that is because the plan was carried out directly, not because anything drifted: commit `e1eacb628` added `kubernetes/apps/home-automation/voice-support/` exactly as section 3/5 describe (0.2.2, `--no-mdns --models-dir /data/models`, emptyDir 512Mi, no CPU limit, ClusterIP 10900, Recreate); the pod has run 40 h with 0 restarts; and the app log shows HA streaming wake runs (so the Labs flag and the Voice support config entry are live) with Voice PE verdicts `accepted` and arbitration between satellites. Nothing is left for a maintenance window, so the plan is closed as `superseded` instead of rewritten. Observations for whoever follows up (not window work): the Show/Echo satellites DO send runs to the app (contrary to section 6 step 6), several end `run ended before verdict` or `rejected (prefix)`, and one `KaldiFatalError` decode for `hey_jarvis` was logged on 2026-12-04; the German acceptance gate (section 7 test 6) is still an operator observation. The original plan text is kept below unchanged for reference.
+
 
 ## 1. Summary
 
