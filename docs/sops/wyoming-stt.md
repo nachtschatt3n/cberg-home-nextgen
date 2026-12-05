@@ -328,7 +328,7 @@ All synthetic so far (Phonon, Cloud TTS, macOS voices). Options, least invasive 
 
 ## 15) Appendix: F-13 larger models (evaluation, 2026-12-05)
 
-Results: section 15.3 (filled in when the F-13 passes are done).
+Results: section 15.3; full write-up in the lane report (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-13 results").
 
 ### 15.1 Test resources (all EVALUATION ONLY, none in any Assist pipeline)
 
@@ -370,6 +370,32 @@ mise exec -- kubectl -n home-automation rollout restart statefulset/wyoming-qwen
 Check: `kubectl -n home-automation logs wyoming-qwen-0 -c q06s-h | grep -E "Biasing toward names|No names loaded"`
 (the token itself is never logged). Names refresh every 300 s (`WYO_WHISPER_HASS_REFRESH_SECONDS`). Revoke the token
 in HA when the Qwen test releases are removed.
+
+### 15.3 Results (390 clips, same harness and intent scorer as section 13)
+
+| engine | plain | DE | EN | music | names | mixed | P50 / P95 / P99 ms (conc 1) |
+|---|---|---|---|---|---|---|---|
+| Cloud (stored) | 95.0 | 86.7 | 75.3 | 70.0 | 86.0 | 26.0 | - |
+| Qwen3-ASR 0.6B streaming + `--vad-clip` | 87.5 | 64.8 | 77.8 | 34.0 | 74.0 | 24.0 | 175 / 513 / 611 |
+| Qwen3-ASR 1.7B streaming | 88.8 | 71.9 | 80.9 | 40.0 | 92.0 | 40.0 | 584 / 1027 / 1202 |
+| Qwen3-ASR 1.7B batch | 90.0 | 73.5 | 82.0 | 40.0 | 92.0 | 40.0 | 1021 / 1287 / 1408 |
+| Whisper large-v3-turbo INT8, Arc (OpenVINO) | 95.0 | 85.7 | 84.0 | 74.0 | 92.0 | 34.0 | 880 / 954 / 995 |
+| Whisper large-v3-turbo INT8, NPU (100 req.) | 93.8 | 86.3 | 89.8 | 82.4 | 94.1 | 40.0 | 1857 / 1970 / 2069 |
+| primeline turbo German INT8, Arc | 96.2 | 83.7 | 83.0 | 78.0 | 82.0 | 26.0 | 927 / - / - (GPU shared) |
+
+- Whisper INT8 on Arc: 0 / 1,000 failures at concurrency 2 (P50/P95/P99 1138 / 1733 / 2166 ms); burst of two
+  simultaneous commands 1749 / 2035 / 2155 ms (one pipeline serialises). The ~0.9 s floor is the 30 s encoder window.
+- Prompts (Music Assistant artists, HA names snapshot): Whisper +/- 1 point; Qwen 0.6B worse (plain -6..-10);
+  Qwen 1.7B +3 with names.
+- All new engines produce text on silence/noise/music-only (Whisper "Vielen Dank.", Qwen invented sentences): a VAD
+  gate is required before any use.
+- Footprint: Qwen 0.6B 1.4-1.7 GiB, streaming ~4.6 cores while talking; 1.7B 2.8-3.1 GiB; Whisper INT8 Arc 3.0 GiB,
+  0.2 core; NPU 5.1 GiB. Cold start: Arc compile 15-20 s, NPU 229 s.
+- Gotchas: the community INT4 NPU export (`FluidInference/...-ov-npu`) fails in GenAI 2026.5 ("Stateful models without
+  beam_idx"), use the official INT8 IR; the OpenVINO HelmRelease needs `disableWait` or a slow NPU compile makes Helm
+  uninstall/reinstall the release; Flux post-build substitution eats `${VAR}` in ConfigMap scripts (write them in
+  Python); a Secret-held HA URL trips the pre-commit literal scan (use `home-assistant.home-automation.svc:8123`).
+- Mac mini MLX (step C) not run: host under memory pressure with Playwright runs active (ollama-agent thresholds).
 
 ## Version History
 
