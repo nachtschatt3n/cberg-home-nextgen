@@ -1,28 +1,19 @@
 ---
-# EVALUATION ONLY (F-13, 2026-12-05): Whisper large-v3-turbo through OpenVINO
-# GenAI on the NUC 14 Arc iGPU (INT8, FP16) and NPU (same INT8 IR; GenAI reshapes it to
-# static/stateless itself -- the FluidInference INT4 NPU export fails on GenAI
-# 2026.5: 'Stateful models without beam_idx input are not supported'),
-# behind the minimal Wyoming bridge in ov-whisper-configmap.yaml. One process
-# per model; each listens on four ports, one per prompt variant (Whisper
-# initial_prompt from the SOPS secret wyoming-stt-eval-prompts):
-#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int8 NPU 10338-10341,
-#   primeline whisper-large-v3-turbo-german (Apache-2.0, converted to INT8 IR
-#   by the convert init container) GPU 10342-10345
-#   (+0 none, +1 music, +2 HA names snapshot, +3 names + music)
-# GPU tests on k8s-nuc14-02 (Arc slots free, away from the CPU benchmarks on
-# nuc14-03; Frigate decodes on the same Arc), NPU on k8s-nuc14-01 (nuc14-02's
-# NPU belongs to Frigate).
-# disableWait: an NPU/convert pod that takes many minutes (or fails) to become
-# Ready must not make Helm time out and uninstall/reinstall the working ones.
-# 2026-12-05: FP16, primeline (de) and NPU controllers removed after their passes
-# (results in the SOP, section 15.3); only INT8 on the Arc stays for the owner's
-# decision. Their PVCs remain until deleted per storage-safety.md.
-# Separate controllers so a device that fails to compile does not take the
-# others' endpoints down. Not in any Assist pipeline; transcripts are never
-# logged. ClusterIP only. Image: OpenVINO runtime incl. GenAI 2026.5, Arc
-# compute runtime and NPU driver v1.38.0. Non-root; renderD128 via GID 44.
-# Remove after F-13: docs/sops/wyoming-stt.md, "F-13 test resources".
+# CANDIDATE ENGINE "Whisper Arc fast" (F-21, 2026-12-05). Whisper large-v3-turbo
+# INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU, behind our own Wyoming
+# bridge (ov-whisper-configmap.yaml): 10 s encoder window with an encoded-silence
+# tail, final pass started early at the server's own end of speech, Silero VAD
+# gate, and the unmodified 30 s model for audio longer than the window.
+# Registered in Home Assistant as a Wyoming STT entry, assigned to NO Assist
+# pipeline (a pilot is an owner decision; docs/sops/wyoming-stt.md section 16).
+# Nothing is downloaded at start: the prepare init container only checks the
+# packages and models on the PVC against the sha256 pins in the ConfigMap
+# (OV_PREPARE=verify) and fails the pod on any difference. OV_PREPARE=build
+# refills an empty PVC (hashed pip requirements, pinned Hugging Face revisions).
+# Transcripts are never logged. ClusterIP only (unencrypted microphone audio).
+# Image: OpenVINO runtime incl. GenAI 2026.5 and the Arc compute runtime,
+# pinned by digest. Non-root; renderD128 via supplemental group 44.
+# disableWait: a slow first compile must not make Helm roll the release back.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -59,62 +50,72 @@ spec:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
         supplementalGroups:
-        - 44
+          - 44
         seccompProfile:
           type: RuntimeDefault
     controllers:
+      # key kept from F-13 so the pod (wyoming-ov-0) and its PVC (data-wyoming-ov-0) keep their names
       wyoming-ov-int8:
         type: statefulset
         replicas: 1
+        annotations:
+          reloader.stakater.com/auto: "true"
         statefulset:
           podManagementPolicy: Parallel
           volumeClaimTemplates:
-          - name: data
-            accessMode: ReadWriteOnce
-            size: 6Gi
-            storageClass: longhorn
-            globalMounts:
-            - path: /data
+            - name: data
+              accessMode: ReadWriteOnce
+              size: 6Gi
+              storageClass: longhorn
+              globalMounts:
+                - path: /data
         initContainers:
-          fetch-models:
-            image: &id001
+          prepare:
+            image: &image
               repository: openvino/ubuntu24_runtime
               tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
-            command:
-            - python3
-            - /ov/fetch.py
+            command: ["python3", "/ov/prepare.py"]
             env:
               HOME: /tmp
               HF_HOME: /tmp/hf
-              HF_HUB_DISABLE_TELEMETRY: '1'
-              OV_MODELS: OpenVINO/whisper-large-v3-turbo-int8-ov
+              HF_HUB_DISABLE_TELEMETRY: "1"
+              PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+              PYTHONDONTWRITEBYTECODE: "1"
+              # verify = check only, no network. build = refill an empty PVC (SOP section 16.4).
+              OV_PREPARE: verify
             resources:
               requests:
                 cpu: 100m
                 memory: 256Mi
+                gpu.intel.com/i915: 1   # only used by OV_PREPARE=build (tail calibration)
               limits:
-                memory: 1Gi
-            securityContext: &id002
+                memory: 4Gi
+                gpu.intel.com/i915: 1
+            securityContext: &security
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities:
-                drop:
-                - ALL
+                drop: ["ALL"]
         containers:
           app:
-            image: *id001
-            command:
-            - python3
-            - /ov/server.py
+            image: *image
+            command: ["python3", "/ov/server_fast.py"]
             env:
               HOME: /tmp
               HF_HOME: /tmp/hf
-              HF_HUB_DISABLE_TELEMETRY: '1'
+              HF_HUB_DISABLE_TELEMETRY: "1"
+              HF_HUB_OFFLINE: "1"
               PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
-              OV_MODEL: /data/models/whisper-large-v3-turbo-int8-ov
+              PYTHONDONTWRITEBYTECODE: "1"
+              OV_NAME: Whisper Arc fast
               OV_DEVICE: GPU
-              OV_POOL: '1'
-              OV_LISTEN: 10330:none,10331:music_w,10332:names_w,10333:names_music_w
+              OV_POOL: "1"
+              OV_MODEL: /data/f21/whisper-large-v3-turbo-int8-w10
+              OV_CTX_SEC: "10"
+              OV_MODEL_LONG: /data/models/whisper-large-v3-turbo-int8-ov
+              OV_LISTEN: "10330:early"
+              OV_EARLY_MS: "200"
+              OV_VAD_MIN_SPEECH_MS: "160"
             probes:
               startup:
                 enabled: true
@@ -122,27 +123,35 @@ spec:
                 spec:
                   tcpSocket:
                     port: 10330
-                  periodSeconds: 10
+                  periodSeconds: 5
                   failureThreshold: 120
               readiness:
                 enabled: true
                 custom: true
                 spec:
-                  tcpSocket:
-                    port: 10330
-                  periodSeconds: 10
+                  exec:
+                    command: ["python3", "/ov/health.py"]
+                  periodSeconds: 30
+                  timeoutSeconds: 10
                   failureThreshold: 2
               liveness:
-                enabled: false
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["python3", "/ov/health.py"]
+                  periodSeconds: 60
+                  timeoutSeconds: 10
+                  failureThreshold: 5
             resources:
               requests:
                 cpu: 250m
-                memory: 2Gi
+                memory: 3500Mi
                 gpu.intel.com/i915: 1
               limits:
                 memory: 6Gi
                 gpu.intel.com/i915: 1
-            securityContext: *id002
+            securityContext: *security
         pod:
           nodeSelector:
             kubernetes.io/hostname: k8s-nuc14-02
@@ -151,28 +160,16 @@ spec:
         controller: wyoming-ov-int8
         type: ClusterIP
         ports:
-          p10330:
+          wyoming:
             port: 10330
-          p10331:
-            port: 10331
-          p10332:
-            port: 10332
-          p10333:
-            port: 10333
     persistence:
       ov:
         type: configMap
         name: wyoming-stt-ov
         globalMounts:
-        - path: /ov
-          readOnly: true
-      prompts:
-        type: secret
-        name: wyoming-stt-eval-prompts
-        globalMounts:
-        - path: /prompts
-          readOnly: true
+          - path: /ov
+            readOnly: true
       tmp:
         type: emptyDir
         globalMounts:
-        - path: /tmp
+          - path: /tmp

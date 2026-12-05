@@ -1,157 +1,185 @@
 ---
-# EVALUATION ONLY (F-13, 2026-12-05): minimal Wyoming STT bridge around
-# OpenVINO GenAI's WhisperPipeline (Arc iGPU / NPU), used by the test-only
-# wyoming-ov HelmRelease. No maintained Wyoming server for OpenVINO Whisper
-# existed when this was written, and OVMS's transcription endpoint has no
-# prompt support. Remove together with helmrelease-ov.yaml
-# (docs/sops/wyoming-stt.md, "F-13 test resources").
+# "Whisper Arc fast" (F-21, 2026-12-05): scripts and pins of the wyoming-ov
+# candidate engine (helmrelease-ov.yaml; docs/sops/wyoming-stt.md section 16).
+# Whisper large-v3-turbo INT8 through OpenVINO GenAI on the Arc iGPU. No
+# maintained Wyoming server for OpenVINO Whisper existed when this was written,
+# so the bridge is our own code. (Python, not shell: Flux post-build
+# substitution would eat shell variables.)
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: wyoming-stt-ov
 data:
-  # Init container: python deps (pure-python wyoming + huggingface_hub) into
-  # the PVC, then the OpenVINO IR models. openvino + openvino_genai + the GPU
-  # and NPU user-space drivers come from the openvino/ubuntu24_runtime image.
-  # (Python, not shell: Flux post-build substitution would eat shell variables.)
-  fetch.py: |
-    import os, subprocess, sys
-    subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--target", "/data/pylib",
-                    "wyoming==1.12.0", "huggingface_hub==2.6.0"], check=True)
-    sys.path.insert(0, "/data/pylib")
-    from huggingface_hub import snapshot_download
-    for repo in filter(None, os.environ["OV_MODELS"].split(",")):
-        print("model ready:", snapshot_download(repo, local_dir="/data/models/" + repo.split("/")[-1]), flush=True)
-  # Init container for checkpoints without an OpenVINO IR on the Hub
-  # (primeline/whisper-large-v3-turbo-german, Apache-2.0): optimum-intel
-  # export to INT8 IR once onto the PVC (own package dir, never on the
-  # serving PYTHONPATH), then the same wyoming deps as fetch.py.
-  convert.py: |
-    import os, subprocess, sys
-    subprocess.run([sys.executable, "/ov/fetch.py"], check=True, env={**os.environ, "OV_MODELS": ""})
-    repo, out = os.environ["OV_CONVERT"], os.environ["OV_CONVERT_OUT"]
-    if os.path.exists(os.path.join(out, "openvino_tokenizer.xml")):
-        print("already converted:", out, flush=True)
-        sys.exit(0)
-    lib = "/data/convlib"
-    subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--target", lib,
-                    "--extra-index-url", "https://download.pytorch.org/whl/cpu",
-                    "torch==2.15.0+cpu", "optimum-intel[openvino]==2.3.0", "transformers<5.16",
-                    "openvino==2026.5.0", "openvino-tokenizers==2026.5.0.0"], check=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "LD_LIBRARY_PATH")}
-    env["PYTHONPATH"] = lib
-    cli = "import sys; from optimum.commands.optimum_cli import main; sys.argv = ['optimum-cli'] + sys.argv[1:]; main()"
-    subprocess.run([sys.executable, "-c", cli, "export", "openvino", "--model", repo,
-                    "--weight-format", "int8", out], check=True, env=env)
-    print("converted:", out, flush=True)
-  # One process, one compiled model (OV_MODEL on OV_DEVICE), a pool of
-  # OV_POOL pipelines, and one Wyoming listener per prompt variant
-  # (OV_LISTEN="port:variant,..."; variant texts from /prompts/<variant>.txt,
-  # "none" = no prompt). Prompt = Whisper initial_prompt (first window).
-  # Transcripts are never logged.
-  server.py: |
-    import asyncio, logging, os, time
-    from functools import partial
-    import numpy as np
-    import openvino_genai as ov_genai
-    from wyoming.asr import Transcribe, Transcript
-    from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStart, AudioStop
-    from wyoming.event import Event
-    from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
-    from wyoming.server import AsyncEventHandler, AsyncServer
+  # Init container: verify the PVC content against pins.json (default, no network),
+  # or refill an empty PVC (OV_PREPARE=build).
+  prepare.py: |
+    # Init container of wyoming-ov ("Whisper Arc fast"). Checks everything the server
+    # loads against the pins in /ov/pins.json (sha256): the two runtime packages, the
+    # stock 30 s model and the short-window model built from it.
+    #   OV_PREPARE=verify (default): no network access, no changes; any mismatch fails the pod.
+    #   OV_PREPARE=build: fill in what is missing on the PVC (pip with --require-hashes,
+    #     Hugging Face revisions pinned, ctx_build.py on the Arc), then verify. A rebuilt
+    #     short-window model is NOT bit-identical (the tail is calibrated on the GPU): its
+    #     new checksums are printed and must replace the pins after an accuracy check.
+    import base64, hashlib, json, os, subprocess, sys
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    log = logging.getLogger("ov-whisper")
-    MODEL = os.environ["OV_MODEL"]
-    DEVICE = os.environ.get("OV_DEVICE", "GPU")
-    POOL = int(os.environ.get("OV_POOL", "1"))
-    LANGS = ["de", "en"]
-    MAX_NEW = int(os.environ.get("OV_MAX_NEW_TOKENS", "96"))
+    OV = os.environ.get("OV_DIR", "/ov")
+    PINS = json.load(open(f"{OV}/pins.json"))
+    MODE = os.environ.get("OV_PREPARE", "verify")
+    DATA = os.environ.get("OV_DATA", "/data")
+    LIB = f"{DATA}/pylib"
+    SKIP = ("/INSTALLER", "/REQUESTED", "/RECORD", "/direct_url.json", ".pyc")
 
-    def prompt_for(variant):
-        if variant == "none":
-            return None
-        with open(f"/prompts/{variant}.txt", encoding="utf-8") as f:
-            return " ".join(f.read().split())
 
-    class Handler(AsyncEventHandler):
-        def __init__(self, info, pool, prompt, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.info, self.pool, self.prompt = info, pool, prompt
-            self.conv = AudioChunkConverter(rate=16000, width=2, channels=1)
-            self.lang, self.buf = None, bytearray()
+    def sha(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
 
-        async def handle_event(self, event: Event) -> bool:
-            if Describe.is_type(event.type):
-                await self.write_event(self.info.event())
-                return True
-            if Transcribe.is_type(event.type):
-                self.lang = Transcribe.from_event(event).language
-                return True
-            if AudioStart.is_type(event.type):
-                self.buf = bytearray()
-                return True
-            if AudioChunk.is_type(event.type):
-                self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
-                return True
-            if AudioStop.is_type(event.type):
-                text = await self.transcribe(bytes(self.buf))
-                await self.write_event(Transcript(text=text).event())
-                self.buf = bytearray()
-                return False
-            return True
 
-        async def transcribe(self, pcm):
-            speech = (np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0).tolist()
-            pipe = await self.pool.get()
-            try:
-                return await asyncio.to_thread(run, pipe, speech, self.lang, self.prompt)
-            finally:
-                self.pool.put_nowait(pipe)
+    def check_files(base, files):
+        bad = {}
+        for name, want in files.items():
+            path = os.path.join(DATA, base, name)
+            got = sha(path) if os.path.isfile(path) else "missing"
+            if got != want:
+                bad[os.path.join(base, name)] = got
+        return bad
 
-    def run(pipe, speech, lang, prompt):
-        cfg = pipe.get_generation_config()
-        cfg.task = "transcribe"
-        cfg.max_new_tokens = MAX_NEW
-        cfg.return_timestamps = False
-        if lang:
-            cfg.language = f"<|{lang.split('-')[0].split('_')[0]}|>"
-        if prompt:
-            cfg.initial_prompt = prompt
-        if len(speech) < 1600:
-            return ""
-        return pipe.generate(speech, cfg).texts[0].strip()
 
-    async def main():
-        listen = [x.split(":") for x in os.environ.get("OV_LISTEN", "10330:none").split(",")]
-        props = {"CACHE_DIR": "/data/ov-cache"}
-        pool = asyncio.Queue()
-        for i in range(POOL):
-            t0 = time.monotonic()
-            pipe = ov_genai.WhisperPipeline(MODEL, DEVICE, **props)
-            t1 = time.monotonic()
-            for lang in LANGS:
-                run(pipe, [0.0] * 16000, lang, None)
-            log.info("pipeline %s on %s: load/compile %.1fs, warm-up %.1fs", i, DEVICE, t1 - t0, time.monotonic() - t1)
-            pool.put_nowait(pipe)
-        name = os.path.basename(MODEL.rstrip("/"))
-        servers = []
-        for port, variant in listen:
-            info = Info(asr=[AsrProgram(
-                name="openvino-whisper", description=f"OpenVINO GenAI Whisper on {DEVICE} ({variant})",
-                attribution=Attribution(name="OpenVINO", url="https://github.com/openvinotoolkit/openvino.genai"),
-                installed=True, version=ov_genai.__version__,
-                models=[AsrModel(name=name, description=name, languages=LANGS, installed=True, version=None,
-                                 attribution=Attribution(name="OpenAI", url="https://github.com/openai/whisper"))])])
-            server = AsyncServer.from_uri(f"tcp://0.0.0.0:{port}")
-            servers.append(server.run(partial(Handler, info, pool, prompt_for(variant))))
-            log.info("listening on %s (prompt variant %s)", port, variant)
-        await asyncio.gather(*servers)
+    def check_package(dist, want):
+        """Digest over the wheel's own files as installed (RECORD entries, each re-hashed)."""
+        record = f"{LIB}/{dist}.dist-info/RECORD"
+        if not os.path.isfile(record):
+            return {dist: "missing"}
+        h = hashlib.sha256()
+        for line in sorted(open(record, encoding="utf-8").read().splitlines()):
+            path, digest, _ = line.rsplit(",", 2)
+            if not digest or path.endswith(SKIP):
+                continue
+            real = base64.urlsafe_b64encode(hashlib.sha256(open(f"{LIB}/{path}", "rb").read()).digest()).rstrip(b"=").decode() \
+                if os.path.isfile(f"{LIB}/{path}") else "missing"
+            if "sha256=" + real != digest:
+                return {dist: f"file differs from RECORD: {path}"}
+            h.update(f"{path},{digest}\n".encode())
+        return {} if h.hexdigest() == want else {dist: h.hexdigest()}
 
-    asyncio.run(main())
-  # F-21 (2026-12-05, evaluation): short-window copy of the Whisper IR with an
-  # encoded-silence tail (docs/sops/wyoming-stt.md, section 16). Not run by any
-  # workload in this repo yet; kept here so the measured variant can be rebuilt.
+
+    def check():
+        packages, model, fast = {}, check_files(PINS["model"]["dir"], PINS["model"]["files"]), check_files("", PINS["fast"]["files"])
+        for dist, want in PINS["packages"].items():
+            packages.update(check_package(dist, want))
+        return packages, model, fast
+
+
+    def build(packages, model, fast):
+        if packages:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--no-compile", "--no-deps", "--upgrade",
+                            "--require-hashes", "-r", f"{OV}/requirements.txt", "--target", LIB], check=True)
+        sys.path.insert(0, LIB)
+        if model:
+            from huggingface_hub import snapshot_download
+            snapshot_download(PINS["model"]["repo"], revision=PINS["model"]["revision"],
+                              local_dir=os.path.join(DATA, PINS["model"]["dir"]))
+        if fast:
+            dst = os.path.join(DATA, PINS["fast"]["dir"])
+            if os.path.exists(f"{dst}/.done"):
+                print("short-window model present but not the pinned build; remove", dst, "to rebuild it", flush=True)
+            else:
+                subprocess.run([sys.executable, f"{OV}/ctx_build.py", os.path.join(DATA, PINS["model"]["dir"]), dst,
+                                str(PINS["fast"]["window"]), os.path.join(DATA, PINS["fast"]["work"])], check=True,
+                               env={**os.environ, "OV_FLEURS_REVISION": PINS["fleurs_revision"],
+                                    "PYTHONPATH": LIB + os.pathsep + os.environ.get("PYTHONPATH", "")})
+
+
+    packages, model, fast = check()
+    if MODE == "build" and (packages or model or fast):
+        print("build: missing or different:", json.dumps({**packages, **model, **fast}, indent=1), flush=True)
+        build(packages, model, fast)
+        packages, model, fast = check()
+        if fast and not packages and not model:
+            print("REBUILT short-window model, not the measured build. New checksums for pins.json (after an accuracy check):",
+                  json.dumps(fast, indent=1), flush=True)
+            sys.exit(0)
+    problems = {**packages, **model, **fast}
+    if problems:
+        print("NOT the pinned files (path: found):", json.dumps(problems, indent=1), flush=True)
+        print("Nothing was downloaded. See docs/sops/wyoming-stt.md section 16 (rebuild with OV_PREPARE=build).", flush=True)
+        sys.exit(1)
+    print("verified: %d packages, %d model files, %d short-window files match the pins; nothing downloaded"
+          % (len(PINS["packages"]), len(PINS["model"]["files"]), len(PINS["fast"]["files"])), flush=True)
+  # sha256 pins: runtime packages (digest over the wheel files as installed), the
+  # stock model at its Hugging Face revision, and the measured short-window build.
+  pins.json: |
+    {
+     "packages": {
+      "wyoming-1.12.0": "e41d3e519f41a18284c2cfa3def346a8462ac1a106f085c92cdc3854b48c6649",
+      "pysilero_vad-3.4.1": "4eb21088caac509a50159ff2dffe766cae01c64c8b836750ce994e4156dd0b09"
+     },
+     "model": {
+      "repo": "OpenVINO/whisper-large-v3-turbo-int8-ov",
+      "revision": "b568445dd5dc8c695bde596f8acbb4694fd6ba64",
+      "dir": "models/whisper-large-v3-turbo-int8-ov",
+      "files": {
+       "added_tokens.json": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+       "config.json": "bfd92c097547ab12cb42abae8008be5a59a91fdc5ab39acce24489eb8a3e8a86",
+       "generation_config.json": "4617fcca458af3b91a103143aaac919c1ab6680b552d7abd10811b7248bd77b4",
+       "merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+       "normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+       "openvino_config.json": "9da38e88cec069ad54699d627f1c59d36c36a3dfb54b5e1bb5cfdf5832efaf03",
+       "openvino_decoder_model.bin": "c064991cbafc4381567d29972b7013dc24026de9c326d03eb1e6e4fc44aa959f",
+       "openvino_decoder_model.xml": "aeb09fafbf1c0cbf84baf30f46763436005822faf3b365359b8de0aa04f03047",
+       "openvino_detokenizer.bin": "f2b3c47825a1089525ff65c0c8e49271e1dee69a401a04fc827ac2de5b7766e4",
+       "openvino_detokenizer.xml": "6e106a14f14b0771b46b7948a99b1d819ff93b2455b7da8f47761ab9dba9dc56",
+       "openvino_encoder_model.bin": "0590a8f35f96d57801c55990028d917821ac721026e34b7f3f59d7561fc908e6",
+       "openvino_encoder_model.xml": "60713d4ed3a8ac8ee020e11c4737ec276d14cabc6a082537bddf2c00ba6ce070",
+       "openvino_tokenizer.bin": "adfa3d9a2920d0f314121270a960ab331ec0f05838544bb8ecaaa422282a6fd4",
+       "openvino_tokenizer.xml": "cba304e7bad54773b9d2cbccfbc8501117ecf2e3c0f4f5331742a0a3c9feed93",
+       "preprocessor_config.json": "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499",
+       "special_tokens_map.json": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
+       "tokenizer.json": "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b",
+       "tokenizer_config.json": "3c75940dfce3a294fca7041a5faff011677f1b68fa85e47511bb8cf6dccaded6",
+       "vocab.json": "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971"
+      }
+     },
+     "fleurs_revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+     "fast": {
+      "dir": "f21/whisper-large-v3-turbo-int8-w10",
+      "window": 10,
+      "work": "f21",
+      "files": {
+       "f21/whisper-large-v3-turbo-int8-w10/openvino_encoder_model.bin": "1658e58c2cc07b1f1468e689509bbc5a883be4678174a155789efb98dfd3ca85",
+       "f21/whisper-large-v3-turbo-int8-w10/openvino_encoder_model.xml": "2371d82b871de5a0a50ec42b8e777842cbb924bd6c17b7fafc4bdc8278e54ffd",
+       "f21/whisper-large-v3-turbo-int8-w10/preprocessor_config.json": "4490504fff904c9e049438e2e26c1fc91b9fb442ae7f0a7071d1c7329e580068",
+       "f21/tail_fleurs.npy": "c2c3aa56eca4d32c565ec0b5eeac55f70ea7eaf9086291dfcb92c2d8c7339ce7"
+      }
+     }
+    }
+  # Hashed requirements for OV_PREPARE=build.
+  requirements.txt: |
+    # Only used by prepare.py in build mode (empty PVC). Runtime needs wyoming + pysilero-vad;
+    # the rest is huggingface_hub with its dependencies, for the pinned model and FLEURS downloads.
+    # Resolved 2026-12-05 for the image's Python 3.12 / x86_64 (pip install --dry-run --report).
+    anyio==4.16.0 --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
+    click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+    filelock==4.3.3 --hash=sha256:a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3
+    fsspec==2026.9.0 --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
+    h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+    hf-xet==1.8.0 --hash=sha256:29dab7c904cd1914a0439c6e1306c12c7497c8bd32290fbe563ebf51ca4b6d6d
+    httpcore2==2.18.0 --hash=sha256:6e41b9eb2ab5ec4a295cdb5aafe829bc927870fea18c08b68a59e38401727486
+    httpx2==2.18.0 --hash=sha256:38208e71fc37da11d103abdcfa47811d3c18eb0f4d1bcab87c7734fc8857e9bf
+    huggingface_hub==2.6.0 --hash=sha256:d3b9bd106a477dc45cff89c2dff8877ea5bb6938c0b8427dba02a8a7f6fcbe79
+    idna==3.21 --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+    packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+    pysilero-vad==3.4.1 --hash=sha256:e8fe0d372d1f8f1a9cf47a20e8f8bd18e45c268b6be3ba852b07a35f15a76443
+    PyYAML==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
+    tqdm==4.70.1 --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73
+    truststore==0.10.5 --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
+    typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+    wyoming==1.12.0 --hash=sha256:9100819d7914f6f0776508b701f378622fd321db1289cbc7e04c7570000e8f04
+  # Builds the short-window copy of the Whisper IR with the encoded-silence tail.
   ctx_build.py: |
     # F-21 (evaluation): build a short-window copy of an OpenVINO Whisper IR.
     #   usage: ctx_build.py <src model dir> <dst model dir> <window seconds> [work dir]
@@ -182,6 +210,8 @@ data:
     FRAMES = int(round(SEC * 100))
     CTX = FRAMES // 2
     TAIL = f"{WORK}/tail_fleurs.npy"
+    # FLEURS commit on 2026-12-05, the day the measured tail was calibrated
+    FLEURS_REVISION = os.environ.get("OV_FLEURS_REVISION", "70bb2e84b976b7e960aa89f1c648e09c59f894dd")
 
 
     def calibration_audio():
@@ -190,7 +220,7 @@ data:
         out = []
         for lang in ("de_de", "en_us"):
             path = hf_hub_download("google/fleurs", f"data/{lang}/audio/dev.tar.gz", repo_type="dataset",
-                                   local_dir=f"{WORK}/fleurs")
+                                   revision=FLEURS_REVISION, local_dir=f"{WORK}/fleurs")
             n = 0
             with tarfile.open(path) as tar:
                 for member in tar:
@@ -334,14 +364,18 @@ data:
 
 
     main()
-  # F-21 (2026-12-05, evaluation): bridge v2. Modes per port (OV_LISTEN=port:mode):
-  # plain | vad (Silero gate: no speech -> empty transcript, the model is not run) |
-  # early (gate + final pass started OV_EARLY_MS after the server's own speech end,
-  # so the transcript is usually ready when the client sends audio-stop).
-  # OV_MODEL = short-window model (ctx_build.py), OV_CTX_SEC its window,
-  # OV_MODEL_LONG = unmodified 30 s model for longer audio. Needs pysilero-vad
-  # on PYTHONPATH. Logs timings per request, never the transcript.
+  # The Wyoming bridge (v3). Logs timings per request, never the transcript.
   server_fast.py: |
+    # F-21 bridge v3 ("Whisper Arc fast"): Wyoming STT around OpenVINO GenAI Whisper on the Arc.
+    # OV_MODEL = short-window model (ctx_build.py), OV_CTX_SEC its window; OV_MODEL_LONG = the
+    # unmodified 30 s model for audio longer than OV_LONG_AFTER_SEC (default window - 0.3 s).
+    # OV_LISTEN = "port:mode[@early_ms],..."; modes:
+    #   plain  no VAD
+    #   vad    Silero gate: less than OV_VAD_MIN_SPEECH_MS of speech -> empty transcript, model not run
+    #   early  gate + final pass started early_ms (default OV_EARLY_MS) after the server's own
+    #          end of speech, so the transcript is usually ready when the client sends audio-stop
+    #          (only while the audio still fits the short window)
+    # Logs timings per request, never the transcript.
     import asyncio, logging, os, time
     from functools import partial
     import numpy as np
@@ -357,23 +391,31 @@ data:
     MODEL = os.environ["OV_MODEL"]
     MODEL_LONG = os.environ.get("OV_MODEL_LONG", "")
     CTX_SEC = float(os.environ.get("OV_CTX_SEC", "30"))
+    LONG_AFTER = float(os.environ.get("OV_LONG_AFTER_SEC", str(CTX_SEC - 0.3)))
     DEVICE = os.environ.get("OV_DEVICE", "GPU")
     POOL = int(os.environ.get("OV_POOL", "1"))
+    CACHE = os.environ.get("OV_CACHE_DIR", "/data/ov-cache")
     LANGS = ["de", "en"]
     MAX_NEW = int(os.environ.get("OV_MAX_NEW_TOKENS", "96"))
+    BEAMS = int(os.environ.get("OV_BEAMS", "1"))
     EARLY_MS = int(os.environ.get("OV_EARLY_MS", "300"))
     VAD_THRESHOLD = float(os.environ.get("OV_VAD_THRESHOLD", "0.5"))
     VAD_MIN_SPEECH_MS = int(os.environ.get("OV_VAD_MIN_SPEECH_MS", "160"))
     STATS = os.environ.get("OV_STATS", "1") == "1"
+    NAME = os.environ.get("OV_NAME", "openvino-whisper")  # Home Assistant names the STT entity after this
+
 
     def run(pipe, speech, lang):
         cfg = pipe.get_generation_config()
         cfg.task = "transcribe"
         cfg.max_new_tokens = MAX_NEW
         cfg.return_timestamps = False
+        if BEAMS > 1:
+            cfg.num_beams = BEAMS
         if lang:
             cfg.language = f"<|{lang.split('-')[0].split('_')[0]}|>"
         return pipe.generate(speech, cfg).texts[0].strip()
+
 
     class Engine:
         def __init__(self):
@@ -383,28 +425,32 @@ data:
             for model, pool, n in ((MODEL, self.short, POOL), (MODEL_LONG, self.long, 1 if MODEL_LONG else 0)):
                 for i in range(n):
                     t0 = time.monotonic()
-                    pipe = ov_genai.WhisperPipeline(model, DEVICE, CACHE_DIR="/data/ov-cache")
+                    pipe = ov_genai.WhisperPipeline(model, DEVICE, CACHE_DIR=CACHE)
                     t1 = time.monotonic()
                     for lang in LANGS:
                         run(pipe, np.zeros(16000, dtype=np.float32), lang)
-                    log.info("pipeline %s (%s) on %s: load/compile %.1fs, warm-up %.1fs", i, os.path.basename(model), DEVICE, t1 - t0, time.monotonic() - t1)
+                    log.info("pipeline %s (%s) on %s: load/compile %.1fs, warm-up %.1fs", i,
+                             os.path.basename(model.rstrip("/")), DEVICE, t1 - t0, time.monotonic() - t1)
                     pool.put_nowait(pipe)
 
         async def transcribe(self, pcm, lang):
+            """Returns (text, 'short' | 'long')."""
             if len(pcm) < 3200:
-                return ""
+                return "", "short"
             speech = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-            pool = self.long if (MODEL_LONG and len(speech) > (CTX_SEC - 0.3) * 16000) else self.short
+            use_long = bool(MODEL_LONG) and len(speech) > LONG_AFTER * 16000
+            pool = self.long if use_long else self.short
             pipe = await pool.get()
             try:
-                return await asyncio.to_thread(run, pipe, speech, lang)
+                return await asyncio.to_thread(run, pipe, speech, lang), ("long" if use_long else "short")
             finally:
                 pool.put_nowait(pipe)
 
+
     class Handler(AsyncEventHandler):
-        def __init__(self, info, engine, mode, *args, **kwargs):
+        def __init__(self, info, engine, mode, early_ms, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.info, self.engine, self.mode = info, engine, mode
+            self.info, self.engine, self.mode, self.early_ms = info, engine, mode, early_ms
             self.conv = AudioChunkConverter(rate=16000, width=2, channels=1)
             self.lang = None
             self.vad = None
@@ -420,7 +466,7 @@ data:
             self.speech_ms = 0.0    # total speech heard
             self.speech_end = 0     # byte offset after the last speech chunk
             self.early = None       # (task, speech_end at launch, started)
-            self.t_first = None
+            self.launched = 0       # early passes started for this request
 
         def feed_vad(self):
             n = self.vad_bytes
@@ -434,13 +480,16 @@ data:
             return self.speech_ms >= VAD_MIN_SPEECH_MS
 
         def maybe_early(self):
-            if not self.heard_speech() or (self.pos - self.speech_end) / 32.0 < EARLY_MS:
+            if not self.heard_speech() or (self.pos - self.speech_end) / 32.0 < self.early_ms:
                 return
             if self.early and self.early[1] == self.speech_end:
                 return
-            # speech stopped EARLY_MS ago and nothing was decoded for this end point yet
+            if MODEL_LONG and self.pos > LONG_AFTER * 32000:
+                return  # past the short window: one pass at audio-stop (discarded 30 s passes would queue up in front of it)
+            # speech stopped early_ms ago and nothing was decoded for this end point yet
             task = asyncio.create_task(self.engine.transcribe(bytes(self.buf[:self.pos]), self.lang))
             self.early = (task, self.speech_end, time.monotonic())
+            self.launched += 1
 
         async def handle_event(self, event: Event) -> bool:
             if Describe.is_type(event.type):
@@ -453,8 +502,6 @@ data:
                 self.reset()
                 return True
             if AudioChunk.is_type(event.type):
-                if self.t_first is None:
-                    self.t_first = time.monotonic()
                 self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
                 if self.vad:
                     self.feed_vad()
@@ -463,40 +510,69 @@ data:
                 return True
             if AudioStop.is_type(event.type):
                 t0 = time.monotonic()
-                how = "full"
+                how, model = "full", "-"
                 if self.vad:
                     self.feed_vad()
                 if self.vad and not self.heard_speech():
                     text, how = "", "no-speech"
                 elif self.early and self.early[1] == self.speech_end:
-                    text, how = await self.early[0], "early"
+                    (text, model), how = await self.early[0], "early"
                 else:
-                    text = await self.engine.transcribe(bytes(self.buf), self.lang)
+                    text, model = await self.engine.transcribe(bytes(self.buf), self.lang)
                 await self.write_event(Transcript(text=text).event())
                 if STATS:  # timings only, never the transcript
-                    log.info("req mode=%s how=%s audio=%.2fs speech=%.2fs tail=%.2fs after_stop=%.0fms early_lead=%s", self.mode, how,
-                             len(self.buf) / 32000, self.speech_ms / 1000, (len(self.buf) - self.speech_end) / 32000 if self.vad else -1,
-                             (time.monotonic() - t0) * 1000, f"{(t0 - self.early[2]) * 1000:.0f}ms" if self.early else "-")
+                    log.info("req mode=%s how=%s model=%s audio=%.2fs speech=%.2fs tail=%.2fs after_stop=%.0fms early_lead=%s discarded=%d",
+                             self.mode, how, model, len(self.buf) / 32000, self.speech_ms / 1000,
+                             (len(self.buf) - self.speech_end) / 32000 if self.vad else -1, (time.monotonic() - t0) * 1000,
+                             f"{(t0 - self.early[2]) * 1000:.0f}ms" if self.early else "-",
+                             self.launched - (1 if how == "early" else 0))
                 self.reset()
                 return False
             return True
 
+
     async def main():
-        listen = [x.split(":") for x in os.environ.get("OV_LISTEN", "10330:plain").split(",")]
         engine = Engine()
         engine.load()
         name = os.path.basename(MODEL.rstrip("/"))
         servers = []
-        for port, mode in listen:
+        for spec in os.environ.get("OV_LISTEN", "10330:early").split(","):
+            port, _, mode = spec.partition(":")
+            mode, _, ms = mode.partition("@")
+            early_ms = int(ms) if ms else EARLY_MS
             info = Info(asr=[AsrProgram(
-                name="openvino-whisper", description=f"OpenVINO GenAI Whisper on {DEVICE} ({mode})",
+                name=NAME, description=f"OpenVINO GenAI Whisper on {DEVICE} ({mode})",
                 attribution=Attribution(name="OpenVINO", url="https://github.com/openvinotoolkit/openvino.genai"),
                 installed=True, version=ov_genai.__version__,
                 models=[AsrModel(name=name, description=name, languages=LANGS, installed=True, version=None,
                                  attribution=Attribution(name="OpenAI", url="https://github.com/openai/whisper"))])])
             server = AsyncServer.from_uri(f"tcp://0.0.0.0:{port}")
-            servers.append(server.run(partial(Handler, info, engine, mode)))
-            log.info("listening on %s (mode %s)", port, mode)
+            servers.append(server.run(partial(Handler, info, engine, mode, early_ms)))
+            log.info("listening on %s (mode %s, early %s ms)", port, mode, early_ms if mode == "early" else "-")
         await asyncio.gather(*servers)
 
+
     asyncio.run(main())
+  # Exec probe: Wyoming Describe/Info round trip.
+  health.py: |
+    # Readiness / liveness: a real Wyoming Describe -> Info round trip on the serving port
+    # (the port only opens after both models are compiled and warmed up). Does not touch the model.
+    import asyncio, os, sys
+    from wyoming.client import AsyncClient
+    from wyoming.info import Describe, Info
+
+    PORT = os.environ.get("OV_LISTEN", "10330").split(",")[0].split(":")[0]
+
+
+    async def main():
+        async with AsyncClient.from_uri(f"tcp://127.0.0.1:{PORT}") as client:
+            await client.write_event(Describe().event())
+            while True:
+                event = await client.read_event()
+                if event is None:
+                    sys.exit(1)
+                if Info.is_type(event.type):
+                    return
+
+
+    asyncio.run(asyncio.wait_for(main(), 8))

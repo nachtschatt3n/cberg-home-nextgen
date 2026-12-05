@@ -7,8 +7,7 @@ resources:
   - ./pdb.yaml
   - ./helmrelease-kroko.yaml
   - ./helmrelease-bench.yaml
-  # F-13 Whisper turbo INT8 on the Arc, kept for L-stt-speed / F-21 (docs/sops/wyoming-stt.md)
-  - ./eval-prompts.sops.yaml
+  # "Whisper Arc fast" candidate engine (F-21): Whisper turbo INT8 on the Arc (docs/sops/wyoming-stt.md section 16)
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
   # F-21 lab pod (evaluation only, remove when F-21 is written up)
