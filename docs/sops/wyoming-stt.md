@@ -346,7 +346,7 @@ decision on the options in the lane report). Results: section 15.3; full write-u
 |---|---|---|
 | `helmrelease-qwen.yaml` (`wyoming-qwen`, nuc14-03 by scheduling) | Qwen3-ASR 0.6B / 1.7B int4 ONNX, same image: 10321 0.6B streaming + `--vad-clip`, 10323 1.7B streaming (batch servers 10320/10322 removed after their passes), 10324 / 10325 0.6B / 1.7B streaming + HA name biasing | yes |
 | `helmrelease-qwen-prompts.yaml` (`wyoming-qwen-p`) | Qwen prompt variants (10350-10355) | removed 2026-12-05 after its passes (PVC `data-wyoming-qwen-p-0` left) |
-| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`). Now only `wyoming-ov-wyoming-ov-int8` (nuc14-02 Arc, 1 i915 slot): 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16 (10334-10337), primeline (10342-10345) and NPU (10338-10341, nuc14-01) removed after their passes; PVCs left | yes |
+| `helmrelease-ov.yaml` (`wyoming-ov`) | Whisper large-v3-turbo via OpenVINO GenAI behind a minimal Wyoming bridge (`ov-whisper-configmap.yaml`). Now only INT8: StatefulSet/Service `wyoming-ov` (pod `wyoming-ov-0`, nuc14-02 Arc, 1 i915 slot; app-template drops the controller prefix once one controller is left): 10330 none, 10331 music, 10332 names, 10333 names + music prompt. FP16 (10334-10337), primeline (10342-10345) and NPU (10338-10341, nuc14-01) removed after their passes; PVCs left | yes |
 | `eval-scripts-configmap.yaml`, `ov-whisper-configmap.yaml` | init/launcher scripts (`serve_quiet.py` keeps transcripts out of the logs) | yes |
 | `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts: Music Assistant top artists/playlists, offline snapshot of HA names | yes |
 | `secret-hass.sops.yaml` (`wyoming-stt-hass`) | HA admin token for name biasing (empty by default) | with the Qwen releases, unless a pilot uses biasing |
@@ -354,8 +354,9 @@ decision on the options in the lane report). Results: section 15.3; full write-u
 No alerts by design: `wyoming-stt-alerts.yaml` matches only `wyoming-(parakeet|kroko)`; extend it only for a pilot.
 
 Removal: drop the files from `app/kustomization.yaml` and the repo, push; then delete the PVCs the StatefulSets
-leave behind (`data-wyoming-qwen-0`, `data-wyoming-qwen-p-0`, `data-wyoming-ov-wyoming-ov-{int8,fp16,de,npu}-0`)
-per `docs/sops/storage-safety.md`, and any test Wyoming entries in HA (ha-agent).
+leave behind per `docs/sops/storage-safety.md` (owner approval): live `data-wyoming-qwen-0`, `data-wyoming-ov-0`;
+already orphaned by the 2026-12-05 trim (46 Gi): `data-wyoming-qwen-p-0`, `data-wyoming-ov-wyoming-ov-{int8,fp16,de,npu}-0`.
+Also delete any test Wyoming entries in HA (ha-agent) and revoke the `wyoming-stt` HA token.
 
 Transcripts: the new servers do not log transcripts (`serve_quiet.py` raises the
 `wyoming_faster_whisper.dispatch_handler` logger to WARNING; the OpenVINO bridge never logs them). Parakeet and
