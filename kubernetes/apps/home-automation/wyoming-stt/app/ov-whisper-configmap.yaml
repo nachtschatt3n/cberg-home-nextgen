@@ -1,0 +1,129 @@
+---
+# EVALUATION ONLY (F-13, 2026-12-05): minimal Wyoming STT bridge around
+# OpenVINO GenAI's WhisperPipeline (Arc iGPU / NPU), used by the test-only
+# wyoming-ov HelmRelease. No maintained Wyoming server for OpenVINO Whisper
+# existed when this was written, and OVMS's transcription endpoint has no
+# prompt support. Remove together with helmrelease-ov.yaml
+# (docs/sops/wyoming-stt.md, "F-13 test resources").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wyoming-stt-ov
+data:
+  # Init container: python deps (pure-python wyoming + huggingface_hub) into
+  # the PVC, then the OpenVINO IR models. openvino + openvino_genai + the GPU
+  # and NPU user-space drivers come from the openvino/ubuntu24_runtime image.
+  # (Python, not shell: Flux post-build substitution would eat shell variables.)
+  fetch.py: |
+    import os, subprocess, sys
+    subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--target", "/data/pylib",
+                    "wyoming==1.12.0", "huggingface_hub==2.6.0"], check=True)
+    sys.path.insert(0, "/data/pylib")
+    from huggingface_hub import snapshot_download
+    for repo in filter(None, os.environ["OV_MODELS"].split(",")):
+        print("model ready:", snapshot_download(repo, local_dir="/data/models/" + repo.split("/")[-1]), flush=True)
+  # One process, one compiled model (OV_MODEL on OV_DEVICE), a pool of
+  # OV_POOL pipelines, and one Wyoming listener per prompt variant
+  # (OV_LISTEN="port:variant,..."; variant texts from /prompts/<variant>.txt,
+  # "none" = no prompt). Prompt = Whisper initial_prompt (first window).
+  # Transcripts are never logged.
+  server.py: |
+    import asyncio, logging, os, time
+    from functools import partial
+    import numpy as np
+    import openvino_genai as ov_genai
+    from wyoming.asr import Transcribe, Transcript
+    from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStart, AudioStop
+    from wyoming.event import Event
+    from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
+    from wyoming.server import AsyncEventHandler, AsyncServer
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    log = logging.getLogger("ov-whisper")
+    MODEL = os.environ["OV_MODEL"]
+    DEVICE = os.environ.get("OV_DEVICE", "GPU")
+    POOL = int(os.environ.get("OV_POOL", "1"))
+    LANGS = ["de", "en"]
+    MAX_NEW = int(os.environ.get("OV_MAX_NEW_TOKENS", "96"))
+
+    def prompt_for(variant):
+        if variant == "none":
+            return None
+        with open(f"/prompts/{variant}.txt", encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    class Handler(AsyncEventHandler):
+        def __init__(self, info, pool, prompt, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.info, self.pool, self.prompt = info, pool, prompt
+            self.conv = AudioChunkConverter(rate=16000, width=2, channels=1)
+            self.lang, self.buf = None, bytearray()
+
+        async def handle_event(self, event: Event) -> bool:
+            if Describe.is_type(event.type):
+                await self.write_event(self.info.event())
+                return True
+            if Transcribe.is_type(event.type):
+                self.lang = Transcribe.from_event(event).language
+                return True
+            if AudioStart.is_type(event.type):
+                self.buf = bytearray()
+                return True
+            if AudioChunk.is_type(event.type):
+                self.buf += self.conv.convert(AudioChunk.from_event(event)).audio
+                return True
+            if AudioStop.is_type(event.type):
+                text = await self.transcribe(bytes(self.buf))
+                await self.write_event(Transcript(text=text).event())
+                self.buf = bytearray()
+                return False
+            return True
+
+        async def transcribe(self, pcm):
+            speech = (np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0).tolist()
+            pipe = await self.pool.get()
+            try:
+                return await asyncio.to_thread(run, pipe, speech, self.lang, self.prompt)
+            finally:
+                self.pool.put_nowait(pipe)
+
+    def run(pipe, speech, lang, prompt):
+        cfg = pipe.get_generation_config()
+        cfg.task = "transcribe"
+        cfg.max_new_tokens = MAX_NEW
+        cfg.return_timestamps = False
+        if lang:
+            cfg.language = f"<|{lang.split('-')[0].split('_')[0]}|>"
+        if prompt:
+            cfg.initial_prompt = prompt
+        if len(speech) < 1600:
+            return ""
+        return pipe.generate(speech, cfg).texts[0].strip()
+
+    async def main():
+        listen = [x.split(":") for x in os.environ.get("OV_LISTEN", "10330:none").split(",")]
+        props = {"CACHE_DIR": "/data/ov-cache"}
+        pool = asyncio.Queue()
+        for i in range(POOL):
+            t0 = time.monotonic()
+            pipe = ov_genai.WhisperPipeline(MODEL, DEVICE, **props)
+            t1 = time.monotonic()
+            for lang in LANGS:
+                run(pipe, [0.0] * 16000, lang, None)
+            log.info("pipeline %s on %s: load/compile %.1fs, warm-up %.1fs", i, DEVICE, t1 - t0, time.monotonic() - t1)
+            pool.put_nowait(pipe)
+        name = os.path.basename(MODEL.rstrip("/"))
+        servers = []
+        for port, variant in listen:
+            info = Info(asr=[AsrProgram(
+                name="openvino-whisper", description=f"OpenVINO GenAI Whisper on {DEVICE} ({variant})",
+                attribution=Attribution(name="OpenVINO", url="https://github.com/openvinotoolkit/openvino.genai"),
+                installed=True, version=ov_genai.__version__,
+                models=[AsrModel(name=name, description=name, languages=LANGS, installed=True, version=None,
+                                 attribution=Attribution(name="OpenAI", url="https://github.com/openai/whisper"))])])
+            server = AsyncServer.from_uri(f"tcp://0.0.0.0:{port}")
+            servers.append(server.run(partial(Handler, info, pool, prompt_for(variant))))
+            log.info("listening on %s (prompt variant %s)", port, variant)
+        await asyncio.gather(*servers)
+
+    asyncio.run(main())

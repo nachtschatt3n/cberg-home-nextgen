@@ -1,0 +1,343 @@
+---
+# EVALUATION ONLY (F-13, 2026-12-05): Whisper large-v3-turbo through OpenVINO
+# GenAI on the NUC 14 Arc iGPU (INT8, FP16) and NPU (INT4 static-shape export),
+# behind the minimal Wyoming bridge in ov-whisper-configmap.yaml. One process
+# per model; each listens on four ports, one per prompt variant (Whisper
+# initial_prompt from the SOPS secret wyoming-stt-eval-prompts):
+#   int8 GPU 10330-10333, fp16 GPU 10334-10337, int4 NPU 10338-10341
+#   (+0 none, +1 music, +2 HA names snapshot, +3 names + music)
+# GPU tests on k8s-nuc14-02 (Arc slots free, away from the CPU benchmarks on
+# nuc14-03; Frigate decodes on the same Arc), NPU on k8s-nuc14-01 (nuc14-02's
+# NPU belongs to Frigate).
+# Separate controllers so a device that fails to compile does not take the
+# others' endpoints down. Not in any Assist pipeline; transcripts are never
+# logged. ClusterIP only. Image: OpenVINO runtime incl. GenAI 2026.5, Arc
+# compute runtime and NPU driver v1.38.0. Non-root; renderD128 via GID 44.
+# Remove after F-13: docs/sops/wyoming-stt.md, "F-13 test resources".
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: wyoming-ov
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        supplementalGroups:
+        - 44
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      wyoming-ov-int8:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+          - name: data
+            accessMode: ReadWriteOnce
+            size: 6Gi
+            storageClass: longhorn
+            globalMounts:
+            - path: /data
+        initContainers:
+          fetch-models:
+            image: &id001
+              repository: openvino/ubuntu24_runtime
+              tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
+            command:
+            - python3
+            - /ov/fetch.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              OV_MODELS: OpenVINO/whisper-large-v3-turbo-int8-ov
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext: &id002
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+        containers:
+          app:
+            image: *id001
+            command:
+            - python3
+            - /ov/server.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+              OV_MODEL: /data/models/whisper-large-v3-turbo-int8-ov
+              OV_DEVICE: GPU
+              OV_POOL: '1'
+              OV_LISTEN: 10330:none,10331:music_w,10332:names_w,10333:names_music_w
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10330
+                  periodSeconds: 10
+                  failureThreshold: 120
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10330
+                  periodSeconds: 10
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 2Gi
+                gpu.intel.com/i915: 1
+              limits:
+                memory: 6Gi
+                gpu.intel.com/i915: 1
+            securityContext: *id002
+        pod:
+          nodeSelector:
+            kubernetes.io/hostname: k8s-nuc14-02
+      wyoming-ov-fp16:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+          - name: data
+            accessMode: ReadWriteOnce
+            size: 6Gi
+            storageClass: longhorn
+            globalMounts:
+            - path: /data
+        initContainers:
+          fetch-models:
+            image: *id001
+            command:
+            - python3
+            - /ov/fetch.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              OV_MODELS: OpenVINO/whisper-large-v3-turbo-fp16-ov
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext: *id002
+        containers:
+          app:
+            image: *id001
+            command:
+            - python3
+            - /ov/server.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+              OV_MODEL: /data/models/whisper-large-v3-turbo-fp16-ov
+              OV_DEVICE: GPU
+              OV_POOL: '1'
+              OV_LISTEN: 10334:none,10335:music_w,10336:names_w,10337:names_music_w
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10334
+                  periodSeconds: 10
+                  failureThreshold: 120
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10334
+                  periodSeconds: 10
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 3Gi
+                gpu.intel.com/i915: 1
+              limits:
+                memory: 8Gi
+                gpu.intel.com/i915: 1
+            securityContext: *id002
+        pod:
+          nodeSelector:
+            kubernetes.io/hostname: k8s-nuc14-02
+      wyoming-ov-npu:
+        type: statefulset
+        replicas: 1
+        statefulset:
+          podManagementPolicy: Parallel
+          volumeClaimTemplates:
+          - name: data
+            accessMode: ReadWriteOnce
+            size: 6Gi
+            storageClass: longhorn
+            globalMounts:
+            - path: /data
+        initContainers:
+          fetch-models:
+            image: *id001
+            command:
+            - python3
+            - /ov/fetch.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              OV_MODELS: FluidInference/whisper-large-v3-turbo-int4-ov-npu
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext: *id002
+        containers:
+          app:
+            image: *id001
+            command:
+            - python3
+            - /ov/server.py
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: '1'
+              PYTHONPATH: /data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+              OV_MODEL: /data/models/whisper-large-v3-turbo-int4-ov-npu
+              OV_DEVICE: NPU
+              OV_POOL: '1'
+              OV_LISTEN: 10338:none,10339:music_w,10340:names_w,10341:names_music_w
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10338
+                  periodSeconds: 10
+                  failureThreshold: 120
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 10338
+                  periodSeconds: 10
+                  failureThreshold: 2
+              liveness:
+                enabled: false
+            resources:
+              requests:
+                cpu: 250m
+                memory: 2Gi
+                npu.intel.com/accel: 1
+              limits:
+                memory: 6Gi
+                npu.intel.com/accel: 1
+            securityContext: *id002
+        pod:
+          nodeSelector:
+            kubernetes.io/hostname: k8s-nuc14-01
+    service:
+      wyoming-ov-int8:
+        controller: wyoming-ov-int8
+        type: ClusterIP
+        ports:
+          p10330:
+            port: 10330
+          p10331:
+            port: 10331
+          p10332:
+            port: 10332
+          p10333:
+            port: 10333
+      wyoming-ov-fp16:
+        controller: wyoming-ov-fp16
+        type: ClusterIP
+        ports:
+          p10334:
+            port: 10334
+          p10335:
+            port: 10335
+          p10336:
+            port: 10336
+          p10337:
+            port: 10337
+      wyoming-ov-npu:
+        controller: wyoming-ov-npu
+        type: ClusterIP
+        ports:
+          p10338:
+            port: 10338
+          p10339:
+            port: 10339
+          p10340:
+            port: 10340
+          p10341:
+            port: 10341
+    persistence:
+      ov:
+        type: configMap
+        name: wyoming-stt-ov
+        globalMounts:
+        - path: /ov
+          readOnly: true
+      prompts:
+        type: secret
+        name: wyoming-stt-eval-prompts
+        globalMounts:
+        - path: /prompts
+          readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp
