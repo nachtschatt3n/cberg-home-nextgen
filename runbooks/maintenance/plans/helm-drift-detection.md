@@ -220,8 +220,6 @@ premises:
 generated: "2026-09-28"
 review_refined: "2026-11-30"   # plan-refine: mechanical-only refresh, premises PASS (full review date unchanged)
 review_refined_base: "2026-11-06"
-needs_replan: "premise-fail: all-helmreleases-ready: got '129 True\\n   1 Unknown', want match /^\\s*[0-9]+ True\\s*$/"
-needs_replan_since: "2026-12-05"
 ---
 
 # Helm drift detection: fix the SSA-rejected charts -> warn -> ignore rules -> enabled, cluster-wide
