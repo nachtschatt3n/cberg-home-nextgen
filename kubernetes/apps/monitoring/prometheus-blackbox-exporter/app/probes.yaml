@@ -147,3 +147,102 @@ spec:
       labels:
         probe_class: http
         probe_component: andreamosteller-legacy
+---
+# TECHO5 voice devices: offline detection independent of the Mac-mini exporter
+# (VoiceShowOffline in kube-prometheus-stack/app/voice-assistants-alerts.yaml).
+# Why :22 and not :6053: see module tcp_ssh_banner in helmrelease.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: tcp-techo5-ssh-living
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  scrapeTimeout: 10s
+  module: tcp_ssh_banner
+  prober:
+    url: prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - 192.168.32.39:22
+      labels:
+        probe_class: tcp
+        probe_component: techo5
+        device: living
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: tcp-techo5-ssh-dining
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  scrapeTimeout: 10s
+  module: tcp_ssh_banner
+  prober:
+    url: prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - 192.168.32.29:22
+      labels:
+        probe_class: tcp
+        probe_component: techo5
+        device: dining
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: tcp-techo5-ssh-kitchen
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  scrapeTimeout: 10s
+  module: tcp_ssh_banner
+  prober:
+    url: prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - 192.168.32.171:22
+      labels:
+        probe_class: tcp
+        probe_component: techo5
+        device: kitchen
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: tcp-techo5-ssh-bedroom
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  interval: 30s
+  scrapeTimeout: 10s
+  module: tcp_ssh_banner
+  prober:
+    url: prometheus-blackbox-exporter.monitoring.svc.cluster.local:9115
+    scheme: http
+    path: /probe
+  targets:
+    staticConfig:
+      static:
+        - 192.168.32.19:22
+      labels:
+        probe_class: tcp
+        probe_component: techo5
+        device: bedroom

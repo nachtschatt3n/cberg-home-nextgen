@@ -123,3 +123,22 @@ spec:
             fail_if_not_ssl: true
             preferred_ip_protocol: ip4
             ip_protocol_fallback: false
+        # ------------------------------------------------------------------
+        # TECHO5 voice devices (Echo Shows + Dot), 2026-12-04: liveness via the
+        # SSH banner on :22, NOT a bare connect to the ESPHome API :6053. echod
+        # logs every handshake-less connect as "connection closed err=EOF" and
+        # rate-limits those lines (api/logflood.go), so a 30s :6053 probe would
+        # spam all four device logs and could hide HA's own close lines. dropbear
+        # logs to syslog, which the devices do not run. The banner assertion
+        # means "kernel + dropbear answering", i.e. the device is up on Wi-Fi.
+        # Plain TCP + fixed regex, no TLS/redirects: not a wider oracle than the
+        # existing http_2xx_ingress. Probe: probes.yaml tcp-techo5-ssh.
+        # ------------------------------------------------------------------
+        tcp_ssh_banner:
+          prober: tcp
+          timeout: 5s
+          tcp:
+            query_response:
+              - expect: "^SSH-2.0-"
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
