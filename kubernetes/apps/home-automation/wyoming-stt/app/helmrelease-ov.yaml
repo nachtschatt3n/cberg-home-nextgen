@@ -11,6 +11,8 @@
 # GPU tests on k8s-nuc14-02 (Arc slots free, away from the CPU benchmarks on
 # nuc14-03; Frigate decodes on the same Arc), NPU on k8s-nuc14-01 (nuc14-02's
 # NPU belongs to Frigate).
+# disableWait: an NPU/convert pod that takes many minutes (or fails) to become
+# Ready must not make Helm time out and uninstall/reinstall the working ones.
 # Separate controllers so a device that fails to compile does not take the
 # others' endpoints down. Not in any Assist pipeline; transcripts are never
 # logged. ClusterIP only. Image: OpenVINO runtime incl. GenAI 2026.5, Arc
@@ -32,9 +34,11 @@ spec:
         name: bjw-s
         namespace: flux-system
   install:
+    disableWait: true
     remediation:
       retries: 3
   upgrade:
+    disableWait: true
     cleanupOnFail: true
     remediation:
       strategy: rollback
