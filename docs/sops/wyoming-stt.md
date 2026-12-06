@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text: Whisper Arc fast; Parakeet/Kroko evaluation history)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
-> Version: `2026.12.06-eval-removed`
+> Version: `2026.12.06-bench-removed`
 > Last Updated: `2026-12-06`
 > Owner: `Platform`
 
@@ -35,7 +35,7 @@ the whole house, one replica, no failover; Home Assistant Cloud STT is the way b
 
 | Item | Value |
 |---|---|
-| Namespace / workloads | `home-automation` / StatefulSet `wyoming-ov` (1 replica, nuc14-02 Arc; section 16.4); `stt-bench` Deployment (idle bench client) |
+| Namespace / workloads | `home-automation` / StatefulSet `wyoming-ov` (1 replica, nuc14-02 Arc; section 16.4) |
 | Endpoint (ClusterIP only) | `wyoming-ov.home-automation.svc.cluster.local:10330` (Wyoming, unencrypted microphone audio: never expose) |
 | Model cache | Longhorn PVC `data-wyoming-ov-0` (`volumeClaimTemplates`); packages and models are checked against sha256 pins at start, nothing is downloaded (section 16.4) |
 | Probes | startup: port open (after the models are compiled and warmed up); readiness/liveness: Wyoming Describe/Info round trip (`/ov/health.py`), section 16.4 |
@@ -45,9 +45,12 @@ the whole house, one replica, no failover; Home Assistant Cloud STT is the way b
 
 ## 3) Blueprints
 
-- `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,helmrelease-bench}.yaml`
+- `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/kustomization.yaml`
 - `app/{helmrelease-ov,ov-whisper-configmap,ov-metrics}.yaml` (`wyoming-ov`, "Whisper Arc fast"): sections 16-17.
-- `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (wyoming-faster-whisper image), evaluation only, remove afterwards.
+- Removed 2026-12-06: `app/helmrelease-bench.yaml` (`stt-bench`, idle benchmark client, wyoming-faster-whisper image, `/work` emptyDir only).
+  Its `/work` contents (bench scripts, clips, results, ~108 MB) are kept locally outside the repo in techo5-pr-drafts
+  `stt-bench-work/`. To bring the client back for a pilot check: `git revert` the removal commit (Flux reinstalls it),
+  then `kubectl cp` the work files back into the pod.
 - Removed 2026-12-06: `app/{helmrelease-parakeet,helmrelease-kroko,pdb,scripts-configmap}.yaml` (Parakeet, Kroko).
 - Removed F-13 test resources (Qwen servers, the F-13 Whisper bridge and its prompts): section 15.1 (historical).
 - Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (pod group for `wyoming-ov-<ordinal>`;
@@ -64,7 +67,7 @@ Gotchas from the Parakeet/Kroko deployment (historical, wyoming-faster-whisper w
 
 ## 4) Operational Instructions
 
-Operating `wyoming-ov` (image, bridge, pins, rebuild): section 16.4. `stt-bench` pins its own image tag + digest.
+Operating `wyoming-ov` (image, bridge, pins, rebuild): section 16.4. Bench runs (section 13 and later) need the `stt-bench` client restored first (section 3).
 
 ## 5) Examples
 
@@ -351,7 +354,7 @@ Owner decision 2026-12-05: no pilot, no Mac MLX retry (step C dropped); F-13 is 
 | `helmrelease-ov.yaml` (`wyoming-ov`) | F-13: Whisper large-v3-turbo INT8 via OpenVINO GenAI on the nuc14-02 Arc, minimal Wyoming bridge with four prompt-variant ports (10330-10333) | **rebuilt 2026-12-05 (F-21)** as the candidate engine "Whisper Arc fast", one port 10330 (section 16) |
 | `ov-whisper-configmap.yaml` (`wyoming-stt-ov`) | OpenVINO bridge scripts | F-13 scripts (`fetch.py`, `convert.py`, `server.py`) replaced by the F-21 set (section 16.4) |
 | `eval-prompts.sops.yaml` (`wyoming-stt-eval-prompts`) | prompt texts (Music Assistant artists/playlists, HA names snapshot) | removed 2026-12-05 with the F-13 bridge (prompts gained +/- 1 point) |
-| `helmrelease-bench.yaml` (`stt-bench`) | benchmark client | **kept** (idle, 50m CPU): needed again for a pilot check; owner decision |
+| `helmrelease-bench.yaml` (`stt-bench`) | benchmark client | removed 2026-12-06 (owner); `/work` copied to techo5-pr-drafts `stt-bench-work/`, `git revert` restores it (section 3) |
 
 PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod mounting it, Longhorn volume
 `detached`, no VolumeAttachment; models only): `data-wyoming-qwen-p-0` (8 Gi),
@@ -736,6 +739,9 @@ Raw results, bridge v5 and scripts: techo5-pr-drafts `prompt-raw/` (not in this 
 
 ## Version History
 
+- `2026.12.06-bench-removed`: idle `stt-bench` client removed (owner, 2026-12-06): HelmRelease and kustomization entry
+  deleted, Flux pruned the Deployment; no PVC, Service or NetworkPolicy existed for it. Its `/work` emptyDir (~108 MB)
+  was copied beforehand to techo5-pr-drafts `stt-bench-work/` (local, not in this repo); `git revert` restores the client.
 - `2026.12.06-eval-removed`: Parakeet and Kroko evaluation engines removed (owner, 2026-12-06): HelmReleases, PDB,
   `wyoming-stt-scripts` ConfigMap and the PVCs `data-wyoming-parakeet-{0,1}`, `data-wyoming-kroko-0` (8 Gi) deleted;
   pod alerts now match `wyoming-ov-<ordinal>` only; sections 1-11 rewritten for the single engine, sections 13-15 kept

@@ -6,7 +6,7 @@
 # (a Wyoming Describe/Info round trip, not just an open port). The bridge exposes
 # /metrics (ov_whisper_*, job wyoming-ov-metrics; group wyoming-stt.whisper-arc-fast
 # below). End-to-end through Home Assistant: stt-probe-alerts.yaml. The idle
-# stt-bench client is deliberately not covered. The pod regex matches StatefulSet
+# stt-bench client was removed 2026-12-06. The pod regex matches StatefulSet
 # pods only (name-<ordinal>). Tests: runbooks/tests/test-stt-probe-alerts.py.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
