@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text: Parakeet v3, Kroko, Whisper Arc fast)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
-> Version: `2026.12.06`
+> Version: `2026.12.06-prompt`
 > Last Updated: `2026-12-06`
 > Owner: `Platform`
 
@@ -703,8 +703,67 @@ Deployed 2026-12-06 between 01:07 and 01:14 CET: commits `9624ddceb` (bridge `/m
   review 2026-12-06, no critical finding): one overall timeout and a line cap on the `/metrics` header read. Not
   applied yet, because applying it restarts the pod.
 
+## 18) Appendix: room-name prompt for "Whisper Arc fast" (measured 2026-12-06, not rolled out)
+
+**Verdict: no rollout.** A Whisper initial prompt with the room and floor names (HA area registry incl. aliases)
+plus command words did not pass the acceptance rule (plain and German must not drop, names must improve, latency in
+target). German dropped, names did not improve, and the rooms slice gained one clip. Production stays on bridge v4
+without a prompt. Owner request 2026-12-06: real speech mishears room names ("Wohnzimmer" -> "Mondsaber", "Guest room
+light" -> "gastro blight") and falls through to the LLM.
+
+### 18.1 What was tested
+
+- **API:** OpenVINO GenAI 2026.5 `WhisperGenerationConfig.initial_prompt` (also `hotwords`; GenAI puts both after
+  `<|startofprev|>`, `initial_prompt` for the first 30 s window only, which is all HA audio). It only changes the
+  decoder prefix, so it works unchanged with the 10 s window + tail, the early final pass and the 30 s fallback.
+  `get_generation_config()` returns a fresh copy per call, so a prompt cannot leak between requests.
+- **Bridge v5** (not deployed): `OV_PROMPT_DE` / `OV_PROMPT_EN` env, chosen by the Transcribe language (none = no
+  prompt), token count checked at start against `OV_PROMPT_MAX_TOKENS` (160), gauge `ov_whisper_prompt_tokens{lang}`,
+  prompt text never logged. Without the env it gives the v4 results clip for clip (row A).
+- **Prompts:** natural comma lists, EN 99 tokens, DE 130 tokens (Whisper allows 223).
+- **Bench:** lab pod (section 16.5, PVC mounted read-only), production settings (10 s + tail, early pass 200 ms, VAD
+  gate 160 ms, 30 s fallback), two bridge processes one after the other, same 390 clips, F-21 harness and HA dry-run
+  scorer. The house pipelines were on Cloud STT during the runs (owner), so no live traffic shared the Arc.
+  "rooms" = the 192 clips whose reference names a room or floor.
+
+### 18.2 Results
+
+| variant | conc | n | DE | EN | plain | music | names | mixed | children | bg music | rooms | all | P50 / P95 / P99 ms after audio end |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A no prompt (v5 = v4) | 1 | 390 | 84.7 | 82.5 | 91.2 | 74.0 | 90.0 | 42.0 | 92.5 | 94.2 | 85.0 | 83.6 | 1 / 257 / 391 |
+| B room prompt | 1 | 390 | 83.2 | 82.0 | 91.2 | 74.0 | 90.0 | 36.0 | 90.0 | 94.2 | 85.6 | 82.6 | 1 / 244 / 379 |
+| A no prompt | 2 | 300 | 87.8 | 83.8 | 93.2 | 76.9 | 88.1 | 42.9 | 100.0 | 92.2 | 87.2 | 86.0 | 1 / 346 / 448 |
+| B room prompt | 2 | 300 | 84.2 | 84.5 | 90.2 | 78.4 | 95.7 | 34.9 | 93.5 | 97.8 | 86.9 | 84.3 | 1 / 333 / 469 |
+| A long clips (30 s model) | 1 | 44 | 86.4 | 90.9 | - | - | - | - | - | - | 90.2 | 88.6 | 174 / 3308 / 3874 |
+| B long clips (30 s model) | 1 | 44 | 90.9 | 90.9 | - | - | - | - | - | - | 92.7 | 90.9 | 179 / 2916 / 4906 |
+
+The concurrency-2 rows draw 300 random clips per variant (different mixes), so the full 390-clip pass at concurrency 1
+is the comparison. 0 failures in every run.
+
+- **Changed clips (390 pass):** 1 fixed ("in der Küche", A heard "Kirche"), 5 broken: "stopp" -> "Stop", "Avocado
+  Toast"/"Shopping List" hyphenated (twice), "Brezeln" -> "Brezolm", "Spiel atemlos" -> "Spielatemlos". The prompt
+  nudges spelling and compounds, which HA's sentence matching punishes.
+- **Latency:** no cost measurable after audio end (the decoder prefill of 100-130 tokens is about 25 ms per pass,
+  mostly hidden by the early pass).
+- **Silence / noise / music-only (30 each):** with the VAD gate 0 / 30 non-empty for both. Without the gate both
+  produce text on 30 / 30, and with the prompt it is prompt words ("Eingang,", "Light, lights, lights, ..." up to
+  `max_new_tokens`). The gate is what keeps that out; any prompt must stay behind it.
+- **Limit of the bench:** the clips are TTS (section 14). They mishear rooms rarely (rooms slice 85 % is mostly
+  other errors), so the real-speech failures from the request are not in the set. The bench can show the cost of a
+  prompt but hardly its benefit.
+
+### 18.3 If this is picked up again
+
+1. Get real recordings of the failing room phrases (section 14, option 1 or 2) and bench A/B on them plus the 390 set.
+2. Try a shorter prompt: room names only, no command words (the command list is what the model repeats on noise).
+3. Alternative without touching STT: HA area aliases or sentence wildcards for the frequent mishearings (ha-agent).
+
+Raw results, bridge v5 and scripts: techo5-pr-drafts `prompt-raw/` (not in this repo).
+
 ## Version History
 
+- `2026.12.06-prompt`: section 18, room-name initial prompt measured on the 390-clip bench (German -1.5, mixed -6,
+  names unchanged, rooms +1 clip): not rolled out; lab pod added and removed.
 - `2026.12.06-obs`: Whisper Arc fast is the STT of all 8 house pipelines (owner, 2026-12-06). Section 17: bridge
   `/metrics` (v4), synthetic HA probe every 30 min, alerts with promtool tests, dashboard row; status texts updated.
 - `2026.12.05-f21-final`: F-21 finished. `wyoming-ov` is the candidate engine "Whisper Arc fast" (10 s window + tail, early
