@@ -1,7 +1,7 @@
-# SOP: Wyoming STT (local speech-to-text: Parakeet v3, Kroko, Whisper Arc fast)
+# SOP: Wyoming STT (local speech-to-text: Whisper Arc fast; Parakeet/Kroko evaluation history)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
-> Version: `2026.12.06-prompt`
+> Version: `2026.12.06-eval-removed`
 > Last Updated: `2026-12-06`
 > Owner: `Platform`
 
@@ -9,15 +9,17 @@
 
 ## 1) Description
 
-`home-automation/wyoming-stt` runs the official [OHF-Voice wyoming-faster-whisper](https://github.com/OHF-Voice/wyoming-faster-whisper)
-server (`rhasspy/wyoming-whisper`, pinned tag + digest) with two sherpa-onnx engines on CPU:
+`home-automation/wyoming-stt` runs **`wyoming-ov`, "Whisper Arc fast"**: Whisper large-v3-turbo INT8 through
+OpenVINO GenAI on the nuc14-02 Arc iGPU behind our own Wyoming bridge (F-21, 2026-12-05). It is the only local engine
+that recognises about as well as Cloud. Everything about it is in sections 16-17.
 
-- **`wyoming-parakeet`**: NVIDIA Parakeet TDT 0.6B **v3** (int8), batch decoding after the audio ends. Multilingual: it picks EN/DE from the audio itself.
-- **`wyoming-kroko`**: Kroko streaming zipformers (one model per language, `de` and `en`), decoding while the audio arrives.
-
-Since F-21 (2026-12-05) there is a third engine with different code: **`wyoming-ov`, "Whisper Arc fast"**, Whisper
-large-v3-turbo INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU behind our own Wyoming bridge. It is the only
-local engine that recognises about as well as Cloud. Everything about it is in section 16.
+**Removed 2026-12-06 (owner):** the two CPU evaluation engines on the official
+[OHF-Voice wyoming-faster-whisper](https://github.com/OHF-Voice/wyoming-faster-whisper) image with sherpa-onnx,
+`wyoming-parakeet` (NVIDIA Parakeet TDT 0.6B v3 int8, 2 replicas + PDB) and `wyoming-kroko` (Kroko streaming
+zipformers de/en). They lost to Whisper Arc fast and were never assigned to a pipeline. HelmReleases, PDB, the shared
+`wyoming-stt-scripts` ConfigMap and their PVCs are gone; their measurements stay in sections 13-15 as history, and the
+gotchas in section 3 apply if the image is ever used again (`git revert` of the removal commit restores the manifests;
+models re-download on first start).
 
 F-13 (2026-12-05) tested larger models (closed, no pilot; section 15). Its Whisper-on-Arc server was the starting
 point for F-21 and is now the production engine of sections 16-17.
@@ -26,61 +28,55 @@ It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
 was too slow on an overloaded host. **Status since 2026-12-06 (owner): all 8 house Assist pipelines (Home, Mathias,
 Andrea, Household; EN + DE) use "Whisper Arc fast" (`stt.whisper_arc_fast`, section 16). It is production voice for
-the whole house, one replica, no failover; Home Assistant Cloud STT is the way back (section 11).** Parakeet and Kroko
-remain unassigned evaluation engines. Its observability (bridge `/metrics`, a synthetic probe through HA every
+the whole house, one replica, no failover; Home Assistant Cloud STT is the way back (section 11).** Its observability (bridge `/metrics`, a synthetic probe through HA every
 30 min, alerts, dashboard row) is section 17.
 
 ## 2) Overview
 
 | Item | Value |
 |---|---|
-| Namespace / workloads | `home-automation` / StatefulSets `wyoming-parakeet` (2 replicas, required anti-affinity, PDB `minAvailable: 1`), `wyoming-kroko` (1 replica) and `wyoming-ov` (1 replica, nuc14-02 Arc; section 16.4) |
-| Endpoints (ClusterIP only) | `wyoming-parakeet.home-automation.svc.cluster.local:10300`, `wyoming-kroko.home-automation.svc.cluster.local:10310`, `wyoming-ov.home-automation.svc.cluster.local:10330` (Wyoming, unencrypted microphone audio: never expose) |
-| Model cache | per-pod Longhorn PVC (`volumeClaimTemplates`, `data-<pod>`), filled once by the `fetch-models` init container from the sherpa-onnx GitHub release; the server runs `--local-files-only`, so a restart needs no internet |
-| Probes | startup = a real DE + EN transcription (`/scripts/warmup.py`), so a pod only turns Ready with both languages loaded; readiness/liveness = the image's Wyoming Describe/Info round trip (`python -m wyoming_faster_whisper.health_check`) |
-| Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
-| Metrics | Parakeet/Kroko: **no `/metrics`** upstream, alerts from kube-state-metrics (`wyoming-stt-alerts.yaml`). Whisper Arc fast: bridge `/metrics` on 9330 (`ov_whisper_*`, job `wyoming-ov-metrics`) and the HA STT probe (`stt_probe_*`), section 17 |
-| Home Assistant | three Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310, `stt.whisper_arc_fast` = Whisper Arc fast :10330 (`wyoming-ov`, section 16). Titles "Parakeet STT (eval)" / "Kroko STT (eval)" / "Whisper Arc fast". Since 2026-12-06 `stt.whisper_arc_fast` is the STT of all 8 house pipelines; Parakeet/Kroko are unassigned. |
-| Logs | Parakeet/Kroko log **every transcript at INFO**, not only with `--debug` (`wyoming-ov` logs timings only, section 16.4); they reach Elasticsearch like all pod logs |
+| Namespace / workloads | `home-automation` / StatefulSet `wyoming-ov` (1 replica, nuc14-02 Arc; section 16.4); `stt-bench` Deployment (idle bench client) |
+| Endpoint (ClusterIP only) | `wyoming-ov.home-automation.svc.cluster.local:10330` (Wyoming, unencrypted microphone audio: never expose) |
+| Model cache | Longhorn PVC `data-wyoming-ov-0` (`volumeClaimTemplates`); packages and models are checked against sha256 pins at start, nothing is downloaded (section 16.4) |
+| Probes | startup: port open (after the models are compiled and warmed up); readiness/liveness: Wyoming Describe/Info round trip (`/ov/health.py`), section 16.4 |
+| Metrics | bridge `/metrics` on 9330 (`ov_whisper_*`, job `wyoming-ov-metrics`), the HA STT probe (`stt_probe_*`) and kube-state-metrics pod alerts (`wyoming-stt-alerts.yaml`), section 17 |
+| Home Assistant | Wyoming config entry (UI-managed, not in git) `stt.whisper_arc_fast` = Whisper Arc fast :10330, the STT of all 8 house pipelines since 2026-12-06. The Parakeet/Kroko entries (`stt.faster_whisper_2`/`_3`) are removed with the engines (main session, 2026-12-06). |
+| Logs | `wyoming-ov` logs timings only, no transcripts (section 16.4); pod logs reach Elasticsearch |
 
 ## 3) Blueprints
 
-- `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
-- Removed F-13 test resources (Qwen servers, the F-13 Whisper bridge and its prompts): section 15.1 (historical).
-- `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
+- `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,helmrelease-bench}.yaml`
 - `app/{helmrelease-ov,ov-whisper-configmap,ov-metrics}.yaml` (`wyoming-ov`, "Whisper Arc fast"): sections 16-17.
-- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (Parakeet, Kroko, `wyoming-ov-0`;
+- `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (wyoming-faster-whisper image), evaluation only, remove afterwards.
+- Removed 2026-12-06: `app/{helmrelease-parakeet,helmrelease-kroko,pdb,scripts-configmap}.yaml` (Parakeet, Kroko).
+- Removed F-13 test resources (Qwen servers, the F-13 Whisper bridge and its prompts): section 15.1 (historical).
+- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (pod group for `wyoming-ov-<ordinal>`;
   bridge group `wyoming-stt.whisper-arc-fast`) and `stt-probe-alerts.yaml` (HA probe), section 17.
 - Probe: `kubernetes/apps/monitoring/techo5-voice-exporter/app/{stt-probe,stt-probe-clips}.yaml`, section 17.
 
-Gotchas found while deploying:
+Gotchas from the Parakeet/Kroko deployment (historical, wyoming-faster-whisper with `--stt-library sherpa`):
 
 1. **Use 3.10.1 or newer.** The 3.10.0 image cannot start with `--stt-library sherpa` (missing `sherpa_session.cfg`).
-2. **Pin the Parakeet model.** Under `--model auto`, English gets the English-only Parakeet **v2**; `WYO_WHISPER_MODEL=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` gives v3 for both languages. With a pinned model the server advertises 100 languages, not Parakeet's 25; HA shows them all.
+2. **Pin the Parakeet model.** Under `--model auto`, English gets the English-only Parakeet **v2**; `WYO_WHISPER_MODEL=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` gives v3 for both languages.
 3. **The package is an editable install in `/usr/src`.** Anything not started by `docker_run.sh` (init script, exec probes) needs `PYTHONPATH=/usr/src`.
-4. **Only the default language is preloaded.** Kroko loads one model per language on first use; the warm-up startup probe loads the rest before the pod is Ready.
-5. Kroko feeds 1.44 s of tail padding through the encoder at audio-stop; beam size auto-resolves to 5 (`modified_beam_search`).
+4. **Only the default language is preloaded.** Kroko loaded one model per language on first use; a warm-up startup probe loaded the rest before Ready.
+5. Kroko fed 1.44 s of tail padding through the encoder at audio-stop; beam size auto-resolved to 5 (`modified_beam_search`).
 
 ## 4) Operational Instructions
 
-**Bumping the image**: pin tag + digest in both HelmReleases (and `stt-bench` while it exists), read the upstream CHANGELOG for backend/routing changes, then rerun the benchmark (Example A, section 13). The startup log shows the loaded model only with `--debug` (`Selected stt-library 'sherpa' with model ...`); the Wyoming Info (`Describe`) shows it without.
-
-**Changing threads**: `WYO_WHISPER_CPU_THREADS` in the HelmRelease. `0` means one per physical core the container may use, which on these nodes is 14 (no CPU limit): do not use it.
-
-**Model downloads**: only a pod with an empty PVC downloads (init container, ~45 s for Parakeet, from the sherpa-onnx GitHub release); every later restart starts from the cached model with no internet access. A new replica (scale-up) gets its own PVC and downloads once.
+Operating `wyoming-ov` (image, bridge, pins, rebuild): section 16.4. `stt-bench` pins its own image tag + digest.
 
 ## 5) Examples
 
-### Example A: bump the image or change threads
+### Example A: change the Whisper Arc fast bridge or pins
 
-Pin the new tag + digest in all three HelmReleases (`stt-bench` too while it exists), read the upstream CHANGELOG for
-backend/routing changes, push, then repeat Test 1 and the Parakeet rows of 13.2 (`wybench.py --conc 4 --n 400`).
+Section 16.4 (rebuild and pin flow), then Test 1 and section 17.4.
 
 ### Example B: switching an assistant (done 2026-12-06: all 8 pipelines on Whisper Arc fast)
 
 Not part of this SOP's automation. Per pipeline: Settings -> Voice assistants -> pipeline -> Speech-to-text. Keep Home
 Assistant Cloud configured as the fallback. On 2026-12-06 the owner switched all 8 house pipelines to "Whisper Arc
-fast" at once (no pilot stage); Parakeet and Kroko stay unassigned. Switching back to Cloud is the same setting
+fast" at once (no pilot stage). Switching back to Cloud is the same setting
 (section 11).
 
 ## 6) Verification Tests
@@ -88,51 +84,28 @@ fast" at once (no pilot stage); Parakeet and Kroko stay unassigned. Switching ba
 ### Test 1: rollout and a real transcription
 
 ```bash
-kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko wyoming-ov   # 2/2, 1/1 and 1/1
-kubectl -n home-automation get pods -o wide | grep wyoming           # parakeet replicas on different nodes
-kubectl -n home-automation exec wyoming-parakeet-0 -- /usr/src/.venv/bin/python3 -m wyoming_faster_whisper.health_check
+kubectl -n home-automation get sts wyoming-ov                          # 1/1
+kubectl -n home-automation logs wyoming-ov-0 -c prepare | tail -1      # "verified: ... nothing downloaded"
 ```
 
-Expected: all Ready; health_check exit 0. The startup probe already proved a DE + EN transcription per pod.
+Then the synthetic probe through Home Assistant (section 17.4): a real DE + EN transcription end to end.
 
-### Test 2: failover (Home Assistant -> Service -> pods)
+### Test 2: failover (Home Assistant -> Service -> pod)
 
 Home Assistant's Wyoming STT opens a **new TCP connection per request** to the configured host:port
 (`homeassistant/components/wyoming/stt.py`: `AsyncTcpClient` per `async_process_audio_stream`), has **no retry and no
-connect/read timeout of its own**, and turns any `OSError` into an STT error for that one request. Pointing it at the
-ClusterIP Service therefore load-balances per request across Ready pods (Cilium kube-proxy replacement).
+connect/read timeout of its own**, and turns any `OSError` into an STT error for that one request.
 
-| Event | Effect on HA requests |
-|---|---|
-| Rolling restart / node drain (graceful) | endpoint removed first, preStop `sleep 5` lets in-flight requests finish, the other replica serves. Measured: 0 errors (section 13.3, `restart` rows) |
-| Process crash, node alive | in-flight request on that pod fails; new connections are refused instantly until the endpoint is removed (seconds) |
-| Node power loss / network loss | pod stays in the Service until the node is marked NotReady (~40-50 s). Connections to it hang on the kernel connect timeout instead of failing: those voice requests stall. Nothing on the server side fixes this; the PDB does not help (involuntary) |
-
-Pending tests (need the owner's explicit OK: direct, destructive cluster actions):
-
-Run with load on (`wybench.py --conc 2 --duration 600` from `stt-bench` against the Service, and the HA-path
-streamer against `stt.faster_whisper_2`), then count errors per second of the window:
-
-```bash
-# 1. unplanned crash of one replica (no preStop, no grace)
-kubectl -n home-automation delete pod wyoming-parakeet-1 --grace-period=0 --force
-# 2. node drain (graceful, PDB-guarded) of the node hosting one replica -- affects every pod on that node
-kubectl drain k8s-nuc14-0X --ignore-daemonsets --delete-emptydir-data --timeout=10m
-kubectl uncordon k8s-nuc14-0X
-```
-
-Expected from the design (table above): (1) the requests in flight on that pod fail and nothing else;
-(2) zero failures. A real power-loss test (node off) is the only way to measure the ~40-50 s stall window.
+`wyoming-ov` is a **single replica** (one Arc slot): there is no failover. A restart, drain or crash of nuc14-02 means
+no local STT until the pod is Ready again; the way back is Home Assistant Cloud STT (section 11). A node power or
+network loss makes HA requests hang until the node is marked NotReady (~40-50 s). The two-replica failover design and
+its measurements belonged to Parakeet (section 13.3, removed 2026-12-06).
 
 ## 7) Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Pod never Ready, startup probe failing | model download blocked (empty PVC) or a language model failed to load in `warmup.py` | `kubectl -n home-automation logs <pod> -c fetch-models`, then `-c app` (Parakeet) / `-c t4` (Kroko) |
-| `--stt-library sherpa` fails at start (`sherpa_session.cfg`) | image older than 3.10.1 | pin >= 3.10.1 (gotcha 1) |
-| English transcribed by Parakeet v2 | `WYO_WHISPER_MODEL` unpinned (`auto`) | pin `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (gotcha 2) |
-| `ModuleNotFoundError: wyoming_faster_whisper` in probes/init | missing `PYTHONPATH=/usr/src` | gotcha 3 |
-| HA voice request stalls ~40-50 s | node lost, pod still in the Service endpoints | Test 2 table; nothing to fix server-side |
+| HA voice request stalls ~40-50 s | node lost, pod still in the Service endpoints | Test 2; nothing to fix server-side |
 | `wyoming-ov-0` stuck in `Init:Error` | a file on the PVC does not match `pins.json`, or the PVC is empty | `kubectl -n home-automation logs wyoming-ov-0 -c prepare` lists the files; section 16.4 |
 
 ## 8) Diagnose Examples
@@ -140,7 +113,7 @@ Expected from the design (table above): (1) the requests in flight on that pod f
 ### Diagnose Example 1: WyomingSttPodNotReady
 
 ```bash
-kubectl -n home-automation get pods -o wide | grep -E 'wyoming-(parakeet|kroko|ov)'
+kubectl -n home-automation get pods -o wide | grep -E 'wyoming-ov'
 kubectl -n home-automation describe pod <pod>
 kubectl -n home-automation logs <pod> --all-containers --tail=100
 ```
@@ -151,16 +124,15 @@ kubectl -n home-automation logs <pod> --all-containers --tail=100
 kubectl -n home-automation get pod <pod> -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}'
 ```
 
-`OOMKilled`: raise the memory limit (Parakeet RSS is 1.3-1.4 GiB; `wyoming-ov` uses 4.6 GiB when serving and peaks at
+`OOMKilled`: raise the memory limit (`wyoming-ov` uses 4.6 GiB when serving and peaks at
 5.4 GiB while compiling at start, limit 8Gi). Anything else: read the previous log (`--previous`).
 
 ## 9) Health Check
 
 ```bash
-kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko wyoming-ov
+kubectl -n home-automation get sts wyoming-ov
 kubectl -n home-automation logs wyoming-ov-0 -c prepare | tail -1        # "verified: ... nothing downloaded"
-kubectl -n home-automation get pdb wyoming-parakeet                      # allowed disruptions 1
-kubectl -n home-automation get endpointslice -l kubernetes.io/service-name=wyoming-parakeet
+kubectl -n home-automation get endpointslice -l kubernetes.io/service-name=wyoming-ov
 kubectl -n monitoring get prometheusrule wyoming-stt-alerts stt-probe-alerts
 kubectl -n monitoring get cronjob stt-probe; kubectl -n monitoring logs job/$(kubectl -n monitoring get jobs -o name | grep stt-probe | tail -1 | cut -d/ -f2)
 ```
@@ -171,9 +143,8 @@ Whisper Arc fast end to end: section 17.4.
 
 - Services stay `ClusterIP`; never an HTTPRoute or LoadBalancer (unencrypted microphone audio).
 - Pods: non-root uid 1000, read-only root filesystem, all capabilities dropped, no service-account token, seccomp RuntimeDefault.
-- **Transcripts are logged at INFO** and reach Elasticsearch. Before any pipeline is switched, decide with the owner
-  between a log-level override for the `wyoming_faster_whisper.dispatch_handler` logger and dropping those lines in
-  the log pipeline (gate for Example B).
+- The removed Parakeet/Kroko servers (wyoming-faster-whisper) logged **every transcript at INFO**; that exposure ended
+  with their removal on 2026-12-06 (already-ingested lines age out with the Elasticsearch retention).
 - F-13: the HA-token secret `wyoming-stt-hass` was removed with the Qwen servers on 2026-12-05; the token was never
   set, so nothing to revoke (section 15.2).
   `wyoming-ov` follows the same pod security (non-root, read-only root, caps dropped; it adds supplemental group 44
@@ -184,7 +155,7 @@ Whisper Arc fast end to end: section 17.4.
   critical finding; the PVC-write bypass of the start check and the unbounded audio buffer were fixed the same
   day). Still open: code and models live on a PVC and in a ConfigMap, not in a baked image; the build-only
   packages on the PVC are not pinned; no NetworkPolicy (below).
-- `wyoming-ov` never logs transcripts (timings only). Parakeet and Kroko still do (above).
+- `wyoming-ov` never logs transcripts (timings only).
 - No NetworkPolicy in `home-automation` (namespace posture): any pod can open a Wyoming session, but only gets the
   transcript of audio it sends itself.
 
@@ -192,8 +163,11 @@ Whisper Arc fast end to end: section 17.4.
 
 - Assistants: switch the pipeline STT back to Home Assistant Cloud in the HA UI (no cluster change).
 - Image/config: `git revert <commit>`; the HelmRelease upgrade remediation rolls back.
+- Parakeet/Kroko removal (2026-12-06): `git revert` of that commit restores the HelmReleases, PDB and scripts
+  ConfigMap; the pods get new empty PVCs and download their models once (init container). The old PVC data is gone.
+  The HA Wyoming entries would have to be re-added in the UI.
 - Remove entirely: take `./wyoming-stt/ks.yaml` out of `kubernetes/apps/home-automation/kustomization.yaml`, delete
-  the three HA Wyoming entries, drop `wyoming-stt-alerts.yaml` (`docs/sops/app-decommission.md`; PVCs per
+  the HA Wyoming entry, drop `wyoming-stt-alerts.yaml` (`docs/sops/app-decommission.md`; PVCs per
   `docs/sops/storage-safety.md`).
 
 ## 12) References
@@ -762,6 +736,10 @@ Raw results, bridge v5 and scripts: techo5-pr-drafts `prompt-raw/` (not in this 
 
 ## Version History
 
+- `2026.12.06-eval-removed`: Parakeet and Kroko evaluation engines removed (owner, 2026-12-06): HelmReleases, PDB,
+  `wyoming-stt-scripts` ConfigMap and the PVCs `data-wyoming-parakeet-{0,1}`, `data-wyoming-kroko-0` (8 Gi) deleted;
+  pod alerts now match `wyoming-ov-<ordinal>` only; sections 1-11 rewritten for the single engine, sections 13-15 kept
+  as history.
 - `2026.12.06-prompt`: section 18, room-name initial prompt measured on the 390-clip bench (German -1.5, mixed -6,
   names unchanged, rooms +1 clip): not rolled out; lab pod added and removed.
 - `2026.12.06-obs`: Whisper Arc fast is the STT of all 8 house pipelines (owner, 2026-12-06). Section 17: bridge

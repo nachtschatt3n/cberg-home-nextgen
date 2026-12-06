@@ -1,10 +1,10 @@
 ---
-# wyoming-stt (home-automation): local speech-to-text pods (Parakeet v3, Kroko
-# streaming, and "Whisper Arc fast" wyoming-ov, since 2026-12-06 the STT engine of
-# every house Assist pipeline, single replica). Pod health comes from
-# kube-state-metrics plus the pods' exec probes (a Wyoming Describe/Info round trip,
-# not just an open port). Parakeet/Kroko expose no /metrics; the Whisper Arc fast
-# bridge does (ov_whisper_*, job wyoming-ov-metrics; group wyoming-stt.whisper-arc-fast
+# wyoming-stt (home-automation): local speech-to-text pod "Whisper Arc fast"
+# (wyoming-ov), since 2026-12-06 the STT engine of every house Assist pipeline,
+# single replica. The Parakeet and Kroko evaluation engines were removed
+# 2026-12-06. Pod health comes from kube-state-metrics plus the pod's exec probes
+# (a Wyoming Describe/Info round trip, not just an open port). The bridge exposes
+# /metrics (ov_whisper_*, job wyoming-ov-metrics; group wyoming-stt.whisper-arc-fast
 # below). End-to-end through Home Assistant: stt-probe-alerts.yaml. The idle
 # stt-bench client is deliberately not covered. The pod regex matches StatefulSet
 # pods only (name-<ordinal>). Tests: runbooks/tests/test-stt-probe-alerts.py.
@@ -29,7 +29,7 @@ spec:
             summary: Wyoming STT pod {{ $labels.pod }} is not ready
           expr: |
             sum by (namespace, pod) (
-              kube_pod_status_ready{namespace="home-automation", pod=~"wyoming-(parakeet|kroko|ov)-[0-9]+", condition="true"}
+              kube_pod_status_ready{namespace="home-automation", pod=~"wyoming-ov-[0-9]+", condition="true"}
             ) == 0
           for: 5m
           labels:
@@ -42,7 +42,7 @@ spec:
               "%.0f" }} times in the last 15 minutes. Check for OOM or a model load failure.
             summary: Wyoming STT pod {{ $labels.pod }} is crash looping
           expr: |
-            rate(kube_pod_container_status_restarts_total{namespace="home-automation", pod=~"wyoming-(parakeet|kroko|ov)-[0-9]+"}[15m]) * 900 > 2
+            rate(kube_pod_container_status_restarts_total{namespace="home-automation", pod=~"wyoming-ov-[0-9]+"}[15m]) * 900 > 2
           for: 5m
           labels:
             category: home-automation
@@ -54,7 +54,7 @@ spec:
               in the last 15 minutes. Monitor for repeated restarts.
             summary: Wyoming STT pod {{ $labels.pod }} restarted
           expr: |
-            increase(kube_pod_container_status_restarts_total{namespace="home-automation", pod=~"wyoming-(parakeet|kroko|ov)-[0-9]+"}[15m]) > 0
+            increase(kube_pod_container_status_restarts_total{namespace="home-automation", pod=~"wyoming-ov-[0-9]+"}[15m]) > 0
           for: 1m
           labels:
             category: home-automation
