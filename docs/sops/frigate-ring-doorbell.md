@@ -1,7 +1,7 @@
 # SOP: Frigate Ring Doorbell Stream (front_door)
 
 > Description: How Frigate's go2rtc serves the Ring doorbell on demand only, why the Frigate camera `front_door` stays disabled, and how to check that no permanent Ring session exists.
-> Version: `2026.12.06.2`
+> Version: `2026.12.06.3`
 > Last Updated: `2026-12-06`
 > Owner: `cluster-ops`
 
@@ -128,18 +128,21 @@ new token and update `FRIGATE_RING_DOOR` via SOPS.
   something holds the stream permanently; find the consumer in the
   `consumers` list (remote address) and remove it.
 
-## 6) Verification Tests (post-change checks)
+## 6) Verification Tests
 
 Do not press the doorbell or play anything on the Shows for these.
 
 ### Test 1: idle stream holds no Ring session
 ```bash
 mise exec -- kubectl -n home-automation exec deploy/frigate -c frigate -- \
-  curl -s localhost:1984/api/streams | jq '.front_door'
+  curl -s localhost:1984/api/streams \
+  | jq -c '.front_door | {consumers: ((.consumers // []) | length), producers: [(.producers // [])[] | del(.url) | {format_name, bytes_recv}]}'
 ```
-Expected: `front_door` exists, `consumers` empty/null, and no `producers`
-entry with an open connection (no `remote_addr`/byte counters, only the
-configured URL). Run it right after the restart and again later.
+Never print `.producers[].url`: Frigate substitutes `{FRIGATE_RING_DOOR}`
+before go2rtc sees it, so the URL contains the live Ring refresh token.
+Expected: `consumers: 0` and every producer `{format_name: null,
+bytes_recv: null}` (configured, not connected). Run it right after the
+restart and again later.
 If failed: a permanent consumer exists; see Example B.
 
 ### Test 2: on-demand open and close
@@ -173,9 +176,46 @@ Expected: every enabled camera has `camera_fps` > 0; `front_door` is absent.
 mise exec -- kubectl -n home-automation logs deploy/frigate -c frigate --since=10m | grep -i -E "go2rtc|ring|front_door"
 ```
 
-## 9) References
+## 9) Health Check
+
+- Frigate pod Ready, no restarts:
+  `mise exec -- kubectl -n home-automation get pod -l app.kubernetes.io/name=frigate`
+- Test 1 (idle, no Ring producer) and Test 3 (other cameras record).
+- After a real ring: the Shows show the front door within a few seconds, and
+  Test 1 shows the producer closed again ~1 min after the 60 s view ends.
+
+## 10) Security Check
+
+- The Ring refresh token lives only in the SOPS Secret
+  `frigate-rtsp-credentials` (`FRIGATE_RING_DOOR`); the ConfigMap only holds
+  the `{FRIGATE_RING_DOOR}` placeholder.
+- Never print go2rtc `producers[].url` or the Frigate `/api/config` raw
+  output; both carry the substituted token.
+- The go2rtc RTSP restream (`:8554`) is reachable only inside the cluster
+  via the ClusterIP Service; it is not on any HTTPRoute.
+- Frames from Test 2 are not saved or printed.
+
+## 11) Rollback Plan
+
+- Revert the GitOps change: `git revert <sha> && git push` (Reloader restarts
+  Frigate once). Reverting `b32a91815` returns to stream off (`streams: {}`).
+- Fast manual off without revert: see section 4, "Turn the stream fully off
+  again".
+- If the doorbell is late/missing again with the stream on demand, turn the
+  stream off first, then investigate (Example B).
+
+## 12) References
 
 - `kubernetes/apps/home-automation/frigate-nvr/app/configmap.sops.yaml`
 - `kubernetes/apps/home-automation/frigate-nvr/app/secret.sops.yaml`
 - `docs/sops/frigate-memory-leak.md`
-- Commits `3bc728a5b` (stream + camera off), `b3b656bda` (HA Ring push fix)
+- Commits `3bc728a5b` (stream + camera off), `b3b656bda` (HA Ring push fix),
+  `b32a91815` (stream back on demand, camera stays off)
+
+## Version History
+
+| Version | Date | Change |
+|---|---|---|
+| `2026.12.06` | 2026-12-06 | Stream and camera disabled for the doorbell test (`3bc728a5b`) |
+| `2026.12.06.2` | 2026-12-06 | Stream on demand, camera off (`b32a91815`); post-change checks |
+| `2026.12.06.3` | 2026-12-06 | Token-safe Test 1, Health/Security/Rollback sections |
