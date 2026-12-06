@@ -257,7 +257,7 @@ silently tightening every migrated app from 60s to 15s. The gateway-wide
 | App whose Ingress set an explicit longer `proxy-read-timeout` | carry that number explicitly (nextcloud: `300s`) |
 | Streaming / long-poll / websocket-capable apps | `3600s` (anythingllm, open-webui, jellyfin, immich, teslamate, matter-server, mosquitto, iobroker …) |
 | **Persistent** websockets | **`0s`** = no timeout, per the Gateway API spec (nextcloud `/push` → `nextcloud-notify-push`) |
-| **Home Assistant** (`hass`, chart-rendered route) | **`0s`** via the route-scoped BTP `home-automation/home-assistant` (`requestTimeout: 0s`, `mergeType: StrategicMerge`) — see below |
+| **Home Assistant** (`hass`, chart-rendered route) | **`0s`** via the route-scoped BTP `home-automation/home-assistant` (`requestTimeout: 0s`, `streamIdleTimeout: 1h`, `mergeType: StrategicMerge`) — see below |
 
 **Why Home Assistant has its own timeout (I-21, 2026-12-06).** Envoy's route
 timeout covers the WHOLE response, not the time to first byte. HA serves
@@ -271,10 +271,12 @@ rather than `rules[].timeouts`, because the route is rendered by the
 app-template chart. `0s`, not a fixed cap like 8h, because a radio station can
 outlast any cap. Compression is inherited from `envoy-compression` via
 `StrategicMerge` (audio/* and `text/event-stream` are outside Envoy's default
-compressible types, so streams pass uncompressed). The only remaining bound is
-Envoy Gateway's per-route stream idle timeout (1h of zero bytes), deliberately
-left in place to reap hung streams. Same pattern as
-`home-automation/music-assistant-sendspin`.
+compressible types, so streams pass uncompressed). Gotcha: with
+`requestTimeout: 0s` Envoy Gateway ALSO renders the route's `idle_timeout` as
+`0s` (disabled), so the policy pins `streamIdleTimeout: 1h` to keep the
+previous hung-stream bound (fires only after 1h of zero bytes). Verify with the
+admin config dump: route `timeout: 0s`, `idle_timeout: 3600s`. Same pattern as
+`home-automation/music-assistant-sendspin` (which disables idle on purpose).
 
 > **A `curl /` check returns in milliseconds and can NEVER detect a timeout
 > regression.** This class of defect is invisible to the smoke test and

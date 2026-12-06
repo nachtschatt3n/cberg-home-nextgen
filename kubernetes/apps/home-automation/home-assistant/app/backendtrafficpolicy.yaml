@@ -30,8 +30,12 @@ spec:
     http:
       # 0s = no request timeout (Gateway API semantics). Not 8h: a radio
       # station can legitimately play for longer than any fixed cap, and a cap
-      # would just move the cut. Hung streams are still bounded by the route's
-      # stream idle timeout (Envoy Gateway's 1h default, left in place): it
-      # only fires after an hour with zero bytes in either direction, which an
-      # active audio stream never reaches.
+      # would just move the cut.
       requestTimeout: 0s
+      # Pinned explicitly: with requestTimeout 0s Envoy Gateway also renders
+      # the route's idle_timeout as 0s (disabled), dropping the 1h stream idle
+      # timeout this route had before. 1h restores that bound so hung streams
+      # are still reaped. It only fires after an hour with zero bytes in either
+      # direction, which an active audio stream, the SSE stream or HA's
+      # websocket never reaches.
+      streamIdleTimeout: 1h
