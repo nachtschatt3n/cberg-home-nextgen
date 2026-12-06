@@ -1,7 +1,7 @@
 # SOP: Frigate Ring Doorbell Stream (front_door)
 
 > Description: How Frigate's go2rtc serves the Ring doorbell on demand only, why the Frigate camera `front_door` stays disabled, and how to check that no permanent Ring session exists.
-> Version: `2026.12.06.3`
+> Version: `2026.12.06.4`
 > Last Updated: `2026-12-06`
 > Owner: `cluster-ops`
 
@@ -170,6 +170,7 @@ Expected: every enabled camera has `camera_fps` > 0; `front_door` is absent.
 | Test 2 returns 500 / no frame | Ring refresh token expired or Ring cloud down | Mint a new token, update `FRIGATE_RING_DOOR` via SOPS |
 | `front_door` producer stays open | A permanent consumer (camera input, preload, preloaded HA stream) | Remove it; see Example B |
 | A camera records nothing after a Frigate restart (no new segments), ffmpeg logs "no packets" / audio input times out every 30 s | RTSP over UDP (`preset-rtsp-udp`) gets no packets after the reconnect; TCP works with the same URL | Set that input to `preset-rtsp-generic` (TCP, like `living_room`/`kitchen`); done for `entry` and `kids` on 2026-12-06 |
+| Log full of `Fatal Python error: Segmentation fault` in `embeddings` (`jina_v1_embedding` -> OpenVINO `compile_model`), watchdog restarts it every 10 s | Known startup race after every Frigate start (2 to 24 restarts, settles within ~5 min; seen daily since 2026-11-29) | Not related to camera config; wait 5 min. Only act if it is still looping after ~10 min |
 
 ## 8) Diagnose Examples
 
