@@ -570,6 +570,21 @@ spec:
                 #    22:41 local time" keeps only the local time, "(07:35 UTC)" /
                 #    "(Europe/Berlin)" / ", Berlin time" are dropped. `ha` output is
                 #    already local; this catches any other UTC source.
+                #    v9 (2026-12-06, operator-approved): household said at 14:39 "with
+                #    no room named. The list has many lights off, so I should not guess
+                #    ... Per the voice rules, a reply ending in "?" can reopen the mic
+                #    ... I'll ask which room.\n\nWhich room ...? The living room ...
+                #    are good candidates." and voice-mathias at 14:43 "That's ambiguous.
+                #    I guessed the dining room light and shouldn't have. I'll ask ...".
+                #    (i) RULES: talk about the voice rules / instructions, the mic, a
+                #    reply "ending in", guessing ("I guessed", "I shouldn't have", "I
+                #    should not guess"), mishearing/transcripts, "no room named", "I'll
+                #    ask which ...", "the list has many lights" is dropped wherever it
+                #    is; (ii) a lowercase remnant of a cut sentence ("with no room
+                #    named.") goes with it; (iii) when something was dropped and a
+                #    question remains, the reply ends at the last question so the mic
+                #    reopens for the answer. Unchanged answers stay byte-identical.
+                #    Offline 37/37 (11 leak incl. both incidents, 26 legit).
                 # Tradeoffs accepted for voice: no filler, each answer message arrives
                 # in one burst at its end; a refused reply is discarded as upstream.
                 # The object stays truthy, so the "ended before message_stop" check
@@ -586,7 +601,7 @@ spec:
                 const fs = require('fs'), path = require('path'), cp = require('child_process');
                 const dir = process.argv[2];
                 const NEEDLE = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? createDeferredEventBuffer(stream) : void 0;';
-                const MARK = '/*oc-voice-stream-v8*/';
+                const MARK = '/*oc-voice-stream-v9*/';
                 // v5 narration scrub + short-question tail guard: a real function, embedded via
                 // toString() (no escaping), so it must stay self-contained.
                 function ocScrubNarration(s0) {
@@ -614,6 +629,11 @@ spec:
                   // STRONG: self-talk about language choice, voice mode, tools or instructions.
                   // Never legit in a spoken answer, so the sentence is dropped wherever it appears.
                   const STRONG = /\b(voice[- ]?mode|sprachmodus|(home assistant|voice|spoken|speech) (turn|request|context)\b|plain spoken|spoken sentences|plain sentences|(i('ll| will| should| must)?|ich) (answer|reply|respond|antworte) (directly|briefly|in (english|german|deutsch|englisch)|auf (deutsch|englisch))|(answering|replying|responding) (directly|briefly|in (english|german|deutsch|englisch))|(question|frage|anfrage) ((is|ist|was|war) )?(in|auf) (english|german|deutsch|englisch)|(in|auf) (english|german|deutsch|englisch),? (since|because|as|weil|da|denn)\b|(my|meine[nr]?) (instructions|rules|guidelines|anweisungen|regeln)\b|system ?prompt|per (the|my) (instructions|rules)|laut (meinen|den) (anweisungen|regeln)|no (tool|tool call|lookup) (is )?(needed|required|necessary)|tool[- ]?calls?\b|dispatch_action|tool_describe|tool_search|i (do not have|don't have|have no|lack)( a| any)? (?!the\b)[a-z_-]+ tools?\b|i (do not have|don't have|have no) (a |any )?tools?\b|i('ll| will| need to| must| should)? (use|call) (the |a |my )?[a-z_-]+ tool\b|(using|calling) the [a-z_-]+ tool\b|keeping (it|this|the answer) (short|brief|concise))/i;
+                  // v9 (2026-12-06): reasoning about the voice rules, the mic, guessing, a lookup's list or
+                  // the request's clarity ("Per the voice rules, a reply ending in "?" can reopen the mic",
+                  // "The list has many lights off, so I should not guess", "That's ambiguous. I guessed the
+                  // dining room light and shouldn't have.", "I'll ask which room.") is dropped wherever it is.
+                  const RULES = /(\b(voice rules|sprachregeln|(per|according to|following|under|by) (the|my|these|those) (\w+ )?(rules|instructions|guidelines)|(laut|nach|gemäß) (den|meinen) (\w+ )?(regeln|anweisungen)|re-?opens? the mic|keeps? the mic open|the mic (open|again)|mikro(fon)? (wieder )?(öffnet|offen|öffnen)|(a|the|my) (reply|answer) ending in|short question is (acceptable|fine|ok|okay|allowed|appropriate)|(is|was|it's|this is|that's|not) (a )?(clear|unclear) (request|command)|i (guessed|assumed)|i (shouldn't|should not) have|i (should not|shouldn't|must not|won't|will not|can't|cannot|don't want to|do not want to) (just )?guess|could be a mis(hearing|transcription|heard)|(likely|probably|maybe|seems to be|sounds like) (a )?mis(heard|hearing|transcri\w*|recogni\w*)|(transcript|transcription|speech recognition) (is|was|looks|seems|sounds)|no (room|area|device|light) (was |is )?(named|given|specified|mentioned)|(kein|ohne) (raum|zimmer) (genannt|angegeben)|i('ll| will| should| need to| must)? ask (which|what|where|whether|for)|ich frage (nach|welche[nrs]?|wo)|the (entity |device |light |tool |lookup |search )?(list|results?|output) (has|shows|showed|contains|returned|returns|lists|includes) (many|several|multiple|lots of|no|\d+|a few|some) (lights|lamps|entities|devices|switches|matches|candidates|rooms|options))\b|^(so |okay,? |hmm,? )?(that's|that is|this is|the (request|command|input) is) (ambiguous|unclear|garbled)\b)/i;
                   // A sentence that opens with the chosen language: "English, since ...", "Deutsch, weil ...".
                   const LANGLEAD = /^(english|german|deutsch|englisch)\b\s*[,.:;\u2014-]\s*(since|because|as|weil|da|denn|the|die|der)\b/i;
                   // LEAD: third-person / interpretation narration; dropped only in the opening.
@@ -621,7 +641,7 @@ spec:
                   const PLAN = /^(so )?(i('ll| will| am going to|'m going to)|ich (werde|antworte|gebe))\b/i;
                   const parts = s.match(/[^.!?\n]+(?:[.!?]+["'\u201d\u201c)]*|\n+|$)\s*/g);
                   if (!parts) return s;
-                  const strong = (p) => STRONG.test(p) || LANGLEAD.test(p);
+                  const strong = (p) => STRONG.test(p) || LANGLEAD.test(p) || RULES.test(p);
                   const meta = (p) => strong(p) || LEAD.test(p);
                   // 1) opening window: third-person narration in the first 3 sentences makes everything
                   //    before it preamble too ("Okay. The user wants ..."): cut through the last one.
@@ -639,6 +659,8 @@ spec:
                     const p = parts[i].trim();
                     if (!p) { i++; continue; }
                     if (meta(p) || (dropped && PLAN.test(p))) { dropped = true; i++; continue; }
+                    // v9: a lowercase remnant of a cut sentence ("with no room named.") goes with it
+                    if (dropped && /^[a-zäöü]/.test(p)) { i++; continue; }
                     break;
                   }
                   // 3) strong self-talk later in the answer is dropped too
@@ -648,7 +670,12 @@ spec:
                     return true;
                   });
                   if (!dropped) return s;
-                  const rest = kept.join('').trim();
+                  let rest = kept.join('').trim();
+                  // v9: after dropped reasoning, a clarifying question is the LAST thing spoken (it keeps the
+                  // mic open for the answer): "Which room? The living room or kitchen are good candidates." ->
+                  // "Which room?"
+                  const q = rest.match(/^[\s\S]*\?["'\u201d)]*(?=\s)/);
+                  if (q && /\S/.test(rest.slice(q[0].length))) rest = q[0].trim();
                   if (rest) return rest;
                   // 4) nothing but meta: never speak it; a short neutral line in the answer's language
                   return /\b(deutsch|englisch|weil|frage|nutzer|antworte|ich|ist|nicht|und)\b/i.test(s)
@@ -716,7 +743,7 @@ spec:
                     // npm normally restores pristine files each boot; if a v2/v3-patched line
                     // survived, revert it to the upstream line first so v5 can apply (v3+
                     // embeds a multi-line function, hence [\s\S] instead of [^\n]).
-                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[234567]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
+                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[2345678]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
                     if (!src.includes(NEEDLE)) continue;
                     // the gate closes over `output`: require its declaration right before the target
                     const at = src.indexOf(NEEDLE);

@@ -678,6 +678,68 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   already honours a "Pipeline language: xx" line). Rollback: delete the
   `VOICE-LANG PATCH` block (pod roll), restore the AGENTS.md backups and
   revert the seed keys.
+  **No guessing on unclear commands + scrub v9 (2026-12-06, operator-
+  approved):** voice-mathias, living-room Show, 14:43: STT "Tiling room
+  light off." -> `ha call light.turn_off light.dining_room` (a guess), then
+  "That's ambiguous. I guessed the dining room light and shouldn't have.
+  ..."; "Tiring them later off." -> "Okay.". household at 14:39 spoke its
+  reasoning ("with no room named. The list has many lights off, so I should
+  not guess ... Per the voice rules, a reply ending in "?" can reopen the
+  mic ... I'll ask which room.") with the question in the middle. Fix:
+  (1) VOICE MODE v5.12 in the three voice AGENTS.md (+ the three
+  `workspace-agents*.md` seeds): new bullet UNCLEAR COMMAND (overrides NOT
+  FOR ME): a command to switch/dim/open/close/lock/play/set whose device or
+  room is unclear or garbled gets NO tool call and NO guess, only one short
+  question (4+ words, so the v5 tail guard keeps the "?" and the mic
+  reopens): "Which light do you mean?" / "Welches Licht meinst du?". TV or
+  chatter stays "Hm.". NO NARRATION no longer says "do the most likely
+  thing"; HOUSE COMMANDS act only on a CLEAR request; the read-last
+  reminders split chatter ("Hm.") from unclear commands (question). Main was
+  trimmed of redundant examples (incl. the "Moment, ich schaue nach."
+  example that contradicted no-filler) and is 39,615 chars of the 40,000
+  `bootstrapMaxChars`. In-pod backups `.bak-pre-noguess-20261206`.
+  (2) Scrub v9 (marker `oc-voice-stream-v9`, see the VOICE-STREAM comment):
+  RULES self-talk (voice rules, "per the rules", the mic, "ending in",
+  guessing, mishearing/transcript, "no room named", "I'll ask which", "the
+  list has many lights") is dropped anywhere; a lowercase remnant of a cut
+  sentence goes with it; after a drop the reply ends at its last question.
+  Offline 37/37 (11 leaks incl. both incidents, 26 legit unchanged); v8 let
+  8 of the 11 through. (3) Replay test, NON-ACTUATING: the endpoint cannot
+  block `exec`/`familyha control` per request (client tools that shadow
+  agent tools are rejected; family-mcp control has no dry-run), so the
+  replay runs in-pod straight against anthropic-voice/claude-haiku-5-5
+  (thinking off) with the real project context (AGENTS/SOUL/IDENTITY/USER/
+  MEMORY), skills block, HA VOICE MODE text + voice-lang line and
+  hand-defined `exec`/`dispatch_action`/`familyha__*` tools; `ha call` runs
+  only as `--dry-run` with HA_URL on a dead port, `familyha control` is a
+  stub, read verbs run for real. Gap: the ~51K OpenClaw base prompt is not
+  stored anywhere (trajectory truncates it), so it is approximated. Result,
+  old -> new AGENTS.md, 3 agents: garbled commands 54 turns each: actuated
+  5 -> 0, ended in a question 28 -> 52 (the 2 others: a non-existent room,
+  "I couldn't find a light for the bloom room", no action); clear commands
+  still resolve and call the right entity (22/24 dry-run calls; the 2
+  others found the kitchen light already on); "Is the kitchen light on?"
+  answered via a read; TV line -> "Hm.". (4) TOOLS.md fold regression fixed
+  on the way: openclaw >= 2026.11 doctor folds `~/clawd/TOOLS.md` (re-seeded
+  every boot from `workspace-tools.md`) into AGENTS.md unless AGENTS.md
+  already contains it VERBATIM. An in-pod removal of the Playwright
+  subsection from main's Tools block (camofox change, same day) broke the
+  match, so the next boot appended all 7.8K again (main 47.4K, over the
+  limit). The duplicate was removed in-pod (backup
+  `.bak-pre-tools-dedupe-20261206`) and the `workspace-tools.md` seed now
+  equals the edited block (Playwright subsection removed), so the fold is a
+  no-op again. Rule: edit main's Tools block only together with that seed.
+  Possible code guard (proposed, NOT built): `ha call` in a VOICE turn could
+  refuse a light/switch/cover/media call when the newest user message (read
+  from the transcript, as the unlock gate does) names neither the entity's
+  area/alias nor its name, printing "ASK: which <device>?". Cheap, but it
+  would also refuse legit context follow-ups ("turn it off again"), so it
+  needs an allowance for an entity named in the previous turn. Rollback:
+  AGENTS.md from `.bak-pre-noguess-20261206` (main's backup still holds the
+  duplicate TOOLS.md copy: delete the copy that includes "### Browser
+  (Playwright MCP)" afterwards), revert the commit (seeds + scrub back to
+  v8, one pod roll; keep the `workspace-tools.md` change or main grows
+  again).
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
