@@ -4,7 +4,7 @@
 > cluster: the bgutil PO-token sidecar, how the owner adds the provider in the
 > MA UI, and how to recover when the login cookie expires.
 > **Status: sidecar RE-ENABLED 2026-12-06 evening.** See section 0.
-> Version: `2026.12.06.3`
+> Version: `2026.12.06.4`
 > Last Updated: `2026-12-06`
 > Owner: `platform-sre`
 
@@ -18,9 +18,9 @@ History on 2026-12-06:
 - `851cbad19`: removed the same afternoon, unused. MA's `ytmusic` provider
   needs **YouTube Music Premium**, and the account then had only **YouTube
   Premium Lite**, which does not include it.
-- Evening: re-enabled by reverting `851cbad19`. The owner upgraded to
-  **Google One AI Ultra**, which includes full YouTube Premium (with YouTube
-  Music Premium).
+- Evening: re-enabled by reverting `851cbad19`. The account now has
+  **YouTube Premium** (includes YouTube Music Premium; YouTube Premium Lite is
+  not enough).
 
 Pin re-checked at re-enable: `bgutil-ytdlp-pot-provider` 2.0.2 is still the
 newest release (GitHub, PyPI, Docker Hub `2.0.2-node` digest unchanged). MA
