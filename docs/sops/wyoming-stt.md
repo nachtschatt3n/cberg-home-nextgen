@@ -1,8 +1,8 @@
 # SOP: Wyoming STT (local speech-to-text: Parakeet v3, Kroko, Whisper Arc fast)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
-> Version: `2026.12.05-f21-final`
-> Last Updated: `2026-12-05`
+> Version: `2026.12.06-obs`
+> Last Updated: `2026-12-06`
 > Owner: `Platform`
 
 ---
@@ -24,9 +24,11 @@ point for F-21 and is now the candidate engine of section 16.
 
 It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in bursts since 2026-12-03
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
-was too slow on an overloaded host. **Status: evaluation (owner-approved 2026-12-05). No Assist pipeline uses these
-engines; Home Assistant Cloud STT stays the pipelines' engine and the fallback.** Switching an assistant is an owner
-decision, see Example B (section 5).
+was too slow on an overloaded host. **Status since 2026-12-06 (owner): all 8 house Assist pipelines (Home, Mathias,
+Andrea, Household; EN + DE) use "Whisper Arc fast" (`stt.whisper_arc_fast`, section 16). It is production voice for
+the whole house, one replica, no failover; Home Assistant Cloud STT is the way back (section 11).** Parakeet and Kroko
+remain unassigned evaluation engines. Its observability (bridge `/metrics`, a synthetic probe through HA every
+30 min, alerts, dashboard row) is section 17.
 
 ## 2) Overview
 
@@ -37,8 +39,8 @@ decision, see Example B (section 5).
 | Model cache | per-pod Longhorn PVC (`volumeClaimTemplates`, `data-<pod>`), filled once by the `fetch-models` init container from the sherpa-onnx GitHub release; the server runs `--local-files-only`, so a restart needs no internet |
 | Probes | startup = a real DE + EN transcription (`/scripts/warmup.py`), so a pod only turns Ready with both languages loaded; readiness/liveness = the image's Wyoming Describe/Info round trip (`python -m wyoming_faster_whisper.health_check`) |
 | Threads | Parakeet `WYO_WHISPER_CPU_THREADS=8`, Kroko `4` (sweep in section 13.2) |
-| Metrics | **No `/metrics`** upstream. Alerts from kube-state-metrics: `wyoming-stt-alerts.yaml` |
-| Home Assistant | three Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310, `stt.whisper_arc_fast` = Whisper Arc fast :10330 (`wyoming-ov`, section 16). Titles "Parakeet STT (eval)" / "Kroko STT (eval)" / "Whisper Arc fast". Not assigned to any pipeline. |
+| Metrics | Parakeet/Kroko: **no `/metrics`** upstream, alerts from kube-state-metrics (`wyoming-stt-alerts.yaml`). Whisper Arc fast: bridge `/metrics` on 9330 (`ov_whisper_*`, job `wyoming-ov-metrics`) and the HA STT probe (`stt_probe_*`), section 17 |
+| Home Assistant | three Wyoming config entries (UI-managed, not in git): `stt.faster_whisper_2` = Parakeet :10300, `stt.faster_whisper_3` = Kroko :10310, `stt.whisper_arc_fast` = Whisper Arc fast :10330 (`wyoming-ov`, section 16). Titles "Parakeet STT (eval)" / "Kroko STT (eval)" / "Whisper Arc fast". Since 2026-12-06 `stt.whisper_arc_fast` is the STT of all 8 house pipelines; Parakeet/Kroko are unassigned. |
 | Logs | Parakeet/Kroko log **every transcript at INFO**, not only with `--debug` (`wyoming-ov` logs timings only, section 16.4); they reach Elasticsearch like all pod logs |
 
 ## 3) Blueprints
@@ -46,8 +48,10 @@ decision, see Example B (section 5).
 - `kubernetes/apps/home-automation/wyoming-stt/ks.yaml`, `app/{kustomization,scripts-configmap,helmrelease-parakeet,helmrelease-kroko,pdb,helmrelease-bench}.yaml`
 - Removed F-13 test resources (Qwen servers, the F-13 Whisper bridge and its prompts): section 15.1 (historical).
 - `helmrelease-bench.yaml` (`stt-bench`): idle benchmark client (same image), evaluation only, remove afterwards.
-- `app/{helmrelease-ov,ov-whisper-configmap}.yaml` (`wyoming-ov`, "Whisper Arc fast"): section 16.
-- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (Parakeet, Kroko, `wyoming-ov-0`).
+- `app/{helmrelease-ov,ov-whisper-configmap,ov-metrics}.yaml` (`wyoming-ov`, "Whisper Arc fast"): sections 16-17.
+- Alerts: `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (Parakeet, Kroko, `wyoming-ov-0`;
+  bridge group `wyoming-stt.whisper-arc-fast`) and `stt-probe-alerts.yaml` (HA probe), section 17.
+- Probe: `kubernetes/apps/monitoring/techo5-voice-exporter/app/{stt-probe,stt-probe-clips}.yaml`, section 17.
 
 Gotchas found while deploying:
 
@@ -157,8 +161,11 @@ kubectl -n home-automation get sts wyoming-parakeet wyoming-kroko wyoming-ov
 kubectl -n home-automation logs wyoming-ov-0 -c prepare | tail -1        # "verified: ... nothing downloaded"
 kubectl -n home-automation get pdb wyoming-parakeet                      # allowed disruptions 1
 kubectl -n home-automation get endpointslice -l kubernetes.io/service-name=wyoming-parakeet
-kubectl -n monitoring get prometheusrule wyoming-stt-alerts
+kubectl -n monitoring get prometheusrule wyoming-stt-alerts stt-probe-alerts
+kubectl -n monitoring get cronjob stt-probe; kubectl -n monitoring logs job/$(kubectl -n monitoring get jobs -o name | grep stt-probe | tail -1 | cut -d/ -f2)
 ```
+
+Whisper Arc fast end to end: section 17.4.
 
 ## 10) Security Check
 
@@ -191,7 +198,8 @@ kubectl -n monitoring get prometheusrule wyoming-stt-alerts
 
 ## 12) References
 
-- `kubernetes/apps/home-automation/wyoming-stt/`, `kubernetes/apps/monitoring/kube-prometheus-stack/app/wyoming-stt-alerts.yaml`
+- `kubernetes/apps/home-automation/wyoming-stt/`, `kubernetes/apps/monitoring/kube-prometheus-stack/app/{wyoming-stt,stt-probe}-alerts.yaml`,
+  `kubernetes/apps/monitoring/techo5-voice-exporter/app/stt-probe*.yaml`, `runbooks/tests/test-stt-probe-alerts.py`
 - `docs/sops/phonon-tts.md` (the TTS counterpart), `docs/sops/monitoring.md` (Voice Assistants)
 - https://github.com/OHF-Voice/wyoming-faster-whisper
 
@@ -500,10 +508,10 @@ makes the measured build reproducible.
 | Workload | StatefulSet `wyoming-ov` (pod `wyoming-ov-0`, PVC `data-wyoming-ov-0`, 1 replica, nuc14-02, one `gpu.intel.com/i915` slot; requests 250m / 4800Mi, limit 8Gi: 4.6 GiB in use while serving, 5.4 GiB peak while compiling at start) |
 | Endpoint | `wyoming-ov.home-automation.svc.cluster.local:10330` (ClusterIP, Wyoming) |
 | Image | `openvino/ubuntu24_runtime:2026.5.0` pinned by digest (OpenVINO GenAI 2026.5, Arc compute runtime) |
-| Code and pins | ConfigMap `wyoming-stt-ov`: `server_fast.py` (bridge), `prepare.py`, `pins.json`, `requirements.txt`, `ctx_build.py`, `health.py`. Reloader restarts the pod when it changes |
-| Home Assistant | Wyoming entry "Whisper Arc fast" (`stt.whisper_arc_fast`), assigned to no pipeline |
+| Code and pins | ConfigMap `wyoming-stt-ov`: `server_fast.py` (bridge, v4 with `/metrics` since 2026-12-06), `prepare.py`, `pins.json`, `requirements.txt`, `ctx_build.py`, `health.py`. Reloader restarts the pod when it changes (about 55 s without STT). The pins cover the PVC only, so editing a script keeps the start check valid |
+| Home Assistant | Wyoming entry "Whisper Arc fast" (`stt.whisper_arc_fast`); since 2026-12-06 the STT of all 8 house pipelines |
 | Probes | startup: port open (it opens only after both models are compiled and warmed up); readiness / liveness: Wyoming Describe/Info round trip (`health.py`) |
-| Alerts | `wyoming-stt-alerts.yaml` covers `wyoming-ov-0` (not ready, crash loop, restarted) |
+| Alerts | `wyoming-stt-alerts.yaml` covers `wyoming-ov-0` (not ready, crash loop, restarted) and the bridge metrics; `stt-probe-alerts.yaml` the end-to-end probe (section 17) |
 | CPU | 250m requested (cluster CPU requests are at 90-94 %); up to 1.9 cores while transcribing |
 | Logs | one line of timings per request (`req mode=early how=early model=short ... after_stop=1ms`), never the transcript |
 
@@ -579,8 +587,126 @@ finished-speaking setting, a baked image instead of PVC + pins, a second replica
 about 500m if the pilot shows slow-downs under CI load, and the open items of section 13.9 (real recordings,
 fallback design).
 
+## 17) Observability of "Whisper Arc fast" (production since 2026-12-06)
+
+Since 2026-12-06 `stt.whisper_arc_fast` is the STT of all 8 house pipelines, with one replica and no failover. A pod
+that is Ready can still fail to transcribe (GPU hang, wrong model, HA's Wyoming entry broken), so two more signals sit
+on top of the pod alerts: the bridge's own `/metrics` and a synthetic request through Home Assistant every 30 minutes.
+
+### 17.1 Bridge metrics (`server_fast.py` v4, port 9330)
+
+Stdlib-only Prometheus endpoint (the image has no `prometheus_client`), scraped through Service + ServiceMonitor
+`wyoming-ov-metrics` (`app/ov-metrics.yaml`, job `wyoming-ov-metrics`, 30 s). It is a plain Service on purpose:
+a port in the HelmRelease would add a containerPort and a second pod restart. **Counts and timings only. No text,
+transcript or language ever appears in a metric or label.**
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `ov_whisper_requests_total{how,model}` | counter | finished requests; `how` = `early` (early final pass), `full` (pass after audio-stop), `no-speech` (VAD gate, model not run); `model` = `short` / `long` / `none` |
+| `ov_whisper_after_stop_seconds` | histogram | audio-stop to transcript, speech requests only (what the user waits for) |
+| `ov_whisper_request_duration_seconds` | histogram | audio-start to transcript (includes speaking time) |
+| `ov_whisper_inference_seconds{model}` | histogram | one model pass incl. queue wait, every pass incl. discarded early ones |
+| `ov_whisper_audio_seconds_total`, `ov_whisper_speech_seconds_total` | counter | audio received / VAD speech |
+| `ov_whisper_early_passes_discarded_total` | counter | early passes thrown away because speech resumed |
+| `ov_whisper_errors_total{stage}` | counter | `inference` (the model pass raised) or `request` (anything else in the audio-stop path); the request still fails as before |
+| `ov_whisper_model_loaded{model}`, `ov_whisper_ready` | gauge | models compiled; ready = Wyoming port listening. The models load in a worker thread, so `/metrics` answers with ready 0 during the ~40 s compile |
+
+All counter series exist from the start at 0, so `increase()` sees the first error. The per-request log line
+(`req mode=... after_stop=...`) is unchanged. The probe's 4 requests per hour are included in the counts.
+
+### 17.2 Synthetic probe through Home Assistant (CronJob `monitoring/stt-probe`)
+
+`kubernetes/apps/monitoring/techo5-voice-exporter/app/stt-probe.yaml` runs at :07 and :37 (the owner chose 30 min,
+not 5). It sends `stt-probe-de.wav` ("Wie spät ist es?") and `stt-probe-en.wav` ("What time is it?") from
+ConfigMap `stt-probe-clips` to `POST /api/stt/stt.whisper_arc_fast` (`X-Speech-Content: format=wav; codec=pcm;
+sample_rate=16000; bit_rate=16; channel=1; language=de|en`). It sends raw PCM, as the Assist pipeline does. It pushes
+to the Pushgateway (job `stt-probe`, grouping `engine`, `lang`):
+
+| Metric | Meaning |
+|---|---|
+| `stt_probe_success` | 1 = HTTP 200 and `result: success` |
+| `stt_probe_text_ok` | 1 = success and the normalised text (lower case, no punctuation) matches; always 0 when success is 0 |
+| `stt_probe_latency_seconds` | request to response (the whole clip is uploaded at once, so this is a full model pass + HA); `NaN` on failure |
+| `stt_probe_last_run_timestamp_seconds` | when the run finished (a timestamp, never an age: docs/sops/monitoring.md, Pushgateway rule 1) |
+
+- **Engines** are a label: `STT_PROBE_ENGINES="whisper_arc_fast=stt.whisper_arc_fast"` (comma-separated
+  `label=entity`). `stt.home_assistant_cloud` is deliberately not probed (Cloud cost/limits, owner 2026-12-06). To
+  add an engine later, extend the variable and add an `absent()` guard for it in `stt-probe-alerts.yaml`.
+- **Token:** the HA token of `techo5-voice-exporter` (secret key `HA_TOKEN` only, mounted read-only as a file at
+  `/secrets/HA_TOKEN`, never printed). Any HA user may call the STT API.
+- **Job result:** a failed probe is a metric, not a failed Job. The Job fails only when the push fails. The log has
+  one line per engine and language and prints the transcript only on a mismatch (synthetic clip, no personal data).
+- **Clips:** Piper TTS, Thorsten (CC0) and LJ Speech (public domain) voices, 0.5 s silence + phrase + 1.0 s silence,
+  16 kHz mono. No household recordings. Piper adds random noise per synthesis: one EN render came back as "Wipe time
+  is it?", so check any new clip several times against the engine before committing it.
+
+### 17.3 Alerts (category `voice`, all to Telegram)
+
+| Alert | File | Condition | Severity |
+|---|---|---|---|
+| SttProbeFailing | `stt-probe-alerts.yaml` | `text_ok` 0 (failed or wrong text) on 2 consecutive runs | critical |
+| SttProbeSlow | `stt-probe-alerts.yaml` | latency > 2 s on 2 consecutive runs | warning |
+| SttProbeStale | `stt-probe-alerts.yaml` | no run for > 75 min | warning |
+| SttProbeAbsent | `stt-probe-alerts.yaml` | no `whisper_arc_fast` series for 75 min (e.g. Pushgateway restarted and the probe cannot push) | warning |
+| WhisperArcFastErrors | `wyoming-stt-alerts.yaml` | any `ov_whisper_errors_total` increase in 15 min | warning |
+| WhisperArcFastSlow | `wyoming-stt-alerts.yaml` | after-stop P95 over a 30 min window > 1 s with at least 5 speech requests, holding 15 min | warning |
+| WhisperArcFastMetricsDown / Absent | `wyoming-stt-alerts.yaml` | scrape `up == 0` 10 min / no target 15 min | warning |
+| WyomingSttPodNotReady / CrashLooping / Restarted | `wyoming-stt-alerts.yaml` | pod set (unchanged, matches `wyoming-ov-0`) | critical / critical / warning |
+
+"Two consecutive runs" means the value now and the value 31 minutes ago are both bad, and their run timestamps lie
+one run apart (0 < delta < 40 min). Without that check a stale value from a probe that stopped would count twice,
+and a bad-good-bad sequence would pair the two bad runs. **If the schedule changes, change `offset 31m` with it.**
+Tests: `python3 runbooks/tests/test-stt-probe-alerts.py` (17 promtool cases, 9 mutants that must each be caught;
+also run by `runbooks/tests/run-all.sh`).
+
+### 17.4 Dashboard and verification
+
+Grafana **Voice Assistants**, row "Whisper Arc fast": probe result / latency / age, bridge ready, bridge errors
+(stats); requests per minute by result, after-stop P50 / P95, early-pass and no-speech share, errors and discarded
+early passes, probe latency and result history.
+
+```bash
+# bridge metrics (from any pod in the cluster, or via the API proxy)
+kubectl get --raw '/api/v1/namespaces/home-automation/services/wyoming-ov-metrics:9330/proxy/metrics' | grep -E '^ov_whisper_(ready|requests_total|errors_total)'
+# run the probe now instead of waiting for :07/:37
+kubectl -n monitoring create job --from=cronjob/stt-probe stt-probe-manual-$(date +%s)
+kubectl -n monitoring logs -l app.kubernetes.io/component=stt-probe --tail=4
+# what Prometheus has
+kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=stt_probe_text_ok'
+```
+
+**Diagnose SttProbeFailing:** read the probe log (HTTP status or the wrong transcript). `HTTP 401` = the exporter's
+HA token was revoked (VoiceHAPollFailing fires too). `HTTP 404/400` = the entity id changed (HA entry renamed). A
+`result error` or timeout with a Ready pod = look at `kubectl -n home-automation logs wyoming-ov-0 -c app | grep -E
+"req |ERROR"`. The way back for the house is to switch the pipelines to Cloud STT in HA (section 11); that is an
+owner decision.
+
+**Rollback** of the observability alone: `git revert` the commits. Reverting the bridge commit restarts `wyoming-ov-0`
+once (Reloader, about 55 s without STT).
+
+### 17.5 Deployment record
+
+Deployed 2026-12-06 between 01:07 and 01:14 CET: commits `9624ddceb` (bridge `/metrics`), `2c6482b6c` (probe), `7bbb9f0bd`
+(alerts), `058d0f526` (promtool tests), `b4e6e7c15` (dashboard), `4f3df9569` (fix: clip base64 on one line).
+
+- **Restart:** Reloader restarted `wyoming-ov-0` at 01:08:07, and it was Ready at 01:08:47 (about 40 s without STT). The
+  start check passed ("verified: 2 packages, 19 model files, 4 short-window files match the pins; nothing
+  downloaded"), and `/metrics` answered before the models had compiled.
+- **First probe run** (01:37, scheduled): DE `success=1 text_ok=1` 0.483 s, EN `success=1 text_ok=1` 0.369 s. Bridge
+  log for those two requests: `how=early`, `after_stop` 409 / 334 ms. Because the clip is uploaded at once, the early
+  pass starts at once and the probe measures a full model pass.
+- **Gotcha:** `binaryData` must be one unbroken base64 line per key. A folded `>-` scalar joins the lines with spaces,
+  the API server rejects it ("illegal base64 data"), and the whole Kustomization fails its dry-run. Python's
+  `b64decode` ignores the spaces, so check with `validate=True` or `kubectl apply --dry-run=server`.
+- **Open (owner):** a dedicated non-admin HA user for the exporter and the probe (the shared token carries admin
+  rights; the exporter's pipeline-debug reads need admin, the probe does not). Optional bridge hardening (security
+  review 2026-12-06, no critical finding): one overall timeout and a line cap on the `/metrics` header read. Not
+  applied yet, because applying it restarts the pod.
+
 ## Version History
 
+- `2026.12.06-obs`: Whisper Arc fast is the STT of all 8 house pipelines (owner, 2026-12-06). Section 17: bridge
+  `/metrics` (v4), synthetic HA probe every 30 min, alerts with promtool tests, dashboard row; status texts updated.
 - `2026.12.05-f21-final`: F-21 finished. `wyoming-ov` is the candidate engine "Whisper Arc fast" (10 s window + tail, early
   pass at 200 ms, VAD gate, 30 s fallback; checksum-verified start without downloads, read-only PVC, alerts), registered
   in HA as `stt.whisper_arc_fast`, unassigned. Section 16 rewritten (final results, operating, rebuild, lab work);

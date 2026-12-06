@@ -83,6 +83,7 @@ Service+ServiceMonitor on short-lived CronJobs.
 | `backup/icloud-backup-freshness` | `icloud-backup-freshness` | hourly at :23 | `icloud_backup_newest_file_timestamp_seconds{account}`, `icloud_backup_probe_last_success_timestamp_seconds` | `icloud-backup-alerts.yaml` (`icloud-backup.freshness`, 14-day backstop) |
 | `backup/icloud-sync-probe` | `icloud-sync-probe` (grouped by `account`) | every 10 min | `icloud_sync_last_success_timestamp_seconds{account}`, `icloud_auth_required{account}`, `icloud_sync_items_failed{account}`, `icloud_sync_failing_item_since_timestamp_seconds{account}`, `icloud_sync_probe_last_success_timestamp_seconds{account}`, `icloud_drive_sync_last_success_timestamp_seconds{account}`, `icloud_drive_items_failed{account}`, `icloud_drive_failing_item_since_timestamp_seconds{account}` | `icloud-backup-alerts.yaml` (`icloud-backup.sync`, `icloud-backup.drive`) |
 | `media/media-intake-watcher` | `media-intake-watcher` | every 30 min | `media_intake_items{state}`, `media_intake_ambiguous_items{reason}`, `media_intake_ambiguous_oldest_first_seen_timestamp_seconds`, `media_intake_run_actions`, `media_intake_actions_24h`, `media_intake_run_aborted{reason}`, `media_intake_apply_enabled`, `media_intake_last_run_timestamp_seconds` | `media-intake-alerts.yaml` (`media-intake.watcher`) |
+| `monitoring/stt-probe` (CronJob in `techo5-voice-exporter/app/`) | `stt-probe` (grouped by `engine`, `lang`) | every 30 min (:07/:37) | `stt_probe_success`, `stt_probe_text_ok`, `stt_probe_latency_seconds` (NaN on failure), `stt_probe_last_run_timestamp_seconds` | `stt-probe-alerts.yaml` (`stt-probe`; consecutive-run rules, docs/sops/wyoming-stt.md section 17) |
 
 Three rules, each of which has already cost real time:
 
@@ -1065,11 +1066,11 @@ directly; the dashboard has collapsed placeholder rows for them.
 | Piece | Where |
 |---|---|
 | Exporter (stdlib Python, :9104) | `containers/techo5-voice-exporter/app/exporter.py`, image `ghcr.io/nachtschatt3n/techo5-voice-exporter:sha-<7hex>` built by `.github/workflows/techo5-voice-exporter.yaml` (push + weekly no-cache rebuild) |
-| App | `kubernetes/apps/monitoring/techo5-voice-exporter/` (Deployment, Service, ServiceMonitor job `techo5-voice-exporter`, SOPS secret) |
+| App | `kubernetes/apps/monitoring/techo5-voice-exporter/` (Deployment, Service, ServiceMonitor job `techo5-voice-exporter`, SOPS secret; plus the `stt-probe` CronJob and its clips) |
 | Offline probe | `Probe tcp-techo5-ssh-{living,dining,kitchen,bedroom}` in `prometheus-blackbox-exporter/app/probes.yaml`, module `tcp_ssh_banner` |
 | Cloud STT errors | HA pod log in Elasticsearch via the `Elasticsearch OTel Logs` datasource (`grafana/app/datasource-elasticsearch-otel-logs.yaml`, sidecar-loaded) |
 | Alerts | `kube-prometheus-stack/app/voice-assistants-alerts.yaml` (category `voice`, Telegram) |
-| Local STT (evaluation) | `kube-prometheus-stack/app/wyoming-stt-alerts.yaml` (pod NotReady/CrashLooping critical, Restarted warning, category `home-automation`); no `/metrics` upstream. SOP `docs/sops/wyoming-stt.md` |
+| Local STT | **Whisper Arc fast** (`wyoming-ov`, `stt.whisper_arc_fast`) is the STT of all 8 house pipelines since 2026-12-06. Bridge `/metrics` (`ov_whisper_*`, job `wyoming-ov-metrics`), synthetic probe through HA every 30 min (`stt_probe_*`, CronJob `stt-probe` in this app, HA token key `HA_TOKEN` mounted as a file), alerts `stt-probe-alerts.yaml` + `wyoming-stt-alerts.yaml` (pod set category `home-automation`; bridge/probe category `voice`), dashboard row "Whisper Arc fast". Parakeet/Kroko: pod alerts only. SOP `docs/sops/wyoming-stt.md` section 17 |
 | Dashboard | Grafana folder **Home** -> **Voice Assistants** (`uid voice-assistants`), `grafana/app/dashboards/voice-assistants.yaml` |
 
 **What the exporter reads** (one dedicated long-lived token of an HA **admin** user;
@@ -1123,6 +1124,18 @@ logs to a syslog the devices do not run. The cluster reaches 192.168.32.x on bot
 | VoiceShowWrongBuild | a Show (not the Dot) reports a release `installed_version`, 5m | warning |
 | VoiceExporterDown / Absent, VoiceHAPollFailing, VoiceProbeAbsent | guards | warning |
 | TECHO5VoiceExporterPodNotReady / CrashLooping / Restarted | standard pod set | critical / critical / warning |
+
+**Local STT alerts** (`stt-probe-alerts.yaml`, `wyoming-stt-alerts.yaml` group `wyoming-stt.whisper-arc-fast`; details
+and the consecutive-run logic in `docs/sops/wyoming-stt.md` section 17.3; tests `runbooks/tests/test-stt-probe-alerts.py`):
+
+| Alert | Condition | Severity |
+|---|---|---|
+| SttProbeFailing | probe failed or wrong text on 2 consecutive 30-min runs | critical |
+| SttProbeSlow | probe latency > 2 s on 2 consecutive runs | warning |
+| SttProbeStale / SttProbeAbsent | no run > 75 min / no series 75 min | warning |
+| WhisperArcFastErrors | any bridge error in 15 min | warning |
+| WhisperArcFastSlow | after-stop P95 (30 min window, >= 5 requests) > 1 s for 15 min | warning |
+| WhisperArcFastMetricsDown / Absent | bridge scrape down 10 min / target missing 15 min | warning |
 
 **Cloud STT errors** are not a metric: the dashboard queries Elasticsearch for
 `resource.attributes.k8s.deployment.name:home-assistant AND body.text:*components.cloud.stt* AND body.text:*ERROR*`.
