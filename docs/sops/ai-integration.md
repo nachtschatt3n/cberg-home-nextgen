@@ -696,7 +696,7 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   thing"; HOUSE COMMANDS act only on a CLEAR request; the read-last
   reminders split chatter ("Hm.") from unclear commands (question). Main was
   trimmed of redundant examples (incl. the "Moment, ich schaue nach."
-  example that contradicted no-filler) and is 39,615 chars of the 40,000
+  example that contradicted no-filler) and is 39,618 chars of the 40,000
   `bootstrapMaxChars`. In-pod backups `.bak-pre-noguess-20261206`.
   (2) Scrub v9 (marker `oc-voice-stream-v9`, see the VOICE-STREAM comment):
   RULES self-talk (voice rules, "per the rules", the mic, "ending in",
@@ -728,7 +728,12 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   limit). The duplicate was removed in-pod (backup
   `.bak-pre-tools-dedupe-20261206`) and the `workspace-tools.md` seed now
   equals the edited block (Playwright subsection removed), so the fold is a
-  no-op again. Rule: edit main's Tools block only together with that seed.
+  no-op again. The app script runs `openclaw doctor --fix` BEFORE the
+  seeding, so each boot folds the TOOLS.md the PREVIOUS boot seeded: the
+  first boot after the seed change still appended the old copy once; it was
+  removed again in-pod (backup `.bak-pre-tools-dedupe2-20261206`, main
+  39,618 chars, new seed contained verbatim). Rule: edit main's Tools block
+  only together with that seed, and expect one more fold on the next boot.
   Possible code guard (proposed, NOT built): `ha call` in a VOICE turn could
   refuse a light/switch/cover/media call when the newest user message (read
   from the transcript, as the unlock gate does) names neither the entity's
