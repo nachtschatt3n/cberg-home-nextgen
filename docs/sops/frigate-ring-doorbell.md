@@ -169,6 +169,7 @@ Expected: every enabled camera has `camera_fps` > 0; `front_door` is absent.
 | Frigate fails to start | `live.streams` names a go2rtc stream that does not exist | Keep `live.streams` commented while the camera is off |
 | Test 2 returns 500 / no frame | Ring refresh token expired or Ring cloud down | Mint a new token, update `FRIGATE_RING_DOOR` via SOPS |
 | `front_door` producer stays open | A permanent consumer (camera input, preload, preloaded HA stream) | Remove it; see Example B |
+| A camera records nothing after a Frigate restart (no new segments), ffmpeg logs "no packets" / audio input times out every 30 s | RTSP over UDP (`preset-rtsp-udp`) gets no packets after the reconnect; TCP works with the same URL | Set that input to `preset-rtsp-generic` (TCP, like `living_room`/`kitchen`); done for `entry` and `kids` on 2026-12-06 |
 
 ## 8) Diagnose Examples
 
@@ -219,3 +220,4 @@ mise exec -- kubectl -n home-automation logs deploy/frigate -c frigate --since=1
 | `2026.12.06` | 2026-12-06 | Stream and camera disabled for the doorbell test (`3bc728a5b`) |
 | `2026.12.06.2` | 2026-12-06 | Stream on demand, camera off (`b32a91815`); post-change checks |
 | `2026.12.06.3` | 2026-12-06 | Token-safe Test 1, Health/Security/Rollback sections |
+| `2026.12.06.4` | 2026-12-06 | `entry` + `kids` inputs RTSP UDP -> TCP (`preset-rtsp-generic`) after `entry` stopped recording on the 15:26 restart |
