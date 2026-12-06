@@ -1,46 +1,43 @@
 # SOP: Music Assistant -- YouTube Music (PO-token sidecar)
 
-> Description: How YouTube Music would be enabled in Music Assistant (MA) on
-> the cluster: the bgutil PO-token sidecar, how the owner adds the provider in
-> the MA UI, and how to recover when the login cookie expires.
-> **Status: sidecar REMOVED 2026-12-06 (not in use).** See section 0.
-> Version: `2026.12.06.2`
+> Description: How YouTube Music is enabled in Music Assistant (MA) on the
+> cluster: the bgutil PO-token sidecar, how the owner adds the provider in the
+> MA UI, and how to recover when the login cookie expires.
+> **Status: sidecar RE-ENABLED 2026-12-06 evening.** See section 0.
+> Version: `2026.12.06.3`
 > Last Updated: `2026-12-06`
 > Owner: `platform-sre`
 
 ---
 
-## 0) Current status: removed -- and how to re-add it
+## 0) Current status: re-enabled
 
-The `po-token` sidecar was added on 2026-12-06 (commit `8f296dddd`) and removed
-the same day, unused. The owner never completed the ytmusic provider setup in
-the MA UI, and no YouTube Music provider exists in MA.
+History on 2026-12-06:
 
-**Why:** MA's `ytmusic` provider requires a **YouTube Music Premium**
-subscription. **YouTube Premium Lite is NOT enough**: Lite removes ads on
-YouTube video but does not include YouTube Music Premium, so the provider
-cannot be used with it. Without the provider the sidecar serves nothing.
+- `8f296dddd`: sidecar added.
+- `851cbad19`: removed the same afternoon, unused. MA's `ytmusic` provider
+  needs **YouTube Music Premium**, and the account then had only **YouTube
+  Premium Lite**, which does not include it.
+- Evening: re-enabled by reverting `851cbad19`. The owner upgraded to
+  **Google One AI Ultra**, which includes full YouTube Premium (with YouTube
+  Music Premium).
 
-**Kept from the original commit:** the `data` and `cache` volumes stay on
-`advancedMounts` (only `app` + `alexa-skill`) instead of `globalMounts`. Any
-future sidecar must opt in to MA's config volume explicitly.
+Pin re-checked at re-enable: `bgutil-ytdlp-pot-provider` 2.0.2 is still the
+newest release (GitHub, PyPI, Docker Hub `2.0.2-node` digest unchanged). MA
+2.10.15 installs the plugin **unpinned** (`PACKAGES_TO_INSTALL =
+("yt-dlp[default]", "bgutil-ytdlp-pot-provider")`), so it gets the latest PyPI
+version, currently 2.0.2. That matches the server, so no image bump was needed.
+Because the plugin is unpinned, a new bgutil major on PyPI can drift ahead of
+the sidecar. Check with Example A after MA reinstalls the plugin and bump the
+image per 4.3.
 
-**To re-add later** (only once the account has YouTube Music Premium):
+The `data` and `cache` volumes stay on `advancedMounts` (`app` + `alexa-skill`
+only), so `po-token` never sees MA's config or the login cookie.
 
-1. `git revert <removal commit>` (the commit titled
-   `revert(music-assistant): remove unused YouTube Music PO-token sidecar`)
-   and push. This restores the `po-token` container, its `/tmp` emptyDir and
-   the `docs/applications.md` row exactly as in `8f296dddd`.
-2. Before pushing, re-check the image: bump `tag: <version>@sha256:<digest>`
-   to a current bgutil release on the same major as the plugin MA installs
-   (4.3). Keep `args: ["--host", "127.0.0.1", ...]` -- the pod is hostNetwork.
-3. The rollout restarts the MA pod once (brief audio drop on all players);
-   get the owner's OK for the restart.
-4. Then follow 4.1 (owner adds the provider) and section 6 below.
+**Next step (owner only):** add the provider and cookie in the MA UI (4.1).
+Agents do not add the provider or handle cookies.
 
-Sections 1-9 describe the sidecar as it was deployed and are kept as the
-re-add reference. They do NOT describe the live cluster while status above
-says removed.
+**If it has to be removed again:** `git revert` the re-enable commit (see 8).
 
 ---
 
@@ -187,8 +184,7 @@ curl -s -m 3 "http://$NODE_IP:4416/ping" && echo "EXPOSED - fix args" || echo "n
 
 ## 8) Rollback
 
-(Already applied 2026-12-06 -- see section 0.) `git revert <sha> && git push`
-of the sidecar commit. The MA pod restarts once;
+`git revert <sha> && git push` of the sidecar commit. The MA pod restarts once;
 the ytmusic provider (if configured) then fails setup until the sidecar is
 back. The owner's provider config is kept in MA and works again when restored.
 
