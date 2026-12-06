@@ -90,55 +90,6 @@ spec:
                 memory: 128Mi
               limits:
                 memory: 512Mi
-          # YouTube Music (ytmusic provider, beta) needs a BotGuard PO-token
-          # server. MA's DEFAULT_PO_TOKEN_SERVER_URL is http://127.0.0.1:4416,
-          # so a sidecar answers it with no MA-side URL override (2026-12-06).
-          # MA pip-installs the matching yt-dlp plugin (bgutil-ytdlp-pot-provider,
-          # HTTP mode) itself -- keep this image on the same major as that plugin.
-          #
-          # SECURITY: the pod is hostNetwork, so the image's default
-          # `--host 0.0.0.0` would publish this UNAUTHENTICATED token server on
-          # the node's LAN IP (upstream warns of resource abuse / RCE risk).
-          # args pins it to IPv4 loopback only; do not remove. No containerPort
-          # is declared on purpose (it would become a hostPort). For the same
-          # reason probes are exec, not httpGet: kubelet would probe the node
-          # IP, which this server deliberately does not listen on.
-          po-token:
-            image:
-              repository: brainicism/bgutil-ytdlp-pot-provider
-              tag: 2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
-            args: ["--host", "127.0.0.1", "--port", "4416"]
-            probes:
-              liveness:
-                enabled: true
-                custom: true
-                spec:
-                  exec:
-                    command:
-                      - /usr/local/bin/node
-                      - -e
-                      - "fetch('http://127.0.0.1:4416/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-                  initialDelaySeconds: 20
-                  periodSeconds: 60
-                  timeoutSeconds: 10
-                  failureThreshold: 3
-              readiness:
-                enabled: false
-              startup:
-                enabled: false
-            securityContext:
-              runAsUser: 1000
-              runAsGroup: 1000
-              runAsNonRoot: true
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities: { drop: ["ALL"] }
-            resources:
-              requests:
-                cpu: 10m
-                memory: 96Mi
-              limits:
-                memory: 512Mi
     service:
       main:
         controller: music-assistant-server
@@ -222,9 +173,8 @@ spec:
       data:
         enabled: true
         existingClaim: music-assistant-config
-        # advancedMounts (was globalMounts) so the po-token sidecar does NOT
-        # get MA's config volume -- it will hold the YouTube login cookie.
-        # app + alexa-skill keep /data exactly as before.
+        # advancedMounts (not globalMounts): only app + alexa-skill get MA's
+        # config volume. Any future sidecar must opt in explicitly.
         advancedMounts:
           music-assistant-server:
             app:
@@ -234,19 +184,11 @@ spec:
       cache:
         enabled: true
         type: emptyDir
-        # advancedMounts for the same reason as data: keep it off po-token.
+        # advancedMounts for the same reason as data.
         advancedMounts:
           music-assistant-server:
             app:
               - path: /cache
             alexa-skill:
               - path: /cache
-      # Writable scratch for the read-only-rootfs po-token sidecar only.
-      po-token-tmp:
-        enabled: true
-        type: emptyDir
-        advancedMounts:
-          music-assistant-server:
-            po-token:
-              - path: /tmp
 
