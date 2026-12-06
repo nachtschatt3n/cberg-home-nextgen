@@ -1,5 +1,5 @@
 ---
-# CANDIDATE ENGINE "Whisper Arc fast" (F-21, 2026-12-05). Whisper large-v3-turbo
+# PRODUCTION STT ENGINE "Whisper Arc fast" (F-21, 2026-12-05). Whisper large-v3-turbo
 # INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU, behind our own Wyoming
 # bridge (ov-whisper-configmap.yaml): 10 s encoder window with an encoded-silence
 # tail, final pass started early at the server's own end of speech, Silero VAD

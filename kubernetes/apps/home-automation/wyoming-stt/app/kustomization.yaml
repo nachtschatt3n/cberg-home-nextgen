@@ -7,7 +7,7 @@ resources:
   - ./pdb.yaml
   - ./helmrelease-kroko.yaml
   - ./helmrelease-bench.yaml
-  # "Whisper Arc fast" candidate engine (F-21): Whisper turbo INT8 on the Arc (docs/sops/wyoming-stt.md section 16)
+  # "Whisper Arc fast", production STT of all house pipelines since 2026-12-06 (F-21): Whisper turbo INT8 on the Arc (docs/sops/wyoming-stt.md section 16)
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
   - ./ov-metrics.yaml

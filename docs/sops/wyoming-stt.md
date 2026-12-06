@@ -1,7 +1,7 @@
 # SOP: Wyoming STT (local speech-to-text: Parakeet v3, Kroko, Whisper Arc fast)
 
 > Description: Operating and evaluating the in-cluster speech-to-text services (OHF-Voice wyoming-faster-whisper, and Whisper on the Arc through our own OpenVINO bridge) for the Home Assistant Assist pipelines.
-> Version: `2026.12.06-obs`
+> Version: `2026.12.06`
 > Last Updated: `2026-12-06`
 > Owner: `Platform`
 
@@ -20,7 +20,7 @@ large-v3-turbo INT8 through OpenVINO GenAI on the nuc14-02 Arc iGPU behind our o
 local engine that recognises about as well as Cloud. Everything about it is in section 16.
 
 F-13 (2026-12-05) tested larger models (closed, no pilot; section 15). Its Whisper-on-Arc server was the starting
-point for F-21 and is now the candidate engine of section 16.
+point for F-21 and is now the production engine of sections 16-17.
 
 It exists because Home Assistant Cloud STT (`stt.home_assistant_cloud`) fails in bursts since 2026-12-03
 (`cloud.stt Voice error: Session ended with reason: {:error, :close_timeout}`), and the Mac-mini faster-whisper
@@ -76,12 +76,12 @@ Gotchas found while deploying:
 Pin the new tag + digest in all three HelmReleases (`stt-bench` too while it exists), read the upstream CHANGELOG for
 backend/routing changes, push, then repeat Test 1 and the Parakeet rows of 13.2 (`wybench.py --conc 4 --n 400`).
 
-### Example B: switching an assistant (owner decision, not done)
+### Example B: switching an assistant (done 2026-12-06: all 8 pipelines on Whisper Arc fast)
 
 Not part of this SOP's automation. Per pipeline: Settings -> Voice assistants -> pipeline -> Speech-to-text. Keep Home
-Assistant Cloud configured as the fallback. The candidate for a pilot is "Whisper Arc fast" (section 16), not
-Parakeet or Kroko. Recommended order: one non-critical pipeline first, a week of real use, then
-the rest.
+Assistant Cloud configured as the fallback. On 2026-12-06 the owner switched all 8 house pipelines to "Whisper Arc
+fast" at once (no pilot stage); Parakeet and Kroko stay unassigned. Switching back to Cloud is the same setting
+(section 11).
 
 ## 6) Verification Tests
 
@@ -386,7 +386,7 @@ PVCs deleted 2026-12-05 (Longhorn, reclaim `Delete`, each first checked: no pod 
 orphaned it: `data-wyoming-qwen-0` (8 Gi, PV and Longhorn volume gone with it). Total freed: 44 Gi. Still present:
 `data-wyoming-ov-0` (6 Gi, in use by `wyoming-ov`).
 
-F-21 is done: `wyoming-ov` and `data-wyoming-ov-0` stay as the candidate engine (section 16), with alerts
+F-21 is done: `wyoming-ov` and `data-wyoming-ov-0` stay as the production engine (sections 16-17), with alerts
 (`wyoming-stt-alerts.yaml` now matches `wyoming-(parakeet|kroko|ov)-<ordinal>`).
 
 Transcripts: `wyoming-ov` does not log transcripts (the bridge logs timings only). Parakeet and Kroko still
@@ -433,7 +433,7 @@ secret (never a Secret-held HA URL, see the gotchas in 15.3).
 1 / 255 / 402 ms over the 390 clips and 1 / 374 / 525 ms at concurrency 2 (1,000 requests, 0 failures). Recognition drops about 1.3 points
 (83.6 % overall, Cloud 81.0 %); German stays inside the 3-point margin (84.7 %), plain commands miss it by one clip
 (91.2 %, limit 92.0). The configuration runs as `wyoming-ov` and is registered in Home Assistant as "Whisper Arc
-fast" (`stt.whisper_arc_fast`), **assigned to no pipeline**. Pilot = owner decision. Full write-up: lane report
+fast" (`stt.whisper_arc_fast`), assigned to all 8 house pipelines since 2026-12-06 (owner, no pilot stage). Full write-up: lane report
 (techo5-pr-drafts `stt-local-evaluation-2026-12-05.md`, "F-21 speed review").
 
 ### 16.1 Where the 0.9 s goes (stock 30 s model, 40 clips, GPU idle before each request)
@@ -501,7 +501,7 @@ same in every slice (388 of 390 identical transcripts). The model surgery is byt
 so `tail_fleurs.npy` (sha256 `c2c3aa56...`, on the PVC under `/data/f21/` and with the lane's raw results) is what
 makes the measured build reproducible.
 
-### 16.4 Operating the candidate (`wyoming-ov`, "Whisper Arc fast")
+### 16.4 Operating the production engine (`wyoming-ov`, "Whisper Arc fast")
 
 | Item | Value |
 |---|---|
@@ -579,13 +579,13 @@ Gotchas:
 - Measure one thing at a time: the Arc is one GPU, and a compile or a second client shows up in P95 / P99.
 - Home Assistant names the STT entity after the Wyoming program name (`OV_NAME`).
 
-### 16.6 Before a pilot (owner decisions, lane report)
+### 16.6 Open items (production since 2026-12-06; owner decisions, lane report)
 
-Switch one Show's pipelines to "Whisper Arc fast" in HA (Example B); Cloud stays the way back. Open: "Stop" as an
-alternative to "stopp" in HA's German sentences (brings plain commands inside the margin), HA's "aggressive"
-finished-speaking setting, a baked image instead of PVC + pins, a second replica on another node, a CPU request of
-about 500m if the pilot shows slow-downs under CI load, and the open items of section 13.9 (real recordings,
-fallback design).
+All 8 pipelines switched on 2026-12-06; Cloud stays the way back (section 11). Now production risks, not pilot items:
+**a single replica with no failover** (a second replica on another node, or an automatic fallback); a CPU request of
+about 500m if CI load on nuc14-02 slows it (the Arc is shared with Frigate and CI shards); a baked image instead of
+PVC + pins. Still open: "Stop" as an alternative to "stopp" in HA's German sentences, HA's "aggressive"
+finished-speaking setting, and the open items of section 13.9 (real recordings, fallback design).
 
 ## 17) Observability of "Whisper Arc fast" (production since 2026-12-06)
 

@@ -3,8 +3,8 @@
 > Standard Operating Procedures for the cluster monitoring stack.
 > Stack: Prometheus + Alertmanager + Grafana + ELK (Elasticsearch + Kibana + edot-collector).
 > Description: Operating, validating, and troubleshooting metrics/logging/alerting components.
-> Version: `2026.12.05`
-> Last Updated: `2026-12-05`
+> Version: `2026.12.06`
+> Last Updated: `2026-12-06`
 > Owner: `Platform`
 
 ---
