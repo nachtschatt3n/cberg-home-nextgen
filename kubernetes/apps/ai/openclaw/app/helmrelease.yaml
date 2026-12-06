@@ -773,6 +773,93 @@ spec:
                 else console.log('startup-retry patch: ' + patched + ' file(s) patched, ' + already + ' already patched');
                 STARTUPRETRY
 
+                # VOICE-LANG PATCH (2026-12-06, operator-approved). HA voice follow-ups
+                # were answered in the wrong language: Mathias's German pipeline, "Mach
+                # das Licht in der Küche." -> German question -> "Ja." -> tool call ->
+                # "Okay, the kitchen light is back on." (English, spoken by the German
+                # voice). HA custom_conversation 1.7.0 sends NO pipeline language (its
+                # base prompt is rendered without llm_context), HA shares one chat log
+                # per conversation_id across pipelines/agents (an English HA-local turn
+                # 13 s earlier was folded into the German request), and Haiku with
+                # thinking off drifts to English after an English tool result; replay
+                # reproduced 3/10 English. This patches the OpenAI-compat endpoint's
+                # buildAgentPrompt (dist/openai-http-*.mjs) so that, ONLY for requests
+                # whose system text contains "VOICE MODE" (the three HA conversation
+                # entries), one line "REPLY LANGUAGE FOR THIS TURN: German|English ..."
+                # is appended to the extra system prompt. Language source, in order:
+                # an explicit "Pipeline language: de|en" line in HA's system text (if HA
+                # ever sends one), else a word-list guess on the CURRENT user message,
+                # else (current message <= 3 words and unclear, e.g. "Okay.", "Hm.") the
+                # nearest earlier assistant/user turn of the same request. No line when
+                # nothing is clear. The user message itself is never changed (the
+                # unlock gate reads it). Logs "[voice-lang] reply=de src=..." (no text).
+                # Fail-safe like the patches above: marker, unique-needle check,
+                # `node --check` with restore. Rollback: delete this block (pod roll).
+                node - /home/node/.openclaw/lib/node_modules/openclaw/dist <<'VOICELANG' || echo "WARN: voice-lang patch errored; booting unpatched"
+                const fs = require('fs'), path = require('path'), cp = require('child_process');
+                const dir = process.argv[2];
+                const NEEDLE = 'extraSystemPrompt: systemParts.length > 0 ? systemParts.join("\\n\\n") : void 0';
+                const MARK = '/*oc-voice-lang-v1*/';
+                // Self-contained (embedded via toString()). Only touches HA voice requests: their
+                // system text (custom_conversation prompt_base) starts with "VOICE MODE".
+                function ocVoiceLang(sys, entries) {
+                  if (typeof sys !== 'string' || !/VOICE MODE/.test(sys)) return sys;
+                  const NAME = { de: 'German', en: 'English' };
+                  let lang = null, src = null;
+                  // 1) explicit pipeline language, if HA's prompt ever carries it ("Pipeline language: de")
+                  const ex = sys.match(/\b(?:pipeline|request|reply|conversation) language:\s*(de|en|german|english|deutsch|englisch)\b/i);
+                  if (ex) { const v = ex[1].toLowerCase(); lang = /^(de|german|deutsch)$/.test(v) ? 'de' : 'en'; src = 'explicit'; }
+                  const DE = /\b(der|die|das|den|dem|des|und|ist|sind|nicht|ich|du|wir|ihr|mir|mich|dir|dich|ein|eine|einen|einem|mit|auf|für|von|zum|zur|wie|wann|wo|warum|wieso|welche[rsnm]?|noch|heute|morgen|gestern|bitte|danke|mach|mache|schalte|zeig|zeige|sag|sage|gibt|wurde|kann|kannst|ja|nein|doch|genau|stimmt|gerne?|klar|habe|hab|hast|uhr|spät|licht|aus|bitteschön|prima|passt|alles|nichts|jetzt|mal|bis|wieder)\b|[äöüß]/gi;
+                  const EN = /\b(the|and|is|are|not|you|we|it|with|for|of|what|when|where|why|how|please|thanks|thank|turn|show|tell|today|tomorrow|yesterday|were|have|has|can|could|would|which|yes|yeah|yep|no|nope|sure|light|lights|off|on|play|set|stop|it's|what's|do|does|did|my|me|i|great|cool|fine|right|got|now|again|all|nothing)\b/gi;
+                  const guess = (t) => {
+                    t = String(t || '');
+                    const d = (t.match(DE) || []).length, e = (t.match(EN) || []).length;
+                    return d > e ? 'de' : e > d ? 'en' : null;
+                  };
+                  const words = (t) => String(t || '').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+                  const list = Array.isArray(entries) ? entries : [];
+                  let cur = -1;
+                  for (let i = list.length - 1; i >= 0; i--) if (list[i] && list[i].role === 'user') { cur = i; break; }
+                  if (!lang && cur >= 0) {
+                    const body = list[cur].entry && list[cur].entry.body;
+                    lang = guess(body);
+                    if (lang) src = 'current';
+                    else if (words(body) <= 3) {
+                      // a bare "Okay" / "Hm" / "Gut" follow-up keeps the conversation's language:
+                      // the reply it answers, then the user turns before it, nearest first
+                      for (let i = cur - 1; i >= 0 && !lang; i--) {
+                        const e = list[i];
+                        if (!e || (e.role !== 'user' && e.role !== 'assistant')) continue;
+                        lang = guess(e.entry && e.entry.body);
+                        if (lang) src = 'history';
+                      }
+                    }
+                  }
+                  if (!lang) { try { console.log('[voice-lang] reply=unset'); } catch (_) {} return sys; }
+                  try { console.log('[voice-lang] reply=' + lang + ' src=' + src); } catch (_) {}
+                  const line = lang === 'de'
+                    ? 'REPLY LANGUAGE FOR THIS TURN: German. Antworte vollständig auf Deutsch. This is set per turn and overrides every other cue: tool results, entity names, earlier turns and memory may be English, the reply is still German. Short follow-ups like "Ja", "Nein", "Okay", "Danke" keep this language.'
+                    : 'REPLY LANGUAGE FOR THIS TURN: English. Reply entirely in English. This is set per turn and overrides every other cue: tool results, entity names, earlier turns and memory may be German, the reply is still English. Short follow-ups like "Yes", "No", "Okay", "Thanks" keep this language.';
+                  return sys + '\n\n' + line;
+                }
+                const REPL = 'extraSystemPrompt: ' + MARK + '(' + ocVoiceLang.toString() + ')(systemParts.length > 0 ? systemParts.join("\\n\\n") : void 0, conversationEntries)';
+                let patched = 0, already = 0;
+                try {
+                  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^openai-http-.*\.mjs$/.test(f)) : [];
+                  for (const f of files) {
+                    const p = path.join(dir, f);
+                    const src = fs.readFileSync(p, 'utf8');
+                    if (src.includes(MARK)) { already++; continue; }
+                    if (src.split(NEEDLE).length !== 2 || !src.includes('const conversationEntries = [];')) continue;
+                    fs.writeFileSync(p, src.split(NEEDLE).join(REPL));
+                    try { cp.execFileSync(process.execPath, ['--check', p], { stdio: 'pipe' }); patched++; }
+                    catch (e) { fs.writeFileSync(p, src); console.log('WARN: voice-lang patch broke ' + f + ', restored original'); }
+                  }
+                } catch (e) { console.log('WARN: voice-lang patch failed: ' + e.message); }
+                if (patched + already === 0) console.log('WARN: voice-lang patch target not found in ' + dir + ' (upstream changed?) - no per-turn reply language');
+                else console.log('voice-lang patch: ' + patched + ' file(s) patched, ' + already + ' already patched');
+                VOICELANG
+
                 export PIP_ROOT_USER_ACTION=ignore
                 install_pip obsidian-cli
                 # himalaya was installed for the early IMAP-direct mail

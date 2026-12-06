@@ -646,6 +646,38 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   `[voice-lang] mismatch user=de reply=en` (word-list guess, logging only).
   A real pipeline language needs HA's custom_conversation prompt to carry it
   (ha-agent lane). Backups `.bak-pre-digits-lang-20261130`.
+  **Per-turn reply language (2026-12-06, operator-approved):** Mathias's
+  German pipeline, kitchen Show: "Mach das Licht in der Küche." -> German
+  question -> "Ja." -> `ha call` -> "Okay, the kitchen light is back on."
+  (English, spoken by the German voice). Findings: (1) custom_conversation
+  1.7.0 renders its prompt without `llm_context` (no LLM API configured),
+  so even a `{{ llm_context.language }}` template would be empty; HA sends
+  no language. (2) HA keeps ONE chat log per `conversation_id`, shared
+  across pipelines and agents: an English HA-local turn ("Kitchen light
+  off.", HassTurnOff, en pipeline) 13 s earlier was folded into the German
+  request, and a household reply was folded into a voice-andrea request.
+  OpenClaw sessions are per request (`agent:<id>:openai:<uuid>`), so no
+  OpenClaw-side session leak; memory was not involved. (3) Haiku with
+  thinking off drifts to English after an English tool result even though
+  AGENTS.md said "Ja." -> German. Replay (no actuation, read-only lookups,
+  same history shape): 3/10 English before. Fix: init `VOICE-LANG PATCH`
+  (marker `oc-voice-lang-v1`) on `dist/openai-http-*.mjs` buildAgentPrompt:
+  for requests whose system text contains "VOICE MODE" (the three HA
+  entries only) it appends "REPLY LANGUAGE FOR THIS TURN: German|English
+  ..." to the extra system prompt. Source: an explicit "Pipeline language:
+  de|en" line in HA's system text if ever present, else a word-list guess on
+  the current user message, else (<= 3 words and unclear: "Okay.", "Hm.")
+  the nearest earlier turn of the same request; nothing when unclear. The
+  user message is untouched (unlock gate). Boot log `voice-lang patch: 1
+  file(s) patched`; per turn `[voice-lang] reply=de src=current|history|
+  explicit` (no text). The LANGUAGE bullet in the three voice AGENTS.md
+  (+ `workspace-agents*.md` seeds) now says that line is binding and a bare
+  "Ja."/"Okay."/"Danke." keeps the language of the turn it answers (in-pod
+  backups `.bak-pre-voicelang-20261206`). A true pipeline language would
+  need HA to pass `llm_context` into the prompt (ha-agent lane; the patch
+  already honours a "Pipeline language: xx" line). Rollback: delete the
+  `VOICE-LANG PATCH` block (pod roll), restore the AGENTS.md backups and
+  revert the seed keys.
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
