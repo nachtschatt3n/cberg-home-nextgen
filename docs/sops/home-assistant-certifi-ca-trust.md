@@ -4,8 +4,8 @@
 > dropped from their certifi bundle, so integrations whose upstream TLS chain
 > terminates at that legacy root (e.g. wyzeapi → `api.wyzecam.com`) can verify
 > certificates again.
-> Version: `2026.08.02`
-> Last Updated: `2026-08-02`
+> Version: `2026.12.06`
+> Last Updated: `2026-12-06`
 > Owner: `sre`
 
 ---
@@ -130,6 +130,11 @@ happens per-process at startup, it survives runtime certifi upgrades — a fresh
 pip-installed certifi (which lacks the legacy root) is still redirected. The
 init's self-test hard-fails the pod if the redirect stops working (e.g. a future
 image pre-ships its own conflicting `sitecustomize`).
+
+The same init also copies `fcm_padding_patch.py` (a TEMPORARY Ring push fix for
+firebase-messaging 0.4.5, imported by the shim) and prints a non-fatal self-test
+(`fcm padding patch self-test: APPLIED|SKIPPED`); that line never fails the pod.
+Removal canary: `docs/sops/home-assistant-updates.md` Step 8.
 
 ---
 
@@ -351,6 +356,9 @@ overlay in an emptyDir).
 
 ## Version History
 
+- `2026.12.06`: Noted that `sitecustomize.py` also imports `fcm_padding_patch.py`
+  (Ring push fix, firebase-messaging 0.4.5) and the init's non-fatal self-test;
+  removal canary lives in `home-assistant-updates.md` Step 8.
 - `2026.07.10`: Initial SOP — certifi legacy-root-drop patch pattern, born from
   the wyzeapi / DigiCert Global Root CA fix.
 - `2026.07.10`: Added the second consumer path — integrations' own

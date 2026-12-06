@@ -288,6 +288,7 @@ mise exec -- kubectl logs -n home-automation "$POD" -c app --since-time="$START"
 mise exec -- kubectl logs -n home-automation "$POD" -c certifi-patch                                   # redirected OK
 # + config entries loaded, HmIP available, sustained-outage boolean off (Step 1/3)
 # + Alexa todo round-trip: add / count++ / remove by STORED summary (Step 4)
+# + Step 8: certifi-patch log 'fcm padding patch self-test: APPLIED' (SKIPPED = check upstream, remove)
 ```
 
 ### Example B: HA core version bump (e.g. 2026.7 → 2026.8)
