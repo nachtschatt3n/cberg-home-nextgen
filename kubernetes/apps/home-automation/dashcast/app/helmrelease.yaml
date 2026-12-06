@@ -38,7 +38,7 @@ spec:
           app:
             image:
               repository: ghcr.io/huskerminion/techo5-dashcast
-              tag: v1.6.57@sha256:7e12745ea1e1f4f441afc24030a9bb391afa7d38d36956d27237f51c04ff3273
+              tag: v1.6.65@sha256:25b20b504045071a2ff21dc3f386707771a0014bddbf8e28ed56f4867afb845d
             env:
               TZ: "Europe/Berlin"
               LISTEN: ":9555"
