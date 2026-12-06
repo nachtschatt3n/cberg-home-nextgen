@@ -1795,6 +1795,25 @@ spec:
                     delete cfg.channels.discord;
                   }
 
+                  // Command owner (2026-12-06, operator decision): Mathias's Telegram
+                  // account (TELEGRAM_ID_MATHIAS) is an owner,
+                  // Andrea's is NOT. Before this, ownerAllowFrom held
+                  // only the Discord account, so every Telegram turn arrived with
+                  // senderIsOwner=false and owner-gated tools (automations, openclaw)
+                  // refused, surfacing as a misleading "outputSchema" error. Union with the
+                  // existing entries so a runtime-added owner is never dropped.
+                  cfg.commands = cfg.commands || {};
+                  {
+                    const owners = Array.isArray(cfg.commands.ownerAllowFrom) ? cfg.commands.ownerAllowFrom : [];
+                    const tgOwner = (process.env.TELEGRAM_ID_MATHIAS || '').trim();
+                    const want = ['discord:user:201513928621162507'];
+                    if (tgOwner) want.push('telegram:' + tgOwner);
+                    for (const o of want) {
+                      if (!owners.includes(o)) owners.push(o);
+                    }
+                    cfg.commands.ownerAllowFrom = owners;
+                  }
+
                   // Audio understanding — PIN whisper to `tiny`.
                   //
                   // 2026-08-18 outage: with no tools.media.audio.models
