@@ -224,7 +224,10 @@ suggests. Add there; never create a sibling. (Learned via `e6e64e5a` →
 `382a01c5`, "merged, not a second policy".)
 
 Route-scoped BTPs (`targetRefs` kind `HTTPRoute`) ARE allowed — e.g. the
-per-route local rate limit `my-software-production/the-ninth-banner-ai-generate`.
+per-route local rate limit `my-software-production/the-ninth-banner-ai-generate`,
+and the per-route timeout overrides `home-automation/home-assistant`
+(`requestTimeout: 0s`, `streamIdleTimeout: 1h`, see 4.2) and
+`home-automation/music-assistant-sendspin` (`streamIdleTimeout: 0s`).
 They MUST set `mergeType: StrategicMerge`; without it a route-level BTP
 REPLACES the gateway policy for that route and silently drops its 60s timeout
 and compression. Expect status `Merged=True` ("Merged with policy
@@ -276,7 +279,9 @@ compressible types, so streams pass uncompressed). Gotcha: with
 `0s` (disabled), so the policy pins `streamIdleTimeout: 1h` to keep the
 previous hung-stream bound (fires only after 1h of zero bytes). Verify with the
 admin config dump: route `timeout: 0s`, `idle_timeout: 3600s`. Same pattern as
-`home-automation/music-assistant-sendspin` (which disables idle on purpose).
+the `music-assistant-sendspin` BTP
+(`music-assistant-server/app/backendtrafficpolicy-sendspin.yaml`; it disables
+idle on purpose).
 
 > **A `curl /` check returns in milliseconds and can NEVER detect a timeout
 > regression.** This class of defect is invisible to the smoke test and
@@ -870,7 +875,7 @@ Expected:
 | HelmRelease stuck, post-render error about a patch matching nothing | `postRenderers` patch still targets `kind: Ingress` | Remove **only that patch**, never the block (rule 9) |
 | Pod stuck `ContainerCreating` on `Multi-Attach` right after a route change | The `postRenderers` block was deleted wholesale, taking `strategy: Recreate` | Restore the Deployment patch; see `docs/sops/longhorn-rwo-multi-attach.md` |
 | Long requests truncate at ~15s | Route bypassing the gateway policy, or the policy is `Conflicted` | Check Test 5, then set `rules[].timeouts` |
-| Long requests truncate at ~60s | Inheriting the gateway default; app needs an explicit longer timeout | Set `rules[].timeouts` (3600s streaming, 0s persistent WS) |
+| Long requests truncate at ~60s | Inheriting the gateway default; app needs an explicit longer timeout | Set `rules[].timeouts` (3600s streaming, 0s persistent WS), or a route-scoped BTP with `mergeType: StrategicMerge` when the route is chart-rendered (HA) |
 | `Accepted=True`, `ResolvedRefs=True`, still nothing works | Wrong `backendRef.port` number (rule 8) | Compare against `kubectl get svc -n <ns> <svc>` |
 | Forward-auth app answers **HTTP 400**, outpost logs `oauth state does not match the session` | `extAuth.headersToExtAuth` missing `cookie` — the outpost never sees the session, so every check is anonymous (§4.3) | Add `cookie`; verify with the §10 1b session A/B, never a status code |
 | Login redirect loop | Callback folded into the app route, or SecurityPolicy targets the callback route | Split into two routes; target only the app route |
