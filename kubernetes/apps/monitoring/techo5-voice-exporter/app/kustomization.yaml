@@ -6,3 +6,6 @@ resources:
   - ./deployment.yaml
   - ./service.yaml
   - ./servicemonitor.yaml
+  # synthetic STT probe through Home Assistant (docs/sops/wyoming-stt.md section 17)
+  - ./stt-probe-clips.yaml
+  - ./stt-probe.yaml
