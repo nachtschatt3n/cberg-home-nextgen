@@ -70,3 +70,184 @@ data:
         except Exception:
             # Never break interpreter startup; worst case is stock certifi.
             pass
+
+    # TEMPORARY (2026-12-06): Ring push fix, see fcm_padding_patch.py below.
+    # Remove this block together with that key and the cp line in helmrelease.yaml.
+    try:
+        import fcm_padding_patch  # noqa: F401
+    except Exception:
+        pass
+  # TEMPORARY local patch (2026-12-06) for firebase-messaging 0.4.5 "Incorrect
+  # padding": Ring dings/motion pushes crash FcmPushClient. Copied to /patched-ca
+  # by the certifi-patch init and imported by sitecustomize.py above; it hooks the
+  # import of firebase_messaging.fcmpushclient and patches dh/salt header parsing
+  # ONLY if the library version + file sha256 match, else logs "LOCAL PATCH
+  # SKIPPED". REMOVE when upstream ships the fix (sdb9696/firebase-messaging#48,
+  # issues #50/#44, python-ring-doorbell#570, home-assistant/core#179149):
+  # delete this key, the import block in sitecustomize.py and the cp/self-test
+  # lines in helmrelease.yaml. SOP: docs/sops/home-assistant-updates.md Step 8.
+  fcm_padding_patch.py: |
+    """TEMPORARY local patch: firebase-messaging "Incorrect padding" (Ring push dead).
+
+    Ring pushes now carry web-push headers with extra parameters and unpadded
+    base64url, e.g. ``crypto-key: dh=<b64>;p256ecdsa=<b64>``. firebase-messaging
+    0.4.5 slices fixed prefixes ([3:] / [5:]) and decodes without padding, so the
+    first push raises "Incorrect padding" and FcmPushClient shuts down -> no Ring
+    dings/motion events until the next HA restart.
+
+    Fix (minimal port of upstream PR #48): parse ``dh=`` / ``salt=`` by name from
+    ``;``/``,``-separated segments and restore base64url padding. Applied by
+    wrapping ``FcmPushClient._app_data_by_key`` so the two header values come back
+    normalised as ``dh=<padded>`` / ``salt=<padded>``; the library's own slicing
+    and decoding then work unchanged.
+
+    Safety: applied only when the installed version AND the sha256 of
+    fcmpushclient.py match the values below; otherwise logs an ERROR and leaves
+    the library untouched. Idempotent (marker attribute). Never logs header
+    values, payloads or credentials.
+
+    REMOVE when a fixed firebase-messaging (> 0.4.5) ships in the HA image:
+      - https://github.com/sdb9696/firebase-messaging/issues/50
+      - https://github.com/sdb9696/firebase-messaging/issues/44
+      - https://github.com/sdb9696/firebase-messaging/pull/48 (fix), PR #43
+      - https://github.com/python-ring-doorbell/python-ring-doorbell/pull/570
+      - home-assistant/core#179149
+    SOP: docs/sops/home-assistant-updates.md (Step 8).
+    """
+
+    import hashlib
+    import importlib.abc
+    import importlib.metadata
+    import logging
+    import re
+    import sys
+
+    _TARGET = "firebase_messaging.fcmpushclient"
+    _EXPECTED_VERSION = "0.4.5"
+    _EXPECTED_SHA256 = "9759abd062e43fccd368d81a80cd5d52668c5049c09a5356bbbc155dd6eab56d"
+    _MARKER = "_cberg_fcm_padding_patch"
+    _HEADERS = {"crypto-key": "dh", "encryption": "salt"}
+    _LOG = logging.getLogger("cberg.local_patch.fcm_padding")
+    _REF = "sdb9696/firebase-messaging#48"
+
+
+    def _b64_pad(value):
+        value = value.strip()
+        return value + "=" * (-len(value) % 4)
+
+
+    def _header_param(header, name):
+        for part in re.split(r"[;,]", header):
+            key, sep, value = part.partition("=")
+            if sep and key.strip().lower() == name:
+                return value.strip().strip('"')
+        return None
+
+
+    def _apply(module):
+        cls = getattr(module, "FcmPushClient", None)
+        if cls is None or getattr(cls, _MARKER, False):
+            return
+        try:
+            version = importlib.metadata.version("firebase-messaging")
+            with open(module.__file__, "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()
+        except Exception as err:  # pragma: no cover
+            _LOG.error("LOCAL PATCH SKIPPED (fcm padding): cannot verify library: %s", err)
+            return
+        if version != _EXPECTED_VERSION or digest != _EXPECTED_SHA256:
+            _LOG.error(
+                "LOCAL PATCH SKIPPED (fcm padding): firebase-messaging %s (sha256 %s...) "
+                "does not match the patched %s. Check whether upstream fixed it (%s) "
+                "and remove fcm_padding_patch.py from the home-assistant manifests.",
+                version, digest[:12], _EXPECTED_VERSION, _REF,
+            )
+            return
+
+        original = cls._app_data_by_key
+
+        def _app_data_by_key(self, p, key, do_not_raise=False):
+            value = original(self, p, key, do_not_raise)
+            name = _HEADERS.get(key)
+            if name and value:
+                param = _header_param(value, name)
+                if param is not None:
+                    return f"{name}={_b64_pad(param)}"
+            return value
+
+        cls._app_data_by_key = _app_data_by_key
+        setattr(cls, _MARKER, True)
+        _LOG.warning(
+            "LOCAL PATCH ACTIVE (fcm padding): firebase-messaging %s dh/salt header "
+            "parsing patched; remove once upstream ships the fix (%s)",
+            version, _REF,
+        )
+
+
+    class _Loader(importlib.abc.Loader):
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def create_module(self, spec):
+            return self._inner.create_module(spec)
+
+        def exec_module(self, module):
+            self._inner.exec_module(module)
+            try:
+                _apply(module)
+            except Exception:  # never break the import itself
+                _LOG.exception("LOCAL PATCH FAILED (fcm padding); library left as-is")
+
+
+    class _Finder(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path, target=None):
+            if fullname != _TARGET:
+                return None
+            for finder in sys.meta_path:
+                if finder is self or not hasattr(finder, "find_spec"):
+                    continue
+                spec = finder.find_spec(fullname, path, target)
+                if spec is not None:
+                    if spec.loader is not None and hasattr(spec.loader, "exec_module"):
+                        spec.loader = _Loader(spec.loader)
+                    return spec
+            return None
+
+
+    def install():
+        if _TARGET in sys.modules:
+            _apply(sys.modules[_TARGET])
+            return
+        if not any(isinstance(f, _Finder) for f in sys.meta_path):
+            sys.meta_path.insert(0, _Finder())
+
+
+    def selftest():
+        """Init-container check: returns 'APPLIED', 'SKIPPED' or raises."""
+        logging.basicConfig(level=logging.WARNING)
+        install()
+        import firebase_messaging.fcmpushclient as m  # noqa: PLC0415
+
+        if not getattr(m.FcmPushClient, _MARKER, False):
+            return "SKIPPED"
+
+        class _Item:
+            def __init__(self, key, value):
+                self.key, self.value = key, value
+
+        class _Msg:
+            app_data = [
+                _Item("crypto-key", "p256ecdsa=QUJD; dh=QUJDRA"),
+                _Item("encryption", "salt=QUJDREU;rs=4096"),
+            ]
+
+        client = object.__new__(m.FcmPushClient)
+        assert client._app_data_by_key(_Msg, "crypto-key") == "dh=QUJDRA=="
+        assert client._app_data_by_key(_Msg, "encryption") == "salt=QUJDREU="
+        return "APPLIED"
+
+
+    install()

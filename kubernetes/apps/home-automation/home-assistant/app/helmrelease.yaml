@@ -67,6 +67,14 @@ spec:
                   echo "sitecustomize redirect failed: certifi.where() -> $GOT" >&2; exit 1
                 fi
                 echo "patched certifi bundle: $(grep -c 'BEGIN CERTIFICATE' /patched-ca/cacert.pem) certs; certifi.where() redirected OK"
+                # TEMPORARY (2026-12-06): firebase-messaging "Incorrect padding"
+                # fix for Ring push, imported by sitecustomize.py. See the
+                # fcm_padding_patch.py key in ca-configmap.yaml. Non-fatal by
+                # design: prints APPLIED or SKIPPED, never blocks HA startup.
+                # Remove these lines when upstream ships the fix
+                # (sdb9696/firebase-messaging#48).
+                cp /extra-ca/fcm_padding_patch.py /patched-ca/fcm_padding_patch.py
+                echo "fcm padding patch self-test: $(cd /patched-ca && PYTHONPATH=/patched-ca python3 -c 'import fcm_padding_patch as p; print(p.selftest())' 2>&1 | tail -1 || true)"
         containers:
           app:
             image:

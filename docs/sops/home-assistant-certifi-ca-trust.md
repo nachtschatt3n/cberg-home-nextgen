@@ -66,6 +66,7 @@ after the upgrade, because the shim redirects the *new* certifi too.
 | Namespace | `home-automation` |
 | Source of truth | `kubernetes/apps/home-automation/home-assistant/app/` |
 | Extra-CA ConfigMap | `home-assistant-extra-ca` (plaintext, PUBLIC cert + `sitecustomize.py` shim — NOT SOPS) |
+| Piggybacked temporary patches | `sitecustomize.py` also imports `fcm_padding_patch.py` (same ConfigMap, copied by the same init) — Ring push fix for firebase-messaging 0.4.5; removal canary in `docs/sops/home-assistant-updates.md` Step 8 |
 | Patched bundle location | `/patched-ca/cacert.pem` (emptyDir, NEUTRAL path outside site-packages) |
 | Patch mechanism (path 1: HA core) | initContainer `certifi-patch` builds the bundle + `sitecustomize.py` shim; app env `PYTHONPATH=/patched-ca` redirects `certifi.where()` |
 | Patch mechanism (path 2: integrations) | env `SSL_CERT_FILE=/patched-ca/cacert.pem` + `REQUESTS_CA_BUNDLE=/patched-ca/cacert.pem` on the app container |

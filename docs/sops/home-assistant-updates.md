@@ -4,8 +4,8 @@
 > or Talos rolling reboot that recreates the HA pod. Institutionalizes the
 > 2026-08-02 certifi/EBUSY incident, the recurring HmIP cloud-session wedge, and
 > the custom-code regression surface that core version bumps can silently break.
-> Version: `2026.11.07`
-> Last Updated: `2026-11-07`
+> Version: `2026.12.06`
+> Last Updated: `2026-12-06`
 > Owner: `sre`
 
 ---
@@ -40,6 +40,7 @@ pod, plus the extra regression list for **core version bumps**.
 | 5. Custom-code regression (version bumps) | custom_sentences, packages, scripts, prompts, automations, dashboards | Core schema/behaviour changes silently disabling local customizations |
 | 6. Z2M `unavailable` triage | Z2M logs + database `lastSeen` | Misreading a sleeping battery device as dead (July 2026 valve lesson) |
 | 7. Marketplace (HACS replacement, 2026.11.0+) | exactly 1 `marketplace` config entry, 0 `hacs`, 21 dashboard resources under `/local/community` serving JS | Half-finished HACS takeover, dashboard cards 404 after the `/hacsfiles` to `/local/community` rewrite |
+| 8. Temporary library patches (removal canary) | init `certifi-patch` log line `fcm padding patch self-test: APPLIED`, HA log `LOCAL PATCH ACTIVE` / `LOCAL PATCH SKIPPED` | A local patch silently outliving the upstream fix, or no longer applying after an image bump |
 
 ---
 
@@ -240,6 +241,39 @@ accept it for you. The migration bumped a few other config entries forward-only
 (matter, mcp_server, met, openai_conversation, overkiz), so a git revert alone does
 not roll the version back: restore the pre-change `/config` backup (Section 11).
 
+### Step 8 — temporary library patches: removal canary (ALWAYS)
+
+Local Python patches ride the certifi shim: a module in the
+`home-assistant-extra-ca` ConfigMap is copied to `/patched-ca` by the
+`certifi-patch` init and imported by `sitecustomize.py`. Each one applies only if
+the library version + file sha256 match what was patched, and logs loudly
+otherwise. Active patches:
+
+| Patch | Library | Why | Remove when |
+|-------|---------|-----|-------------|
+| `fcm_padding_patch.py` (2026-12-06) | `firebase-messaging` 0.4.5 (`fcmpushclient.py`) | Ring push (dings, motion) dead: new web-push headers carry extra params and unpadded base64, so the first push raises `Incorrect padding` and the FCM client shuts down | firebase-messaging > 0.4.5 with upstream PR sdb9696/firebase-messaging#48 (issues #50, #44; python-ring-doorbell#570; home-assistant/core#179149) ships in the HA image |
+
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+POD=$(mise exec -- kubectl -n home-automation get pod -l app.kubernetes.io/name=home-assistant -o name | head -1)
+# Init self-test: APPLIED = patch matches the image; SKIPPED = library changed
+mise exec -- kubectl -n home-automation logs "$POD" -c certifi-patch | grep 'fcm padding'
+# Installed version (anything other than 0.4.5 means: check upstream, then remove)
+mise exec -- kubectl -n home-automation exec "$POD" -c app -- pip show firebase-messaging | head -2
+# Runtime: exactly one of these after the Ring integration loads, and no
+# "Incorrect padding" after "Successfully logged in to MCS endpoint"
+mise exec -- kubectl -n home-automation logs "$POD" -c app | grep -E 'LOCAL PATCH|Incorrect padding|logged in to MCS'
+```
+
+- `APPLIED` + `LOCAL PATCH ACTIVE`: still needed, keep.
+- `SKIPPED` / `LOCAL PATCH SKIPPED`: the library changed. Check the upstream
+  links; if fixed, remove the patch (the ConfigMap key, the import block in
+  `sitecustomize.py`, the cp/self-test lines in `helmrelease.yaml`, this table
+  row). If still broken, re-port the fix against the new file and update the
+  pinned version + sha256.
+- Removal is safe at any time: the import in `sitecustomize.py` swallows a
+  missing module, so a half-removed patch degrades to stock behaviour.
+
 ---
 
 ## 5) Examples
@@ -386,6 +420,10 @@ which is encrypted and needs its key, or the Longhorn backup of
 ---
 
 ## Version History
+
+- `2026.12.06`: Added Step 8 and Overview row 8, the removal canary for
+  temporary library patches. First entry: `fcm_padding_patch.py` (firebase-messaging
+  0.4.5 `Incorrect padding`, Ring push dead).
 
 - `2026.11.07`: HACS is gone as of 2026.11.0 (core Marketplace takeover). Added
   Step 7 and Overview row 7; reworded the HACS references in Steps 1 and 4.
