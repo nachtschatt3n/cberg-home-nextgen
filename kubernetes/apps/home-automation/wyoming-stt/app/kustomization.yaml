@@ -11,3 +11,5 @@ resources:
   - ./ov-whisper-configmap.yaml
   - ./helmrelease-ov.yaml
   - ./ov-metrics.yaml
+  # EVALUATION ONLY: lab pod for the room-name prompt measurement (2026-12-06), remove afterwards
+  - ./helmrelease-ov-lab.yaml

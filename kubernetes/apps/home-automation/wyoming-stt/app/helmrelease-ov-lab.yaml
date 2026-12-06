@@ -1,0 +1,89 @@
+---
+# EVALUATION ONLY (2026-12-06, room-name prompt for "Whisper Arc fast"): idle lab
+# pod, same pinned OpenVINO image as wyoming-ov, one Arc slot, the wyoming-ov PVC
+# mounted READ-ONLY from the same node (models and python deps; nothing here can
+# change what the production start check loads). Variant bridges are copied in and
+# run with kubectl exec, never inside wyoming-ov-0. Nothing here is in any Assist
+# pipeline; no Service. Remove when the measurement is done
+# (docs/sops/wyoming-stt.md, sections 16.5 and 18).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: wyoming-ov-lab
+  namespace: home-automation
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    disableWait: true
+    remediation:
+      retries: 3
+  upgrade:
+    disableWait: true
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        supplementalGroups:
+          - 44
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        kubernetes.io/hostname: k8s-nuc14-02
+    controllers:
+      wyoming-ov-lab:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: openvino/ubuntu24_runtime
+              tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
+            command: ["sleep", "infinity"]
+            env:
+              HOME: /tmp
+              HF_HOME: /tmp/hf
+              HF_HUB_DISABLE_TELEMETRY: "1"
+              PYTHONPATH: /lab/pylib:/data/pylib:/opt/intel/openvino/python:/opt/intel/openvino/python/python3
+            resources:
+              requests:
+                cpu: 100m
+                memory: 1Gi
+                gpu.intel.com/i915: 1
+              limits:
+                memory: 12Gi
+                gpu.intel.com/i915: 1
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    persistence:
+      data:
+        existingClaim: data-wyoming-ov-0
+        globalMounts:
+          - path: /data
+            readOnly: true
+      lab:
+        type: emptyDir
+        globalMounts:
+          - path: /lab
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
