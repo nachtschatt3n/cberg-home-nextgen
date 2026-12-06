@@ -1,10 +1,13 @@
 ---
-# wyoming-stt (home-automation): local speech-to-text evaluation pods
-# (Parakeet v3, Kroko streaming, and the "Whisper Arc fast" candidate
-# wyoming-ov). The servers expose no /metrics, so health comes from
-# kube-state-metrics plus the pods' exec probes (a Wyoming Describe/Info round
-# trip, not just an open port). The idle stt-bench client is deliberately not
-# covered. The pod regex matches StatefulSet pods only (name-<ordinal>).
+# wyoming-stt (home-automation): local speech-to-text pods (Parakeet v3, Kroko
+# streaming, and "Whisper Arc fast" wyoming-ov, since 2026-12-06 the STT engine of
+# every house Assist pipeline, single replica). Pod health comes from
+# kube-state-metrics plus the pods' exec probes (a Wyoming Describe/Info round trip,
+# not just an open port). Parakeet/Kroko expose no /metrics; the Whisper Arc fast
+# bridge does (ov_whisper_*, job wyoming-ov-metrics; group wyoming-stt.whisper-arc-fast
+# below). End-to-end through Home Assistant: stt-probe-alerts.yaml. The idle
+# stt-bench client is deliberately not covered. The pod regex matches StatefulSet
+# pods only (name-<ordinal>). Tests: runbooks/tests/test-stt-probe-alerts.py.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -55,5 +58,65 @@ spec:
           for: 1m
           labels:
             category: home-automation
+            component: wyoming-stt
+            severity: warning
+    - interval: 60s
+      name: wyoming-stt.whisper-arc-fast
+      rules:
+        - alert: WhisperArcFastErrors
+          annotations:
+            description: The Whisper Arc fast bridge (wyoming-ov-0) failed {{ $value | printf
+              "%.0f" }} request(s) in the last 15 minutes (stage {{ $labels.stage }}; inference =
+              the model pass raised, request = the audio-stop path). Those voice commands got no
+              transcript. Check `kubectl -n home-automation logs wyoming-ov-0 -c app | grep -B2 -A20
+              "req failed"` (GPU hang, out of memory, OpenVINO error).
+            summary: Whisper Arc fast failed {{ $value | printf "%.0f" }} STT request(s) in 15 min
+          expr: |
+            sum by (stage) (increase(ov_whisper_errors_total{job="wyoming-ov-metrics"}[15m])) > 0
+          for: 0m
+          labels:
+            category: voice
+            component: wyoming-stt
+            severity: warning
+        - alert: WhisperArcFastSlow
+          annotations:
+            description: The 95th percentile of audio-stop to transcript over the last 30 minutes
+              is {{ $value | printf "%.2f" }} s (normal about 0.35 s; F-21 measured P95 0.33 s). The
+              early pass is not landing, or the Arc is busy (shared with Frigate) or slowed down.
+              See the Whisper Arc fast row on the Voice Assistants dashboard.
+            summary: Whisper Arc fast after-stop P95 {{ $value | printf "%.2f" }} s
+          # P95 over a 30 min window, at least 5 speech requests in it, holding 15 min
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(ov_whisper_after_stop_seconds_bucket{job="wyoming-ov-metrics"}[30m]))) > 1
+            and on ()
+            sum(increase(ov_whisper_after_stop_seconds_count{job="wyoming-ov-metrics"}[30m])) >= 5
+          for: 15m
+          labels:
+            category: voice
+            component: wyoming-stt
+            severity: warning
+        - alert: WhisperArcFastMetricsDown
+          annotations:
+            description: Prometheus cannot scrape the Whisper Arc fast bridge /metrics (9330) for
+              10 minutes while it should be running. The bridge alerts above are blind; the pod
+              alerts and the HA probe still work.
+            summary: Whisper Arc fast /metrics not scraped
+          expr: |
+            up{job="wyoming-ov-metrics"} == 0
+          for: 10m
+          labels:
+            category: voice
+            component: wyoming-stt
+            severity: warning
+        - alert: WhisperArcFastMetricsAbsent
+          annotations:
+            description: No scrape target for job wyoming-ov-metrics (Service/ServiceMonitor
+              wyoming-ov-metrics in home-automation). The bridge alerts above are blind.
+            summary: Whisper Arc fast metrics target missing
+          expr: |
+            absent(up{job="wyoming-ov-metrics"})
+          for: 15m
+          labels:
+            category: voice
             component: wyoming-stt
             severity: warning

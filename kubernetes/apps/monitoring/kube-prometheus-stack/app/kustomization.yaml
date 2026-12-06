@@ -32,6 +32,7 @@ resources:
   - ./next-ai-draw-io-alerts.yaml
   - ./phonon-tts-alerts.yaml
   - ./wyoming-stt-alerts.yaml
+  - ./stt-probe-alerts.yaml
   - ./paperclip-alerts.yaml
   - ./platform-alerts.yaml
   - ./node-hardware-alerts.yaml

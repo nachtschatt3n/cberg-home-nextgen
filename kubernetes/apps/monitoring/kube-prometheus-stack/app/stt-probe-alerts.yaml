@@ -1,0 +1,109 @@
+---
+# Synthetic end-to-end STT probe (monitoring/techo5-voice-exporter/app/stt-probe.yaml):
+# every 30 min (:07 and :37) a fixed DE and EN clip goes through Home Assistant's STT
+# API to each probed engine; results are pushed to the Pushgateway (job stt-probe,
+# labels engine + lang). Since 2026-12-06 the only engine is whisper_arc_fast
+# (stt.whisper_arc_fast), the STT of every house Assist pipeline, single replica.
+# Engine-generic on purpose: a later probe of another engine reuses these rules.
+#
+# "Two consecutive runs": the current value AND the value 31 minutes ago are both bad,
+# and their run timestamps are one run apart (0 < delta < 40 min). The timestamp
+# clause stops a stale value (probe no longer running) from counting twice and stops
+# a run from being paired with the one before the previous run. If the schedule
+# changes from 30 min, change "offset 31m" with it (promtool tests:
+# runbooks/tests/test-stt-probe-alerts.py).
+# stt_probe_text_ok is 0 whenever stt_probe_success is 0, so SttProbeFailing covers
+# "probe failed" and "text wrong" (the description says which).
+# SOP: docs/sops/wyoming-stt.md section 17. Dashboard: Voice Assistants, row "Whisper Arc fast".
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+  name: stt-probe-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: stt-probe
+      interval: 60s
+      rules:
+        - alert: SttProbeFailing
+          expr: |
+            max by (engine, lang) (stt_probe_text_ok{job="stt-probe"}) == 0
+            and on (engine, lang)
+              max by (engine, lang) (stt_probe_text_ok{job="stt-probe"} offset 31m) == 0
+            and on (engine, lang)
+              (
+                max by (engine, lang) (stt_probe_last_run_timestamp_seconds{job="stt-probe"})
+                - max by (engine, lang) (stt_probe_last_run_timestamp_seconds{job="stt-probe"} offset 31m)
+              ) > 0 < 2400
+          for: 0m
+          labels:
+            severity: critical
+            category: voice
+            component: stt-probe
+          annotations:
+            summary: "Speech-to-text probe failing: {{ $labels.engine }} ({{ $labels.lang }}), 2 runs in a row"
+            description: >-
+              The synthetic {{ $labels.lang }} clip sent through Home Assistant's STT API to
+              {{ $labels.engine }} failed or came back with the wrong text on two consecutive
+              30-minute runs. Voice commands in the house are probably not understood.
+              stt_probe_success = 0 means the request failed (HA down, engine unreachable, token);
+              success 1 with text_ok 0 means a wrong transcript. Check the probe Job log
+              (kubectl -n monitoring logs job/<latest stt-probe job>), then the engine pod
+              (wyoming-ov-0 in home-automation) and docs/sops/wyoming-stt.md section 17.
+
+        - alert: SttProbeSlow
+          expr: |
+            max by (engine, lang) (stt_probe_latency_seconds{job="stt-probe"}) > 2
+            and on (engine, lang)
+              max by (engine, lang) (stt_probe_latency_seconds{job="stt-probe"} offset 31m) > 2
+            and on (engine, lang)
+              (
+                max by (engine, lang) (stt_probe_last_run_timestamp_seconds{job="stt-probe"})
+                - max by (engine, lang) (stt_probe_last_run_timestamp_seconds{job="stt-probe"} offset 31m)
+              ) > 0 < 2400
+          for: 0m
+          labels:
+            severity: warning
+            category: voice
+            component: stt-probe
+          annotations:
+            summary: "Speech-to-text probe slow: {{ $labels.engine }} ({{ $labels.lang }}) {{ $value | printf \"%.2f\" }} s"
+            description: >-
+              The probe request through Home Assistant took more than 2 s on two consecutive runs
+              (normal for whisper_arc_fast: about 0.35 s; the whole clip is uploaded at once, so this
+              is the full model pass plus HA). Arc shared with Frigate, CPU starvation on
+              k8s-nuc14-02, or the 30 s fallback model in use. See the Whisper Arc fast row on the
+              Voice Assistants dashboard.
+
+        - alert: SttProbeStale
+          expr: |
+            time() - max by (engine, lang) (stt_probe_last_run_timestamp_seconds{job="stt-probe"}) > 4500
+          for: 1m
+          labels:
+            severity: warning
+            category: voice
+            component: stt-probe
+          annotations:
+            summary: "Speech-to-text probe has not run for 75+ min ({{ $labels.engine }}, {{ $labels.lang }})"
+            description: >-
+              No probe result for {{ $labels.engine }} / {{ $labels.lang }} in over 75 minutes
+              (two missed 30-minute runs): CronJob stt-probe suspended or failing to push, or the
+              Pushgateway is down. A silent probe is not a healthy engine; SttProbeFailing cannot fire.
+
+        - alert: SttProbeAbsent
+          expr: |
+            absent(stt_probe_last_run_timestamp_seconds{job="stt-probe", engine="whisper_arc_fast"})
+          for: 75m
+          labels:
+            severity: warning
+            category: voice
+            component: stt-probe
+          annotations:
+            summary: "Speech-to-text probe metrics for whisper_arc_fast are missing"
+            description: >-
+              No stt_probe_* series for whisper_arc_fast for 75 minutes: the CronJob never ran or
+              could not push since the last Pushgateway restart (in-memory). The probe rules are blind.
