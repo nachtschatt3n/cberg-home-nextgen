@@ -4,8 +4,10 @@
 # bridge (ov-whisper-configmap.yaml): 10 s encoder window with an encoded-silence
 # tail, final pass started early at the server's own end of speech, Silero VAD
 # gate, and the unmodified 30 s model for audio longer than the window.
-# Registered in Home Assistant as a Wyoming STT entry, assigned to NO Assist
-# pipeline (a pilot is an owner decision; docs/sops/wyoming-stt.md section 16).
+# Registered in Home Assistant as a Wyoming STT entry (stt.whisper_arc_fast). Since
+# 2026-12-06 the STT engine of ALL house Assist pipelines (single replica, no
+# failover): docs/sops/wyoming-stt.md sections 16-17. /metrics on 9330
+# (ov-metrics.yaml), synthetic HA probe every 30 min (monitoring/stt-probe).
 # Nothing is downloaded at start: the prepare init container only checks the
 # packages and models on the PVC against the sha256 pins in the ConfigMap
 # (OV_PREPARE=verify) and fails the pod on any difference. OV_PREPARE=build

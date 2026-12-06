@@ -1,6 +1,8 @@
 ---
 # "Whisper Arc fast" (F-21, 2026-12-05): scripts and pins of the wyoming-ov
-# candidate engine (helmrelease-ov.yaml; docs/sops/wyoming-stt.md section 16).
+# engine (helmrelease-ov.yaml; docs/sops/wyoming-stt.md sections 16-17). The pins
+# cover the PVC (packages, models), not these scripts: editing a script keeps the
+# start check valid. Any change here restarts the pod (Reloader, about 55 s).
 # Whisper large-v3-turbo INT8 through OpenVINO GenAI on the Arc iGPU. No
 # maintained Wyoming server for OpenVINO Whisper existed when this was written,
 # so the bridge is our own code. (Python, not shell: Flux post-build
@@ -376,9 +378,10 @@ data:
 
 
     main()
-  # The Wyoming bridge (v3). Logs timings per request, never the transcript.
+  # The Wyoming bridge (v4). Logs timings per request, never the transcript; Prometheus
+  # /metrics on OV_METRICS_PORT (9330) with counts and timings only.
   server_fast.py: |
-    # F-21 bridge v3 ("Whisper Arc fast"): Wyoming STT around OpenVINO GenAI Whisper on the Arc.
+    # F-21 bridge v4 ("Whisper Arc fast"): Wyoming STT around OpenVINO GenAI Whisper on the Arc.
     # OV_MODEL = short-window model (ctx_build.py), OV_CTX_SEC its window; OV_MODEL_LONG = the
     # unmodified 30 s model for audio longer than OV_LONG_AFTER_SEC (default window - 0.3 s).
     # OV_LISTEN = "port:mode[@early_ms],..."; modes:
@@ -387,8 +390,10 @@ data:
     #   early  gate + final pass started early_ms (default OV_EARLY_MS) after the server's own
     #          end of speech, so the transcript is usually ready when the client sends audio-stop
     #          (only while the audio still fits the short window)
+    # OV_METRICS_PORT (default 9330, 0 = off): Prometheus text format on GET /metrics, stdlib only
+    # (the image has no prometheus_client). Counts and timings only: never text, never a transcript.
     # Logs timings per request, never the transcript.
-    import asyncio, logging, os, time
+    import asyncio, logging, os, threading, time
     from functools import partial
     import numpy as np
     import openvino_genai as ov_genai
@@ -416,6 +421,106 @@ data:
     STATS = os.environ.get("OV_STATS", "1") == "1"
     MAX_AUDIO_BYTES = int(float(os.environ.get("OV_MAX_AUDIO_SEC", "120")) * 32000)  # audio beyond this is ignored
     NAME = os.environ.get("OV_NAME", "openvino-whisper")  # Home Assistant names the STT entity after this
+    METRICS_PORT = int(os.environ.get("OV_METRICS_PORT", "9330"))
+
+
+    class Metrics:
+        """Minimal Prometheus registry. Label values come from fixed sets in this file only."""
+        BUCKETS = {
+            "ov_whisper_after_stop_seconds": (0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10),
+            "ov_whisper_inference_seconds": (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30),
+            "ov_whisper_request_duration_seconds": (0.5, 1, 1.5, 2, 3, 4, 5, 7.5, 10, 15, 20, 30, 60, 120),
+        }
+        HELP = {
+            "ov_whisper_requests_total": ("counter", "Finished STT requests by how the transcript was produced (early|full|no-speech) and model (short|long|none)."),
+            "ov_whisper_errors_total": ("counter", "Failed requests: stage=inference (model pass raised) or request (anything else in the audio-stop path)."),
+            "ov_whisper_early_passes_discarded_total": ("counter", "Early final passes thrown away because speech resumed."),
+            "ov_whisper_audio_seconds_total": ("counter", "Seconds of audio received in finished requests."),
+            "ov_whisper_speech_seconds_total": ("counter", "Seconds of that audio the VAD classified as speech."),
+            "ov_whisper_after_stop_seconds": ("histogram", "Audio-stop to transcript sent, speech requests only (how=early|full): the latency the user waits for."),
+            "ov_whisper_inference_seconds": ("histogram", "Time of one model pass (queue wait included), every pass incl. discarded early ones."),
+            "ov_whisper_request_duration_seconds": ("histogram", "Audio-start to transcript sent, every request (includes the time the user speaks)."),
+            "ov_whisper_model_loaded": ("gauge", "1 once the model pipeline is compiled and warmed up."),
+            "ov_whisper_ready": ("gauge", "1 once all pipelines are loaded and the Wyoming port is listening."),
+        }
+
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.values = {}  # (name, labels) -> float
+            self.hists = {}   # (name, labels) -> [bucket counts..., sum, count]
+
+        def inc(self, name, labels=(), by=1.0):
+            with self.lock:
+                self.values[(name, labels)] = self.values.get((name, labels), 0.0) + by
+
+        def set(self, name, labels=(), value=0.0):
+            with self.lock:
+                self.values[(name, labels)] = float(value)
+
+        def observe(self, name, value, labels=()):
+            buckets = self.BUCKETS[name]
+            with self.lock:
+                h = self.hists.setdefault((name, labels), [0] * (len(buckets) + 2))
+                for i, le in enumerate(buckets):
+                    if value <= le:
+                        h[i] += 1
+                h[-2] += value
+                h[-1] += 1
+
+        def render(self):
+            def lbl(pairs):
+                return "{" + ",".join('%s="%s"' % (k, str(v).replace("\\", "\\\\").replace('"', '\\"')) for k, v in pairs) + "}" if pairs else ""
+            out = []
+            with self.lock:
+                for name, (kind, text) in self.HELP.items():
+                    out.append(f"# HELP {name} {text}")
+                    out.append(f"# TYPE {name} {kind}")
+                    if kind == "histogram":
+                        for (n, labels), h in sorted(self.hists.items()):
+                            if n != name:
+                                continue
+                            for i, le in enumerate(self.BUCKETS[name]):
+                                out.append(f"{name}_bucket{lbl(labels + (('le', repr(float(le))),))} {h[i]}")
+                            out.append(f"{name}_bucket{lbl(labels + (('le', '+Inf'),))} {h[-1]}")
+                            out.append(f"{name}_sum{lbl(labels)} {h[-2]:.6f}")
+                            out.append(f"{name}_count{lbl(labels)} {h[-1]}")
+                    else:
+                        for (n, labels), v in sorted(self.values.items()):
+                            if n == name:
+                                out.append(f"{name}{lbl(labels)} {v:g}")
+            return "\n".join(out) + "\n"
+
+
+    M = Metrics()
+    # every series exists from the start at 0, so increase() sees the first event
+    for how, model in (("early", "short"), ("full", "short"), ("full", "long"), ("no-speech", "none")):
+        M.inc("ov_whisper_requests_total", (("how", how), ("model", model)), 0)
+    for stage in ("inference", "request"):
+        M.inc("ov_whisper_errors_total", (("stage", stage),), 0)
+    for name in ("ov_whisper_early_passes_discarded_total", "ov_whisper_audio_seconds_total", "ov_whisper_speech_seconds_total"):
+        M.inc(name, (), 0)
+    for model in ("short", "long") if MODEL_LONG else ("short",):
+        M.set("ov_whisper_model_loaded", (("model", model),), 0)
+    M.set("ov_whisper_ready", (), 0)
+
+
+    async def serve_metrics(reader, writer):
+        try:
+            line = await asyncio.wait_for(reader.readline(), 5)
+            while (await asyncio.wait_for(reader.readline(), 5)) not in (b"\r\n", b"\n", b""):
+                pass
+            parts = line.decode("latin-1").split()
+            if len(parts) >= 2 and parts[0] == "GET" and parts[1].split("?")[0] == "/metrics":
+                body, status = M.render().encode(), "200 OK"
+            else:
+                body, status = b"not found\n", "404 Not Found"
+            writer.write(f"HTTP/1.1 {status}\r\nContent-Type: text/plain; version=0.0.4; charset=utf-8\r\n"
+                         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+            await writer.drain()
+        except Exception:
+            pass
+        finally:
+            writer.close()
 
 
     def run(pipe, speech, lang):
@@ -435,7 +540,9 @@ data:
             self.short, self.long = asyncio.Queue(), asyncio.Queue()
 
         def load(self):
-            for model, pool, n in ((MODEL, self.short, POOL), (MODEL_LONG, self.long, 1 if MODEL_LONG else 0)):
+            """Runs in a worker thread (so /metrics answers while compiling); returns the pipelines, the caller queues them."""
+            loaded = []
+            for model, kind, n in ((MODEL, "short", POOL), (MODEL_LONG, "long", 1 if MODEL_LONG else 0)):
                 for i in range(n):
                     t0 = time.monotonic()
                     pipe = ov_genai.WhisperPipeline(model, DEVICE, **({"CACHE_DIR": CACHE} if CACHE else {}))
@@ -444,7 +551,10 @@ data:
                         run(pipe, np.zeros(16000, dtype=np.float32), lang)
                     log.info("pipeline %s (%s) on %s: load/compile %.1fs, warm-up %.1fs", i,
                              os.path.basename(model.rstrip("/")), DEVICE, t1 - t0, time.monotonic() - t1)
-                    pool.put_nowait(pipe)
+                    loaded.append((kind, pipe))
+                if n:
+                    M.set("ov_whisper_model_loaded", (("model", kind),), 1)
+            return loaded
 
         async def transcribe(self, pcm, lang):
             """Returns (text, 'short' | 'long')."""
@@ -452,12 +562,23 @@ data:
                 return "", "short"
             speech = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
             use_long = bool(MODEL_LONG) and len(speech) > LONG_AFTER * 16000
+            kind = "long" if use_long else "short"
             pool = self.long if use_long else self.short
+            t0 = time.monotonic()
             pipe = await pool.get()
             try:
-                return await asyncio.to_thread(run, pipe, speech, lang), ("long" if use_long else "short")
+                text = await asyncio.to_thread(run, pipe, speech, lang)
+            except Exception as e:
+                M.inc("ov_whisper_errors_total", (("stage", "inference"),))
+                try:
+                    e.ov_counted = True
+                except AttributeError:
+                    pass
+                raise
             finally:
                 pool.put_nowait(pipe)
+            M.observe("ov_whisper_inference_seconds", time.monotonic() - t0, (("model", kind),))
+            return text, kind
 
 
     class Handler(AsyncEventHandler):
@@ -480,6 +601,7 @@ data:
             self.speech_end = 0     # byte offset after the last speech chunk
             self.early = None       # (task, speech_end at launch, started)
             self.launched = 0       # early passes started for this request
+            self.t_start = time.monotonic()
 
         def feed_vad(self):
             n = self.vad_bytes
@@ -525,21 +647,35 @@ data:
             if AudioStop.is_type(event.type):
                 t0 = time.monotonic()
                 how, model = "full", "-"
-                if self.vad:
-                    self.feed_vad()
-                if self.vad and not self.heard_speech():
-                    text, how = "", "no-speech"
-                elif self.early and self.early[1] == self.speech_end:
-                    (text, model), how = await self.early[0], "early"
-                else:
-                    text, model = await self.engine.transcribe(bytes(self.buf), self.lang)
-                await self.write_event(Transcript(text=text).event())
+                try:
+                    if self.vad:
+                        self.feed_vad()
+                    if self.vad and not self.heard_speech():
+                        text, how = "", "no-speech"
+                    elif self.early and self.early[1] == self.speech_end:
+                        (text, model), how = await self.early[0], "early"
+                    else:
+                        text, model = await self.engine.transcribe(bytes(self.buf), self.lang)
+                    await self.write_event(Transcript(text=text).event())
+                except Exception as e:
+                    if not getattr(e, "ov_counted", False):
+                        M.inc("ov_whisper_errors_total", (("stage", "request"),))
+                    log.error("req failed: how=%s audio=%.2fs error=%s", how, len(self.buf) / 32000, type(e).__name__)
+                    raise
+                after_stop = time.monotonic() - t0
+                discarded = self.launched - (1 if how == "early" else 0)
+                M.inc("ov_whisper_requests_total", (("how", how), ("model", "none" if model == "-" else model)))
+                M.inc("ov_whisper_audio_seconds_total", (), len(self.buf) / 32000)
+                M.inc("ov_whisper_speech_seconds_total", (), self.speech_ms / 1000)
+                M.inc("ov_whisper_early_passes_discarded_total", (), discarded)
+                M.observe("ov_whisper_request_duration_seconds", time.monotonic() - self.t_start)
+                if how != "no-speech":
+                    M.observe("ov_whisper_after_stop_seconds", after_stop)
                 if STATS:  # timings only, never the transcript
                     log.info("req mode=%s how=%s model=%s audio=%.2fs speech=%.2fs tail=%.2fs after_stop=%.0fms early_lead=%s discarded=%d",
                              self.mode, how, model, len(self.buf) / 32000, self.speech_ms / 1000,
-                             (len(self.buf) - self.speech_end) / 32000 if self.vad else -1, (time.monotonic() - t0) * 1000,
-                             f"{(t0 - self.early[2]) * 1000:.0f}ms" if self.early else "-",
-                             self.launched - (1 if how == "early" else 0))
+                             (len(self.buf) - self.speech_end) / 32000 if self.vad else -1, after_stop * 1000,
+                             f"{(t0 - self.early[2]) * 1000:.0f}ms" if self.early else "-", discarded)
                 self.reset()
                 return False
             return True
@@ -547,7 +683,11 @@ data:
 
     async def main():
         engine = Engine()
-        engine.load()
+        if METRICS_PORT:
+            await asyncio.start_server(serve_metrics, "0.0.0.0", METRICS_PORT)
+            log.info("metrics on %s", METRICS_PORT)
+        for kind, pipe in await asyncio.to_thread(engine.load):
+            (engine.short if kind == "short" else engine.long).put_nowait(pipe)
         name = os.path.basename(MODEL.rstrip("/"))
         servers = []
         for spec in os.environ.get("OV_LISTEN", "10330:early").split(","):
@@ -563,6 +703,7 @@ data:
             server = AsyncServer.from_uri(f"tcp://0.0.0.0:{port}")
             servers.append(server.run(partial(Handler, info, engine, mode, early_ms)))
             log.info("listening on %s (mode %s, early %s ms)", port, mode, early_ms if mode == "early" else "-")
+        M.set("ov_whisper_ready", (), 1)
         await asyncio.gather(*servers)
 
 

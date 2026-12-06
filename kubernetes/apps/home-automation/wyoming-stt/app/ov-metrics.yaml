@@ -1,0 +1,39 @@
+---
+# Prometheus scrape of the "Whisper Arc fast" bridge (wyoming-ov, server_fast.py in
+# ov-whisper-configmap.yaml): GET /metrics on 9330, counts and timings only, never text.
+# A plain Service instead of an app-template service port on purpose: a port in the
+# HelmRelease adds a containerPort, i.e. a second pod restart on top of the Reloader one.
+# Selects the pod by the app-template labels. job label = wyoming-ov-metrics.
+# Alerts: kube-prometheus-stack/app/wyoming-stt-alerts.yaml (group wyoming-stt.whisper-arc-fast).
+apiVersion: v1
+kind: Service
+metadata:
+  name: wyoming-ov-metrics
+  labels:
+    app.kubernetes.io/component: wyoming-ov-metrics
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: wyoming-ov
+    app.kubernetes.io/controller: wyoming-ov-int8
+  ports:
+    - name: metrics
+      port: 9330
+      targetPort: 9330
+      protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: wyoming-ov-metrics
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: wyoming-ov-metrics
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
