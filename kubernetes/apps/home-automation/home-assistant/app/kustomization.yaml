@@ -5,3 +5,4 @@ namespace: home-automation
 resources:
   - ./ca-configmap.yaml
   - ./helmrelease.yaml
+  - ./backendtrafficpolicy.yaml

@@ -1,0 +1,37 @@
+---
+# Route-scoped timeout override for the Home Assistant route (I-21, owner-
+# approved 2026-12-06). The gateway-wide `envoy-compression` policy sets a 60s
+# request timeout, and Envoy's route timeout covers the WHOLE response, not
+# just the time to first byte. HA serves long-lived responses on this route:
+# the ESPHome ffmpeg proxy (/api/esphome/ffmpeg_proxy/...) streams audio to the
+# Echo Shows, the Dot and the Voice PE for as long as the media plays, and
+# /api/stream is a server-sent event stream. All of them were cut at exactly
+# 60.0s (podcasts restarted every minute, radio stations died after ~6 min).
+#
+# Name matches the chart-rendered HTTPRoute (route.main of the app-template
+# HelmRelease renders as `home-assistant`).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: home-assistant
+  namespace: home-automation
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: home-assistant
+  # REQUIRED: merge with network/envoy-compression instead of replacing it, so
+  # this route keeps the gateway's Brotli/Gzip compressor (see the HTTPRoute
+  # SOP, rule 10). Compression only applies to Envoy's default text/JSON
+  # content types, so the audio/* proxy streams and text/event-stream pass
+  # through uncompressed.
+  mergeType: StrategicMerge
+  timeout:
+    http:
+      # 0s = no request timeout (Gateway API semantics). Not 8h: a radio
+      # station can legitimately play for longer than any fixed cap, and a cap
+      # would just move the cut. Hung streams are still bounded by the route's
+      # stream idle timeout (Envoy Gateway's 1h default, left in place): it
+      # only fires after an hour with zero bytes in either direction, which an
+      # active audio stream never reaches.
+      requestTimeout: 0s

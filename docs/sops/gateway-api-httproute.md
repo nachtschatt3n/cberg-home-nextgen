@@ -257,6 +257,24 @@ silently tightening every migrated app from 60s to 15s. The gateway-wide
 | App whose Ingress set an explicit longer `proxy-read-timeout` | carry that number explicitly (nextcloud: `300s`) |
 | Streaming / long-poll / websocket-capable apps | `3600s` (anythingllm, open-webui, jellyfin, immich, teslamate, matter-server, mosquitto, iobroker …) |
 | **Persistent** websockets | **`0s`** = no timeout, per the Gateway API spec (nextcloud `/push` → `nextcloud-notify-push`) |
+| **Home Assistant** (`hass`, chart-rendered route) | **`0s`** via the route-scoped BTP `home-automation/home-assistant` (`requestTimeout: 0s`, `mergeType: StrategicMerge`) — see below |
+
+**Why Home Assistant has its own timeout (I-21, 2026-12-06).** Envoy's route
+timeout covers the WHOLE response, not the time to first byte. HA serves
+long-lived responses on its single `/` route: the ESPHome ffmpeg proxy
+(`/api/esphome/ffmpeg_proxy/...`) streams audio to the Echo Shows, Dot and
+Voice PE for as long as the media plays, and `/api/stream` is an SSE stream.
+Under the gateway's 60s they were cut at exactly 60.0s (podcasts restarted
+every minute, radio died after ~6 min of refetches). The fix is a route-scoped
+BTP (`kubernetes/apps/home-automation/home-assistant/app/backendtrafficpolicy.yaml`)
+rather than `rules[].timeouts`, because the route is rendered by the
+app-template chart. `0s`, not a fixed cap like 8h, because a radio station can
+outlast any cap. Compression is inherited from `envoy-compression` via
+`StrategicMerge` (audio/* and `text/event-stream` are outside Envoy's default
+compressible types, so streams pass uncompressed). The only remaining bound is
+Envoy Gateway's per-route stream idle timeout (1h of zero bytes), deliberately
+left in place to reap hung streams. Same pattern as
+`home-automation/music-assistant-sendspin`.
 
 > **A `curl /` check returns in milliseconds and can NEVER detect a timeout
 > regression.** This class of defect is invisible to the smoke test and
