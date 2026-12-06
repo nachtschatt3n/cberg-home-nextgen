@@ -2,6 +2,8 @@
 # Voice Assistants dashboard (TECHO5 Shows + Dot), 2026-12-05. HA-side data from
 # monitoring/techo5-voice-exporter, the tcp-techo5-ssh-* blackbox probes, and Cloud
 # STT errors from the HA log in Elasticsearch (datasource elasticsearch-otel-logs).
+# Row "Whisper Arc fast" (2026-12-06): wyoming-ov bridge /metrics (ov_whisper_*) and the
+# synthetic HA STT probe (stt_probe_*); alerts wyoming-stt-alerts.yaml, stt-probe-alerts.yaml.
 # Collapsed placeholder rows mark the device metrics planned from a native TECHO5
 # /metrics endpoint. Alerts: kube-prometheus-stack/app/voice-assistants-alerts.yaml.
 apiVersion: v1
@@ -1326,6 +1328,787 @@ data:
           }
         },
         {
+          "id": 40,
+          "type": "row",
+          "title": "Whisper Arc fast (local STT of all house pipelines: wyoming-ov bridge + HA probe)",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 60
+          },
+          "panels": []
+        },
+        {
+          "id": 41,
+          "type": "stat",
+          "title": "Probe result (last run)",
+          "description": "Synthetic probe every 30 min (:07/:37): a fixed DE and EN clip through Home Assistant's STT API to stt.whisper_arc_fast. OK = transcript matches. Alert SttProbeFailing after 2 bad runs in a row.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 0,
+            "y": 61
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (lang) (stt_probe_text_ok{job=\"stt-probe\",engine=\"whisper_arc_fast\"})",
+              "legendFormat": "{{lang}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "OK",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "FAIL",
+                      "color": "red",
+                      "index": 1
+                    }
+                  }
+                }
+              ],
+              "noValue": "no probe data"
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 42,
+          "type": "stat",
+          "title": "Probe latency (last run)",
+          "description": "Request to response through HA for the whole clip (uploaded at once, so the full model pass). Normal about 0.35 s. Alert SttProbeSlow above 2 s on 2 runs in a row. Empty when the run failed.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 6,
+            "y": 61
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (lang) (stt_probe_latency_seconds{job=\"stt-probe\",engine=\"whisper_arc_fast\"})",
+              "legendFormat": "{{lang}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 2
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 43,
+          "type": "stat",
+          "title": "Since last probe run",
+          "description": "Alert SttProbeStale above 75 min.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 11,
+            "y": 61
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "time() - max(stt_probe_last_run_timestamp_seconds{job=\"stt-probe\",engine=\"whisper_arc_fast\"})",
+              "legendFormat": "age",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 2400
+                  },
+                  {
+                    "color": "red",
+                    "value": 4500
+                  }
+                ]
+              },
+              "noValue": "never"
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 44,
+          "type": "stat",
+          "title": "Bridge ready",
+          "description": "ov_whisper_ready: 1 once both models are compiled and the Wyoming port listens (about 55 s after a restart). Down = /metrics not scraped.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 15,
+            "y": 61
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max(ov_whisper_ready{job=\"wyoming-ov-metrics\"})",
+              "legendFormat": "ready",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "Ready",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "Loading",
+                      "color": "orange",
+                      "index": 1
+                    }
+                  }
+                }
+              ],
+              "noValue": "down"
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 45,
+          "type": "stat",
+          "title": "Bridge errors (selected range)",
+          "description": "Failed STT requests in the bridge (stage inference or request). Alert WhisperArcFastErrors on any error in 15 min.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 19,
+            "y": 61
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(increase(ov_whisper_errors_total{job=\"wyoming-ov-metrics\"}[$__range]))",
+              "legendFormat": "errors",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 46,
+          "type": "timeseries",
+          "title": "Requests per minute by result",
+          "description": "early = transcript from the early final pass (ready at audio-stop); full = model run after audio-stop; no-speech = VAD gate, model not run. Includes the probe's 4 requests per hour.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 66
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (how) (rate(ov_whisper_requests_total{job=\"wyoming-ov-metrics\"}[5m])) * 60",
+              "legendFormat": "{{how}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 60,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal"
+                },
+                "spanNulls": false,
+                "showPoints": "auto"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 47,
+          "type": "timeseries",
+          "title": "After-stop latency P50 / P95 (15 min window)",
+          "description": "Audio-stop to transcript, speech requests only: what the user waits for after the satellite stops listening. Alert WhisperArcFastSlow when the 30 min P95 is above 1 s (dashed line). F-21: P50 about 0, P95 0.33 s.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 66
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(ov_whisper_after_stop_seconds_bucket{job=\"wyoming-ov-metrics\"}[15m])))",
+              "legendFormat": "P50",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(ov_whisper_after_stop_seconds_bucket{job=\"wyoming-ov-metrics\"}[15m])))",
+              "legendFormat": "P95",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "none"
+                },
+                "spanNulls": false,
+                "showPoints": "auto",
+                "thresholdsStyle": {
+                  "mode": "dashed"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "transparent",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 48,
+          "type": "timeseries",
+          "title": "Early-pass and no-speech share (1 h window)",
+          "description": "early = share of speech requests answered by the early pass (the fast path); no-speech = share of all requests the VAD gate answered empty (false wakes, silence).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 74
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(increase(ov_whisper_requests_total{job=\"wyoming-ov-metrics\",how=\"early\"}[1h])) / sum(increase(ov_whisper_requests_total{job=\"wyoming-ov-metrics\",how=~\"early|full\"}[1h]))",
+              "legendFormat": "early pass",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(increase(ov_whisper_requests_total{job=\"wyoming-ov-metrics\",how=\"no-speech\"}[1h])) / sum(increase(ov_whisper_requests_total{job=\"wyoming-ov-metrics\"}[1h]))",
+              "legendFormat": "no-speech",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "none"
+                },
+                "spanNulls": false,
+                "showPoints": "auto"
+              },
+              "max": 1,
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 49,
+          "type": "timeseries",
+          "title": "Errors and discarded early passes per hour",
+          "description": "errors by stage (any is alerted); discarded = early passes thrown away because speech resumed (normal, F-21: 63 of 1,398).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 74
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (stage) (increase(ov_whisper_errors_total{job=\"wyoming-ov-metrics\"}[1h]))",
+              "legendFormat": "errors {{stage}}",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(increase(ov_whisper_early_passes_discarded_total{job=\"wyoming-ov-metrics\"}[1h]))",
+              "legendFormat": "discarded early passes",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "none"
+                },
+                "spanNulls": false,
+                "showPoints": "auto"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 50,
+          "type": "timeseries",
+          "title": "Probe latency by language",
+          "description": "One point per 30 min run (held by the Pushgateway in between). Dashed line: SttProbeSlow threshold 2 s.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 82
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (lang) (stt_probe_latency_seconds{job=\"stt-probe\",engine=\"whisper_arc_fast\"})",
+              "legendFormat": "{{lang}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "none"
+                },
+                "spanNulls": false,
+                "showPoints": "auto",
+                "thresholdsStyle": {
+                  "mode": "dashed"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "transparent",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 2
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "mean",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 51,
+          "type": "state-timeline",
+          "title": "Probe result history",
+          "description": "OK = HA returned the expected text; FAIL = request failed or wrong text.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 82
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (lang) (stt_probe_text_ok{job=\"stt-probe\",engine=\"whisper_arc_fast\"})",
+              "legendFormat": "{{lang}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "OK",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "FAIL",
+                      "color": "red",
+                      "index": 1
+                    }
+                  }
+                }
+              ],
+              "color": {
+                "mode": "thresholds"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showValue": "never",
+            "mergeValues": true,
+            "rowHeight": 0.8,
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": false
+            }
+          }
+        },
+        {
           "id": 23,
           "type": "row",
           "title": "Home Assistant Cloud STT errors (HA log in Elasticsearch)",
@@ -1334,7 +2117,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 60
+            "y": 90
           },
           "panels": []
         },
@@ -1351,7 +2134,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 61
+            "y": 91
           },
           "targets": [
             {
@@ -1420,7 +2203,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 61
+            "y": 91
           },
           "targets": [
             {
@@ -1459,7 +2242,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 69
+            "y": 99
           },
           "panels": [
             {
@@ -1470,7 +2253,7 @@ data:
                 "h": 3,
                 "w": 24,
                 "x": 0,
-                "y": 70
+                "y": 100
               },
               "options": {
                 "mode": "markdown",
@@ -1488,7 +2271,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 100
           },
           "panels": [
             {
@@ -1499,7 +2282,7 @@ data:
                 "h": 3,
                 "w": 24,
                 "x": 0,
-                "y": 71
+                "y": 101
               },
               "options": {
                 "mode": "markdown",
@@ -1517,7 +2300,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 71
+            "y": 101
           },
           "panels": [
             {
@@ -1528,7 +2311,7 @@ data:
                 "h": 3,
                 "w": 24,
                 "x": 0,
-                "y": 72
+                "y": 102
               },
               "options": {
                 "mode": "markdown",
