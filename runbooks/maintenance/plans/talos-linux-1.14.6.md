@@ -211,6 +211,8 @@ sops_refs:
 - docs/sops/unifi-device-firmware.md
 - docs/sops/maintenance-windows.md
 generated: '2026-11-16'   # re-planned in place 2026-12-04 (see 1.0a); earlier 2026-11-27 (upgrade-planner, nightly window Step 0.5): v1.14.6 -> v1.14.7, premises -> scalars, Phase K deferred
+needs_replan: "premise-fail: etcd-wal-fsync-p99-below-50ms-10m: got '0.0529047272727267', want match /^0\\.0[0-4]\\d*$/"
+needs_replan_since: "2026-12-07"
 ---
 
 # Talos Linux node roll — v1.14.1 → v1.14.7 (retargeted in place from v1.14.6, 2026-11-27); Kubernetes Phase K DEFERRED
