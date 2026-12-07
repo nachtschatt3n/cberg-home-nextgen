@@ -2644,6 +2644,11 @@ spec:
               # ~/.openclaw/lib/python3.11. PYTHONPATH must be set in the
               # container env so it's inherited by `kubectl exec` sessions,
               # not just the startup script.
+              # Ops-console identity check in `operation`/`maintenance-window`: the pane's
+              # cwd must be this repo. The repo moved to the external volume (2026-12-05) and
+              # iTerm reports the REAL path, not the /Users/mu/code symlink.
+              - name: OPERATION_REPO
+                value: "/Volumes/MacOffload/code/cberg-home-nextgen"
               - name: PYTHONUSERBASE
                 value: "/home/node/.openclaw"
               - name: PYTHONPATH
