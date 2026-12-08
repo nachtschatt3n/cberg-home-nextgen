@@ -658,7 +658,7 @@ refuses to start without a tty. Two halves, both running as the login user
 |---|---|---|
 | `runbooks/launchd/com.cberg.headless-dispatcher.plist` → `headless-dispatcher-keeper.sh` | LaunchAgent, `gui/<uid>`, Aqua, `RunAtLoad` + `KeepAlive` | keeps **iTerm** running (`open -g -a iTerm` at login and within 30 s after iTerm quits/crashes) and logs dispatcher up/down transitions |
 | `runbooks/launchd/iterm2-headless-dispatcher-keeper.py` (iTerm API script, runs inside iTerm's process tree) | started by iTerm AutoLaunch; the launchd template `com.cberg.iterm-dispatcher-keeper` is NOT installed (consent hang, 2026-12-08) | every 30 s: no session whose commandLine contains `headless-dispatcher` → open a new window running `start-headless-dispatcher.command`; single-instance lock (a second copy waits on it since 2026-12-08); heartbeat file after each poll; grace/backoff so it never storms windows; log writes can no longer kill it |
-| `runbooks/launchd/com.cberg.iterm2-harness.plist` | LaunchAgent, same wrapper, `--while-healthy` | supervises the **iterm2-harness** HTTP API (:6770) the pod uses; idles while any copy answers `/api/v1/health`, takes over when none does |
+| `runbooks/launchd/iterm-watchdog.sh` via `com.cberg.iterm-watchdog` (2026-12-08) | LaunchAgent, plain bash, `StartInterval` 60 s | supervises the **iterm2-harness** (:6770) and the iTerm keeper: harness health failed 3 polls in a row, keeper lock free, or keeper heartbeat older than 150 s → SIGTERM the stale pid and `open -g -a iTerm respawn-iterm-api.command`, which starts only what is missing inside iTerm's own process tree (no consent click). Guards: 300 s boot delay, nothing while iTerm is down, respawn-pending marker (180 s), max 3 opens/hour with doubling backoff, then `cap_hit=1`. State `~/Library/Logs/cberg-headless/watchdog/state`, log `~/Library/Logs/cberg-iterm-watchdog.log`. (The launchd template `com.cberg.iterm2-harness.plist` is not installed.) |
 | `runbooks/launchd/headless-health-exporter.py` via `com.cberg.headless-health-exporter` | LaunchAgent on `:9103` | Prometheus gauges `cberg_headless_dispatcher_up`, `cberg_iterm2_harness_up`, `cberg_iterm_running`, `cberg_iterm_dispatcher_keeper_up`; scraped by ScrapeConfig `headless-cron-path`; alerts in `kubernetes/apps/monitoring/kube-prometheus-stack/app/headless-cron-path-alerts.yaml` (`HeadlessDispatcherDown` 10m, `ItermHarnessDown` 10m critical, `ItermDispatcherKeeperDown` 15m, `ItermNotRunning`, exporter-down + `absent()` guards) |
 | `runbooks/launchd/start-headless-dispatcher.command` | the new window's program (`zsh -il`, so mise `python3` and `claude` resolve as in the operator's panes) | titles the tab `ai-server-cron`, `exec python3 runbooks/headless-dispatcher.py`; the window ends with the dispatcher |
 
@@ -704,9 +704,13 @@ launchctl print-disabled gui/$(id -u) | grep cberg     # must list none of the l
 tail ~/Library/Logs/cberg-headless-keeper.log
 
 # UNINSTALL (back to starting it by hand)
-for j in headless-health-exporter headless-dispatcher; do
+for j in iterm-watchdog headless-health-exporter headless-dispatcher; do
   launchctl bootout gui/$(id -u)/com.cberg.$j; rm ~/Library/LaunchAgents/com.cberg.$j.plist
 done
+# the iTerm keeper then only starts with iTerm again, via the AutoLaunch symlink
+# (removed 2026-12-08 when the watchdog took over):
+ln -s ~/code/cberg-home-nextgen/runbooks/launchd/iterm2-headless-dispatcher-keeper.py \
+  ~/.config/iterm2/AppSupport/Scripts/AutoLaunch/headless-dispatcher-keeper.py
 rm -rf ~/.local/share/cberg-ops ~/.config/cberg-ops
 ```
 
@@ -720,9 +724,15 @@ reopened it, and the 02:30Z nightly and 08:00Z Sunday window both failed
 restarted 11-06). Fixes: launchd `KeepAlive` supervision of both, a log that
 cannot kill the keeper, and the Prometheus alerts above.
 
-To stop the dispatcher on purpose, `launchctl bootout gui/$(id -u)/com.cberg.iterm-dispatcher-keeper`
-first, else it reopens the window within 30 s. With the LaunchAgent loaded,
-quitting iTerm is undone within 30 s too -- `launchctl bootout` it first.
+To stop the dispatcher on purpose: `launchctl bootout gui/$(id -u)/com.cberg.iterm-watchdog`,
+then SIGTERM the keeper (pid in `~/Library/Logs/cberg-headless/iterm-keeper.lock`),
+else the keeper reopens the window within 30 s and the watchdog respawns the
+keeper within ~2 min. Quitting iTerm is undone within 30 s by
+`com.cberg.headless-dispatcher` -- `launchctl bootout` it first.
+Verified 2026-12-08 (watchdog): a hand-started second keeper logged "waiting"
+on the lock; SIGTERM of the keeper process gave a new `iterm-keeper: start pid=`
+line 50 s later through `respawn-iterm-api.command`, with no dialog, and the
+running dispatcher session was untouched.
 
 **Manual start / check** (fallback when the keepers are not installed; the
 crons fall back to the console until the dispatcher is back):

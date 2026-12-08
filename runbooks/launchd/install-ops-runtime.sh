@@ -57,11 +57,11 @@ MANIFEST="$RUNTIME/MANIFEST.sha256"
 DOMAIN="gui/$(id -u)"
 
 # Files copied verbatim into the runtime directory.
-RUNTIME_FILES="headless-health-exporter.py headless-dispatcher-keeper.sh run-iterm-api-script.sh iterm2-headless-dispatcher-keeper.py start-headless-dispatcher.command"
+RUNTIME_FILES="headless-health-exporter.py headless-dispatcher-keeper.sh run-iterm-api-script.sh iterm2-headless-dispatcher-keeper.py start-headless-dispatcher.command iterm-watchdog.sh respawn-iterm-api.command"
 # LaunchAgents rendered and installed. The two iTerm-API LaunchAgent templates
 # (com.cberg.iterm-dispatcher-keeper, com.cberg.iterm2-harness) are NOT here on
 # purpose: launchd-spawned iTerm-API scripts hang on a consent click.
-LABELS="com.cberg.headless-health-exporter com.cberg.headless-dispatcher"
+LABELS="com.cberg.headless-health-exporter com.cberg.headless-dispatcher com.cberg.iterm-watchdog"
 
 [[ -f "$REPO/runbooks/headless-dispatcher.py" ]] || {
     echo "install-ops-runtime: $REPO does not look like the checkout" >&2; exit 2; }

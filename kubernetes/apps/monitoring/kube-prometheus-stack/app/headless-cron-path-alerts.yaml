@@ -69,10 +69,9 @@ spec:
               The iTerm-side keeper that restarts the dispatcher holds no lock.
               The dispatcher may be fine right now, but the next time it exits it
               stays down (this is how 2026-11-07 18:05Z became a 14 h outage).
-              Check launchctl print gui/501/com.cberg.iterm-dispatcher-keeper
-              and ~/Library/Logs/cberg-headless-keeper.log. A hang with no log
-              output usually means macOS is waiting for the Automation consent
-              dialog ("python3 wants access to control iTerm") to be answered.
+              launchd com.cberg.iterm-watchdog (2026-12-08) should respawn it
+              through iTerm within ~2 min; check ~/Library/Logs/cberg-iterm-watchdog.log
+              and ~/Library/Logs/cberg-headless-keeper.log.
         - alert: ItermNotRunning
           expr: cberg_iterm_running == 0
           for: 10m
@@ -86,6 +85,41 @@ spec:
               The dispatcher, harness and ops console all live inside iTerm.
               launchd com.cberg.headless-dispatcher should relaunch it within
               30 s; it has been down 10+ minutes (no GUI login session?).
+        # Watchdog for the harness + iTerm keeper (runbooks/launchd/iterm-watchdog.sh,
+        # 2026-12-08). It opens at most 3 respawns per hour, then stops and
+        # reports cap_hit=1 -- a person has to look.
+        - alert: ItermWatchdogRespawnCapHit
+          expr: cberg_iterm_watchdog_cap_hit == 1
+          for: 1m
+          labels:
+            severity: warning
+            category: macos
+            component: iterm-watchdog
+          annotations:
+            summary: "iTerm watchdog hit its respawn cap (3 opens in an hour)"
+            description: >-
+              com.cberg.iterm-watchdog opened respawn-iterm-api.command 3 times
+              within an hour and the harness or the dispatcher keeper is still
+              not healthy, so it stopped retrying. Read
+              ~/Library/Logs/cberg-iterm-watchdog.log (a consent or "OK to run
+              script?" dialog in iTerm would explain it).
+        - alert: ItermWatchdogNotRunning
+          expr: >-
+            cberg_iterm_watchdog_last_run_age_seconds > 600
+            or cberg_iterm_watchdog_last_run_age_seconds == -1
+          for: 15m
+          labels:
+            severity: warning
+            category: macos
+            component: iterm-watchdog
+          annotations:
+            summary: "iTerm watchdog has not run for 10+ minutes"
+            description: >-
+              The launchd StartInterval job com.cberg.iterm-watchdog (60 s) has
+              not written its state file for 10+ minutes, or never did. Nothing
+              respawns a dead harness or dispatcher keeper meanwhile. Check
+              launchctl print gui/501/com.cberg.iterm-watchdog and
+              launchctl print-disabled gui/501.
     - name: headless-cron-path.inert-guard
       interval: 30s
       rules:
@@ -119,3 +153,17 @@ spec:
               cberg_headless_dispatcher_up has no series. The ScrapeConfig
               headless-cron-path or the exporter is missing; every
               HeadlessDispatcher*/ItermHarness* alert is inert.
+        - alert: ItermWatchdogMetricsAbsent
+          expr: absent(cberg_iterm_watchdog_cap_hit)
+          for: 15m
+          labels:
+            severity: warning
+            category: macos
+            component: iterm-watchdog
+          annotations:
+            summary: "iTerm watchdog metrics are absent from Prometheus"
+            description: >-
+              cberg_iterm_watchdog_cap_hit has no series: the exporter on :9103
+              predates 2026-12-08 or is not the internal-disk runtime copy
+              (runbooks/launchd/install-ops-runtime.sh --check). The
+              ItermWatchdog* alerts are inert.
