@@ -1,0 +1,149 @@
+# auto-update churn list — the ONLY containers whose restart the post-apply
+# health gate may clear as background control-plane churn (plan step 6.1,
+# operator approval A8, 2026-12-08).
+#
+# WHY: etcd elects a new leader dozens of times a day on CI-busy days. Every
+# election stalls the apiserver for a few seconds, and leader-elected
+# controllers that cannot renew their lease in time exit on purpose and are
+# restarted by the kubelet. If such a controller lives in a namespace the
+# safe batch touched, its restartCount rises versus the pre-apply baseline and
+# the gate used to revert a healthy batch (2026-12-06 00:10 UTC: envoy-gateway
+# lost its lease during an election storm while the batch was a cloudflared
+# bump in the same namespace).
+#
+# A restart of a container listed here is cleared ONLY when ALL of these hold
+# (runbooks/auto-update.py: evaluate_churn_restart):
+#   1. the container is listed below (namespace + workload + container);
+#   2. the pod existed in the PRE-APPLY baseline and its app directory
+#      (`app`, = kubernetes/apps/<namespace>/<app>/) is NOT in the batch;
+#   3. it is not a client of a workload in the batch: no batch app is in its
+#      `clients_of`, and the batch touches nothing in `shared_infra`;
+#   4. restart delta is exactly 1 for the whole pod, and pod + container are
+#      Ready again;
+#   5. its PREVIOUS container log shows lease loss, an apiserver timeout or
+#      "no leader" as the EXIT cause (no crash marker after the last such
+#      line, at most 60 log lines after it);
+#   6. Prometheus shows an etcd leader change or a leaderless member in the
+#      gate window.
+# Anything unreadable (logs, Prometheus, this file) => not cleared => revert.
+# This file must be COMMITTED and clean in git: an untracked, staged or
+# edited copy in the shared worktree makes the gate clear nothing.
+# At most ONE cleared restart per gate run; the settle window then re-arms
+# once and needs two fresh clean readings.
+#
+# Adding an entry widens what the gate forgives: only add a container that is
+# leader-elected or part of the control plane, with evidence of a churn
+# restart, and bump `version`. Removing one is always safe.
+#
+# kind: deployment  -> pod name = <workload>-<replicaset hash>-<5 chars>
+#       statefulset -> pod name = <workload>-<ordinal>
+#       static      -> pod name = <workload>-<node name> (Talos static pods)
+# app: null means the workload has no kubernetes/apps directory (it cannot be
+#      touched by a Renovate PR in this repo).
+
+version: 2026.12.08
+
+# A batch touching any of these app directories makes EVERY listed container
+# a client of the batch (they are the apiserver path itself): nothing clears.
+shared_infra:
+  - kube-system/cilium
+  - kube-system/coredns
+  - flux-system/flux-operator   # operator + FluxInstance (instance/ lives in this app dir)
+
+components:
+  # --- observed restarting together at 2026-12-06 00:09-00:10 UTC, during
+  # --- 3-4 etcd leader changes in 30 minutes
+  - namespace: network
+    workload: envoy-gateway
+    kind: deployment
+    container: envoy-gateway
+    app: network/envoy-gateway
+    clients_of: []
+    reason: Envoy Gateway controller; leader-elected (lease 5b9825d2.gateway.envoyproxy.io), exits on lease loss
+  - namespace: kube-system
+    workload: kube-controller-manager
+    kind: static
+    container: kube-controller-manager
+    app: null
+    clients_of: []
+    reason: control plane, leader-elected
+  - namespace: kube-system
+    workload: kube-scheduler
+    kind: static
+    container: kube-scheduler
+    app: null
+    clients_of: []
+    reason: control plane, leader-elected
+  - namespace: kube-system
+    workload: cilium-operator
+    kind: deployment
+    container: cilium-operator
+    app: kube-system/cilium
+    clients_of: []
+    reason: Cilium operator; leader-elected
+  - namespace: kube-system
+    workload: csi-smb-controller
+    kind: deployment
+    container: csi-provisioner
+    app: kube-system/csi-driver-smb
+    clients_of: []
+    reason: CSI external-provisioner sidecar; leader-elected
+  - namespace: kube-system
+    workload: csi-smb-controller
+    kind: deployment
+    container: csi-resizer
+    app: kube-system/csi-driver-smb
+    clients_of: []
+    reason: CSI external-resizer sidecar; leader-elected
+  - namespace: kube-system
+    workload: inteldeviceplugins-controller-manager
+    kind: deployment
+    container: manager
+    app: kube-system/intel-device-plugin
+    clients_of: []
+    reason: Intel device plugin operator; controller-runtime leader election
+  - namespace: storage
+    workload: csi-attacher
+    kind: deployment
+    container: csi-attacher
+    app: storage/longhorn
+    clients_of: []
+    reason: Longhorn CSI external-attacher sidecar; leader-elected
+  - namespace: storage
+    workload: csi-provisioner
+    kind: deployment
+    container: csi-provisioner
+    app: storage/longhorn
+    clients_of: []
+    reason: Longhorn CSI external-provisioner sidecar; leader-elected
+  - namespace: storage
+    workload: csi-resizer
+    kind: deployment
+    container: csi-resizer
+    app: storage/longhorn
+    clients_of: []
+    reason: Longhorn CSI external-resizer sidecar; leader-elected
+  - namespace: storage
+    workload: csi-snapshotter
+    kind: deployment
+    container: csi-snapshotter
+    app: storage/longhorn
+    clients_of: []
+    reason: Longhorn CSI external-snapshotter sidecar; leader-elected
+  - namespace: storage
+    workload: snapshot-controller
+    kind: deployment
+    container: snapshot-controller
+    app: storage/snapshot-controller
+    clients_of:
+      - storage/longhorn
+    reason: CSI snapshot-controller; leader-elected; drives Longhorn snapshots
+  - namespace: monitoring
+    workload: elastic-operator
+    kind: statefulset
+    container: manager
+    app: monitoring/eck-operator
+    clients_of:
+      - monitoring/elasticsearch
+      - monitoring/kibana
+    reason: ECK operator; controller-runtime leader election; talks to the Elasticsearch and Kibana it manages

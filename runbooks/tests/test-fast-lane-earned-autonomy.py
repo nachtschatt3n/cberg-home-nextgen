@@ -293,8 +293,12 @@ def main() -> int:
     finally:
         fast_lane.record = saved_rec
     src = (_REPO / "runbooks/auto-update.py").read_text()
+    # 2026-12-08 (plan 6.1, A8): the outcome is `reverted` unless the gate
+    # attributed the revert to churn; the default MUST stay `reverted`.
     check("commissioning: the revert path records BEFORE the operator notify",
-          src.index('record_autonomy(merged, "reverted")') < src.index("from notify import ingest_or_notify"))
+          src.index("record_autonomy(merged, outcome)") < src.index("from notify import ingest_or_notify"))
+    check("commissioning: the revert outcome defaults to `reverted` (churn only when attributed)",
+          'outcome = "reverted-churn" if churn_attributed else "reverted"' in src)
     assert fast_lane.evaluate_track_record is orig_now
 
     print()

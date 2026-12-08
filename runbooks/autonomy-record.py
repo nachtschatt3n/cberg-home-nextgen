@@ -57,6 +57,13 @@ each item landed (`--fast-lane earned|security|normal`) for the weekly retro.
     autonomy-record.py component-track-record --component mealie \
         --repo ghcr.io/mealie-recipes/mealie --json
     autonomy-record.py component-summary --days 7 --json     # the retro's view
+    # re-attribute ONE past batch revert to etcd/apiserver churn (plan 6.2,
+    # approval A8): INSERT-ONLY `voided` row; dry-run unless --apply
+    autonomy-record.py component-void --id <row id> --reason "<churn evidence>"
+
+A `reverted-churn` row (written by auto-update.py when its gate attributes a
+revert to churn) and a voided `reverted` row are NEUTRAL for earned autonomy:
+neither a green nor a reset.
 
 Reads SWEEP_PG_DSN (see runbooks/lib/sweep-pg-dsn.sh). Without it, every query
 returns `verified: false` and eligibility is DENIED — an unreadable ledger must
@@ -320,6 +327,25 @@ def cmd_component_track_record(args) -> int:
     return 0 if verified else 1
 
 
+def cmd_component_void(args) -> int:
+    """Re-attribute ONE past `reverted` component_autonomy row to background
+    churn (plan 6.2, approval A8). INSERT-ONLY: a `voided` row pointing at the
+    revert is added; nothing is updated or deleted, so the audit trail keeps
+    both the revert and who re-attributed it and why. Dry-run unless --apply."""
+    fl = _fast_lane()
+    try:
+        res = fl.void_revert(args.id, args.reason, apply=args.apply)
+    except Exception as e:
+        print(f"ERROR: nothing voided — {e}", file=sys.stderr)
+        print("       source runbooks/lib/sweep-pg-dsn.sh && sweep_pg_dsn_up", file=sys.stderr)
+        return 1
+    if res.get("ok") and res.get("inserted"):
+        res["note"] = ("the voided revert now reads as `reverted-churn`: it no longer resets "
+                       "this component's earned autonomy")
+    print(json.dumps(res, default=str))
+    return 0 if res.get("ok") else 2
+
+
 def cmd_component_summary(args) -> int:
     """Per-fast-lane / per-outcome counts over the last N days (weekly retro)."""
     fl = _fast_lane()
@@ -393,6 +419,14 @@ def main() -> int:
     ct.add_argument("--repo", action="append", help="image repo(s) the component mounts")
     ct.add_argument("--json", action="store_true")
     ct.set_defaults(func=cmd_component_track_record)
+
+    cv = sub.add_parser("component-void",
+                        help="re-attribute ONE past `reverted` row to churn (insert-only audit row)")
+    cv.add_argument("--id", type=int, required=True, help="component_autonomy row id of the revert")
+    cv.add_argument("--reason", required=True,
+                    help="the churn evidence: container, log line class, etcd signal, source")
+    cv.add_argument("--apply", action="store_true", help="insert the row (default: dry-run)")
+    cv.set_defaults(func=cmd_component_void)
 
     cs = sub.add_parser("component-summary", help="fast-lane counts for the weekly retro")
     cs.add_argument("--days", type=int, default=7)

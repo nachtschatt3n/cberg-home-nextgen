@@ -1,7 +1,7 @@
 # SOP: auto-update — SAFE Renovate PRs auto-applied at Step 0 of each maintenance window (sweep is read-only)
 
-> Version: `2026.11.28`
-> Last Updated: `2026-11-28`
+> Version: `2026.12.08`
+> Last Updated: `2026-12-08`
 
 ## 1) Description
 
@@ -447,6 +447,70 @@ positives; both are now handled in the gate, fail-closed semantics unchanged:
 Tests: `runbooks/tests/test-auto-update-settle-gate.py` (each change has a
 negative control; removing either fix fails it).
 
+### Background churn vs regression (plan 6.1, operator approval A8, 2026-12-08)
+
+On CI-busy days etcd elects a new leader dozens of times a day. Each election
+stalls the apiserver; a leader-elected controller that cannot renew its lease
+exits on purpose and is restarted once. If it shares a namespace with the
+batch, its `restartCount` rises versus the baseline and the gate reverted a
+healthy batch (2026-12-06 00:10 UTC: `envoy-gateway` lost its lease during 3-4
+leader changes while the batch was a cloudflared bump; autonomy row 289).
+
+- **A restart of a pod the batch touched still fails.** Unchanged.
+- **A restart of an untouched pod is cleared only when ALL hold**
+  (`evaluate_churn_restart()` in `runbooks/auto-update.py`):
+  1. the container is on the git-tracked list
+     `runbooks/auto-update-churn-components.yaml` (namespace + workload +
+     container; leader-elected or control-plane only). The list must be
+     committed and clean: if it is untracked, has staged or unstaged edits,
+     or git cannot be read, nothing clears;
+  2. the pod existed in the pre-apply baseline and its app directory is not
+     in the batch;
+  3. it is not a client of a batch workload: no batch app is in the entry's
+     `clients_of`, and the batch touches nothing in `shared_infra`
+     (cilium, coredns, flux-operator);
+  4. restart delta is exactly 1 for the whole pod, and pod + container are
+     Ready again (until then the verdict is pending);
+  5. its previous container log shows lease loss, an apiserver timeout or
+     "no leader" AS THE EXIT CAUSE: no crash marker (panic, fatal error,
+     traceback, unhandled rejection, segfault, OOM) after the last such line,
+     and at most 60 log lines after it (goroutine-dump lines not counted;
+     the recorded 12-06 envoy-gateway shutdown was 36). A routine transient
+     lock error far up the log does not count;
+  6. Prometheus shows an etcd leader change or a leaderless member since the
+     baseline (5 min lookback).
+- **At most one cleared restart per gate run.** The settle window then
+  re-arms once, and the clearing reading does not count: 2 fresh clean
+  readings are needed. The clearing reading still fails on anything else it
+  shows (a hard signal confirmed in it reverts at once). The cap is per
+  `auto-update.py --apply` run, which Step 0 invokes once per window.
+- **Attribution looks at every problem of the failing reading**, not only the
+  persistent ones: a fresh real regression next to an over-cap churn restart
+  writes `reverted`.
+- **Fail closed.** Logs, Prometheus or the list unreadable means not cleared,
+  so the batch reverts. "Unreadable" is sticky for that restart.
+- **Churn-attributed revert.** When the only remaining problems are restarts
+  that met every condition but exceeded the cap, the batch is still reverted.
+  The autonomy rows are written `reverted-churn` instead of `reverted`, and the
+  finding title says so. `reverted-churn` neither resets nor counts as green
+  (`runbooks/lib/fast_lane.py`).
+- **Voiding a past churn revert** is insert-only:
+  `autonomy-record.py component-void --id <row> --reason "<evidence>"`
+  (dry-run; add `--apply` to insert). It adds a `voided` row whose notes start
+  `voids #<row>:`; the original `reverted` row is kept and is then read as
+  `reverted-churn`. Only a `reverted` row can be voided, once, with a reason of
+  at least 20 characters. The six `voided` rows of 2026-10-25 (ids 106-111)
+  are the older in-place shape and stay neutral.
+- `--json` carries `health.churn` (cleared evidence, refusals, re-arm,
+  attribution) and `churn_attributed` on a revert.
+
+Tests: `runbooks/tests/test-auto-update-churn-gate.py` (recorded 12-06 replay
+clears and reverts with the rule off; the 12-06 08:22 node-red exit-1 restart
+without an election does not clear; an untouched consumer during a stall-heavy
+hour reverts; unreadable Prometheus/logs/list revert; cap, re-arm, voids; the
+gate verdict is identical with the rule on or off when no untouched pod
+restarts).
+
 ## 6) Verification Tests
 
 ### Test 1: classifier correctness (no live merges)
@@ -739,6 +803,7 @@ git revert --no-edit <merge-sha> && git push origin main
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.08 | 2026-12-08 | **Churn vs regression in the health gate (plan 6.1/6.2, approval A8).** One restart of an untouched, listed control-plane container may clear under a six-condition evidence rule (list `runbooks/auto-update-churn-components.yaml`); at most one per run, window re-arms once; unreadable evidence reverts. Churn-attributed reverts write `reverted-churn` (no earned-autonomy reset). Insert-only `autonomy-record.py component-void`. Review hardening: the log line must be the exit cause, the list must be committed and clean, the clearing reading still fails on a confirmed hard signal, attribution judges every problem. Test `test-auto-update-churn-gate.py`. |
 | 2026.11.28 | 2026-11-28 | **Gate false positives fixed (F-08d5bc72).** `settle_budget_s` per-component settle window (openclaw 1200s) and exclusion of Job workloads already failing pre-apply. Policy `2026.11.28`. Per-item revert deliberately not implemented. |
 | 2026.11.25 | 2026-11-25 | **Risk model rebuilt (operator goal: most updates nightly, only cluster core attended).** New §2b: outcome lanes AUTO / AUTO-BACKUP-GATED / PLAN / WEEKEND-ATTENDED (+WAIT), graded breaking-change evidence instead of a heading match, `data_protection` catalogue for migrations, `breaking_ack` (dated, evidenced), `digest_bumps` classification, fail-closed on unreadable notes in the PR lane (the authentik fail-open), prerelease admission gate in the PR lane. `parse_pr` reads `!` majors, capitalised `Update`, `docker tag to`, grouped and versionless titles (14 previously unparseable PRs). Holds retired with evidence: `*valkey*`, `*opentelemetry-kube-stack*`; `*authentik*` reason rewritten to the one remaining hazard; Longhorn 1.12.2 breaking item acked (V2 data engine unused, measured). Core rules carry `lane: weekend-attended`. New `lib/ha-integration-gate.py`. Policy `2026.11.25`. |
 | 2026.11.03 | 2026-11-03 | Header format fix (F-2dfecfb2): the SOP header must be plain `YYYY.MM.DD` (doc-check section 7); the `.1` revision suffix of the entry below is folded into this date. No behaviour change. |

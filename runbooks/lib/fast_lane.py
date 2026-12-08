@@ -41,7 +41,16 @@ import os
 import re
 
 FAST_LANES = ("earned", "security", "normal")
-OUTCOMES = ("green", "reverted")
+# `reverted-churn` (plan 6.1, approval A8, 2026-12-08): the batch WAS reverted,
+# but the gate's churn evidence attributes the failure to background
+# etcd/apiserver churn, not to the batch. It neither counts as green nor
+# resets earned autonomy. Written only by auto-update.py's gate.
+OUTCOMES = ("green", "reverted", "reverted-churn")
+# `voided`: an INSERT-ONLY audit row that re-attributes ONE earlier `reverted`
+# row to churn (autonomy-record.py component-void). History is never deleted
+# or updated; the voided revert then reads as `reverted-churn`.
+VOID_OUTCOME = "voided"
+_VOID_REF = re.compile(r"^\s*voids #(\d+)\b")
 SECURITY_PHRASE = "newer upstream tag available"
 _SEC_TITLE = re.compile(r"^\s*`([^`\s]+)`\s*:\s*(.*)$")
 _SEC_KIND = re.compile(r"fixable (CRITICAL|HIGH) CVE", re.IGNORECASE)
@@ -124,7 +133,9 @@ def evaluate_track_record(rows, keys, now=None, window_days=90, min_green=3,
     """(earned, summary) from rows [(component, dep, outcome, recorded_at)].
 
     Pure so the reset rule is tested directly. Greens count only AFTER the most
-    recent revert (a revert resets to zero), and only inside the window."""
+    recent revert (a revert resets to zero), and only inside the window.
+    `reverted-churn` (and a voided revert, see apply_voids) is NEUTRAL: it is
+    neither a green nor a reset."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
     floor = now - _dt.timedelta(days=window_days)
     mine = []
@@ -201,8 +212,34 @@ def _connect():
         return None
 
 
+def void_target(notes):
+    """Row id a `voided` row's notes point at ('voids #<id>: …'), else None."""
+    m = _VOID_REF.match(str(notes or ""))
+    return int(m.group(1)) if m else None
+
+
+def apply_voids(rows):
+    """[(id, component, dep, outcome, recorded_at, notes)] ->
+    [(component, dep, outcome, recorded_at)] with every `reverted` row that a
+    `voided` row points at read as `reverted-churn`, and the `voided` rows
+    themselves dropped. Pure. A void pointing at anything but a `reverted` row
+    changes nothing (it can never turn a green into something else)."""
+    rows = list(rows or ())
+    voided = {void_target(r[5]) for r in rows if str(r[3]) == VOID_OUTCOME}
+    voided.discard(None)
+    out = []
+    for rid, comp, dep, outcome, at, _notes in rows:
+        if str(outcome) == VOID_OUTCOME:
+            continue
+        if str(outcome) == "reverted" and rid in voided:
+            outcome = "reverted-churn"
+        out.append((comp, dep, outcome, at))
+    return out
+
+
 def component_rows(window_days=90):
-    """[(component, dep, outcome, recorded_at)] or None when UNVERIFIED."""
+    """[(component, dep, outcome, recorded_at)] or None when UNVERIFIED.
+    Voided reverts are already re-read as `reverted-churn` (apply_voids)."""
     global _REC_CACHE
     if _REC_CACHE is not None:
         return _REC_CACHE[0]
@@ -213,10 +250,13 @@ def component_rows(window_days=90):
         return None
     try:
         with conn, conn.cursor() as cur:
-            cur.execute("SELECT component, dep, outcome, recorded_at FROM component_autonomy "
-                        "WHERE recorded_at >= now() - make_interval(days => %s)",
-                        (int(window_days) + 1,))
-            rows = list(cur.fetchall())
+            # `voided` rows are read regardless of age: a void recorded long
+            # after its revert must still apply to it.
+            cur.execute("SELECT id, component, dep, outcome, recorded_at, notes FROM component_autonomy "
+                        "WHERE recorded_at >= now() - make_interval(days => %s) "
+                        "OR outcome = %s",
+                        (int(window_days) + 1, VOID_OUTCOME))
+            rows = apply_voids(cur.fetchall())
     except Exception as e:
         SOURCE["track_record"] = (f"unverified — component_autonomy unreadable "
                                   f"({type(e).__name__}); earned lane OFF")
@@ -301,3 +341,61 @@ def record(component, dep, version, lane, fast_lane, outcome, window_slot=None,
                     (str(component).strip().lower(), norm_repo(dep) if dep else None, version,
                      lane, fast_lane, outcome, window_slot, finding_ref, notes))
         return cur.fetchone()[0]
+
+
+# ── voiding a past churn revert (plan 6.2, approval A8) ─────────────────────
+VOID_REASON_MIN = 20
+
+
+def plan_void(target, already_voided, reason):
+    """Pure check for voiding ONE `reverted` row. `target` is the row as a dict
+    (id, component, dep, version, lane, fast_lane, outcome, window_slot,
+    recorded_at) or None; `already_voided` the set of row ids some `voided`
+    row already points at. Returns (row_to_insert, None) or (None, refusal)."""
+    reason = str(reason or "").strip()
+    if target is None:
+        return None, "no component_autonomy row with that id"
+    if str(target.get("outcome")) != "reverted":
+        return None, (f"row #{target.get('id')} has outcome {target.get('outcome')!r}; "
+                      f"only a `reverted` row can be voided")
+    if target.get("id") in (already_voided or set()):
+        return None, f"row #{target.get('id')} is already voided (insert-only: one void per revert)"
+    if len(reason) < VOID_REASON_MIN:
+        return None, (f"--reason must state the churn evidence (>= {VOID_REASON_MIN} chars): "
+                      f"which container, which log line class, which etcd signal")
+    when = target.get("recorded_at")
+    return {"component": target.get("component"), "dep": target.get("dep"),
+            "version": target.get("version"), "lane": target.get("lane"),
+            "fast_lane": target.get("fast_lane"), "outcome": VOID_OUTCOME,
+            "window_slot": target.get("window_slot"), "finding_ref": None,
+            "notes": (f"voids #{target.get('id')}: churn-attributed revert "
+                      f"(recorded {when}); {reason}")[:2000]}, None
+
+
+def void_revert(row_id, reason, apply=False, connect=None):
+    """Re-attribute ONE past `reverted` row to churn by INSERTING a `voided`
+    row (never UPDATE/DELETE). Dry-run unless apply=True. Returns a dict with
+    `ok`, `would_insert`/`inserted`, or `refused`. Raises on a DB error."""
+    conn = (connect or _connect)()
+    if conn is None:
+        raise RuntimeError("SWEEP_PG_DSN unset or unreachable — nothing voided")
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT id, component, dep, version, lane, fast_lane, outcome, window_slot, "
+                    "recorded_at FROM component_autonomy WHERE id = %s", (int(row_id),))
+        r = cur.fetchone()
+        cols = ("id", "component", "dep", "version", "lane", "fast_lane", "outcome",
+                "window_slot", "recorded_at")
+        target = dict(zip(cols, r)) if r else None
+        cur.execute("SELECT notes FROM component_autonomy WHERE outcome = %s", (VOID_OUTCOME,))
+        already = {void_target(n) for (n,) in cur.fetchall()}
+        row, why = plan_void(target, already, reason)
+        if row is None:
+            return {"ok": False, "refused": why, "target": row_id}
+        if not apply:
+            return {"ok": True, "dry_run": True, "would_insert": row, "target": row_id}
+        cur.execute("INSERT INTO component_autonomy (component, dep, version, lane, fast_lane, "
+                    "outcome, window_slot, finding_ref, notes) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                    "RETURNING id",
+                    (row["component"], row["dep"], row["version"], row["lane"], row["fast_lane"],
+                     row["outcome"], row["window_slot"], row["finding_ref"], row["notes"]))
+        return {"ok": True, "inserted": cur.fetchone()[0], "voids": int(row_id), "row": row}

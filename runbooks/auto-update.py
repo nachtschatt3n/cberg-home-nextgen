@@ -62,7 +62,10 @@ manual `operation sweep` read-only, matching the sweep contract.
 After the safe batch merges: git pull → flux reconcile the affected
 kustomizations → POST-APPLY HEALTH GATE. If Flux fails to reconcile or a
 workload in an affected namespace regresses, the batch is auto-reverted
-(git revert + push) and a critical finding + alert is raised.
+(git revert + push) and a critical finding + alert is raised. One restart of
+an UNTOUCHED, listed control-plane container may be cleared as etcd/apiserver
+churn under a strict evidence rule (runbooks/auto-update-churn-components.yaml,
+evaluate_churn_restart; plan 6.1, approval A8, 2026-12-08).
 
 Usage:
     python3 runbooks/auto-update.py                 # dry-run report (default)
@@ -1600,8 +1603,13 @@ def _failed_job_workloads(namespaces):
     return out
 
 
-def _read_health(namespaces, restart_base=None, failed_workloads=None):
+def _read_health(namespaces, restart_base=None, failed_workloads=None, detail=None):
     """One raw reading -> (hard, soft, pending, restarts).
+
+    `detail`, when a dict is passed, is filled with the structured facts behind
+    every `pod:<ns>/<name>:restarted` key (per-container base/count/ready, pod
+    Ready) so the churn rule (evaluate_churn_restart) can judge a restart
+    without re-parsing the message text.
 
     hard     = real-regression signals (crashloop/pull-error pods, Failed pods,
                high-restart not-ready pods, HR Stalled/RetriesExceeded)
@@ -1667,6 +1675,7 @@ def _read_health(namespaces, restart_base=None, failed_workloads=None):
                 w = ((cs.get("state") or {}).get("waiting") or {})
                 if w.get("reason") in _POD_HARD_WAITING:
                     hard[f"{pk}:{w['reason']}"] = f"{ns}/{name}: {w['reason']}"
+            ready = {c.get("type"): c.get("status") for c in st.get("conditions") or []}.get("Ready")
             for cs in st.get("containerStatuses") or []:
                 cname = cs.get("name")
                 try:
@@ -1681,20 +1690,28 @@ def _read_health(namespaces, restart_base=None, failed_workloads=None):
                     if rcount > base:
                         soft[f"{pk}:restarted"] = (f"{ns}/{name}[{cname}]: restartCount "
                                                    f"{base}->{rcount} since the pre-apply baseline")
-            ready = {c.get("type"): c.get("status") for c in st.get("conditions") or []}.get("Ready")
+                        if detail is not None:
+                            d = detail.setdefault(f"{pk}:restarted", {
+                                "ns": ns, "pod": name, "pod_ready": ready == "True",
+                                "containers": {}})
+                            d["containers"][cname] = {
+                                "base": base, "count": rcount,
+                                "in_baseline": (ns, name, cname) in restart_base,
+                                "ready": bool(cs.get("ready", False))}
             if ready != "True":
                 soft[f"{pk}:notready"] = f"{ns}/{name}: not ready (phase={phase})"
     return hard, soft, pending, restarts
 
 
-def collect_health(namespaces, baseline=None):
-    """One health reading -> (hard, soft, pending): dicts key -> text."""
+def collect_health(namespaces, baseline=None, detail=None):
+    """One health reading -> (hard, soft, pending): dicts key -> text.
+    `detail` (optional dict) receives the restart facts, see _read_health."""
     # No baseline -> no restart comparison is possible (None), rather than
     # treating every historical restart as new. main() always passes one.
     restart_base = baseline.get("restarts", {}) if baseline is not None else None
     hard, soft, pending, _ = _read_health(
         namespaces, restart_base,
-        (baseline or {}).get("failed_workloads") or None)
+        (baseline or {}).get("failed_workloads") or None, detail=detail)
     return hard, soft, pending
 
 
@@ -1722,8 +1739,353 @@ def capture_baseline(namespaces, reader=None):
             "failed_workloads": failed_wl, "unreadable": unreadable}
 
 
+# ── churn vs regression (plan 6.1, operator approval A8, 2026-12-08) ─────────
+# etcd elects a new leader dozens of times a day on CI-busy days; each election
+# stalls the apiserver, and a leader-elected controller that cannot renew its
+# lease exits ON PURPOSE and is restarted once. When that controller shares a
+# namespace with the batch, its restartCount rises versus the pre-apply
+# baseline and the gate reverted a healthy batch (2026-12-06 00:10 UTC:
+# envoy-gateway lost its lease during 3-4 leader changes while the batch was a
+# cloudflared bump; autonomy row 289). The rule below clears exactly that and
+# nothing wider:
+#   * a restart of a pod the batch TOUCHED always fails (unchanged);
+#   * a restart of an UNTOUCHED pod is cleared only when ALL hold -- the
+#     container is on the git-tracked list (CHURN_LIST_PATH); the pod existed in
+#     the pre-apply baseline and its app is not in the batch; it is not a client
+#     of a batch workload (`clients_of`, `shared_infra`); restart delta is
+#     exactly 1 for the whole pod and pod + container are Ready again; its
+#     PREVIOUS log shows lease loss / an apiserver timeout / "no leader" as
+#     the exit cause (churn_log_signal); and Prometheus shows an etcd leader
+#     change or a leaderless member in the gate window. The list must be
+#     committed and clean in git (churn_list_git_error);
+#   * at most CHURN_MAX_CLEARED cleared restart per gate run; the settle window
+#     then re-arms ONCE and needs CLEAN_READINGS_REQUIRED fresh clean readings;
+#   * logs, Prometheus or the list unreadable => not cleared => revert.
+# A revert whose ONLY remaining problems are restarts that met every evidence
+# condition but exceeded the cap is "churn-attributed": the batch is still
+# reverted (conservative), but the autonomy rows are written as
+# `reverted-churn`, which does not reset earned autonomy (fast_lane.py).
+CHURN_LIST_PATH = SCRIPT_DIR / "auto-update-churn-components.yaml"
+CHURN_MAX_CLEARED = 1
+CHURN_PROM_LOOKBACK_S = 300   # Prometheus window starts this long before the baseline
+_CHURN_KINDS = {"deployment", "statefulset", "static"}
+_CHURN_POD_SUFFIX = {
+    "deployment": r"-[a-z0-9]{6,10}-[a-z0-9]{5}",
+    "statefulset": r"-[0-9]+",
+    "static": r"-[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?",
+}
+_CHURN_LEASE_RE = re.compile(
+    r"leader ?election lost|failed to renew lease|lost (?:the )?lease|stopped leading|"
+    r"error retrieving (?:resource|lease) lock|unable to renew lease|leaderelection lost", re.I)
+_CHURN_NOLEADER_RE = re.compile(r"etcdserver: (?:no leader|leader changed)|\bno leader\b", re.I)
+_CHURN_APISERVER_RE = re.compile(
+    r"10\.96\.0\.1|kubernetes\.default|kube-?apiserver|/apis?/[a-z0-9]", re.I)
+_CHURN_TIMEOUT_RE = re.compile(
+    r"context deadline exceeded|client\.timeout exceeded|i/o timeout|tls handshake timeout|"
+    r"timed out|unable to return a response in the time allotted|http2: client connection lost",
+    re.I)
+# A crash marker after the last churn line means the exit had another cause.
+_CHURN_CRASH_RE = re.compile(
+    r"^\s*panic:|fatal error:|Traceback \(most recent call last\)|Unhandled\w*Rejection|"
+    r"uncaught exception|SIGSEGV|SIGABRT|segmentation (?:fault|violation)|out of memory|OOMKilled",
+    re.I)
+# Goroutine-dump / stack lines (klog Fatal prints one) are not log lines.
+_CHURN_STACK_RE = re.compile(r"^\s*$|^\s|^goroutine \d+ \[|^created by |^[\w./*()\[\]{}-]+\(.*\)$")
+CHURN_LOG_TAIL_LINES = 60
+_PROM_PROXY = "/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy"
+
+
+def churn_list_git_error(path):
+    """None when `path` is tracked by git and identical to HEAD, else why not.
+
+    The list must be the REVIEWED one (reviewer fix 2026-12-08): the nightly
+    runs in a worktree shared with other sessions, so an uncommitted or
+    untracked edit would otherwise widen what an unattended gate forgives."""
+    try:
+        rel = str(Path(path).resolve().relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        return f"churn list {path} is outside the repository"
+    rc, out, _ = run(["git", "-C", str(REPO_ROOT), "ls-files", "--error-unmatch", "--", rel], timeout=30)
+    if rc != 0:
+        return "churn list is not tracked by git"
+    rc, out, _ = run(["git", "-C", str(REPO_ROOT), "status", "--porcelain", "--", rel], timeout=30)
+    if rc != 0:
+        return "git status of the churn list unreadable"
+    if (out or "").strip():
+        return f"churn list has uncommitted changes ({(out or '').strip()[:60]})"
+    return None
+
+
+def load_churn_list(path=None):
+    """(entries, shared_infra, error). FAIL-CLOSED: an unreadable/unparseable
+    file, or a malformed `shared_infra` (it NARROWS what clears, so a broken one
+    would widen it), yields no entries at all + the error. A malformed single
+    entry is dropped (it can only ever have widened the rule) and reported.
+    The DEFAULT list (path None, i.e. every real gate run) must also be
+    committed and clean in git, else nothing clears (churn_list_git_error)."""
+    if path is None:
+        try:
+            gerr = churn_list_git_error(CHURN_LIST_PATH)
+        except Exception as e:  # noqa: BLE001
+            gerr = f"git check failed ({type(e).__name__}: {e})"
+        if gerr:
+            return [], set(), f"{gerr} -- nothing may clear"
+    path = Path(path or CHURN_LIST_PATH)
+    try:
+        doc = yaml.safe_load(path.read_text()) or {}
+    except Exception as e:  # noqa: BLE001
+        return [], set(), f"churn list unreadable ({type(e).__name__}: {e})"
+    shared = doc.get("shared_infra", [])
+    if not isinstance(shared, list) or not all(isinstance(s, str) and "/" in s for s in shared):
+        return [], set(), "churn list `shared_infra` malformed -- nothing may clear"
+    entries, bad = [], []
+    for i, e in enumerate(doc.get("components") or []):
+        ok = (isinstance(e, dict)
+              and all(isinstance(e.get(k), str) and e.get(k) for k in ("namespace", "workload", "container"))
+              and e.get("kind") in _CHURN_KINDS
+              and (e.get("app") is None or (isinstance(e.get("app"), str) and "/" in e["app"]))
+              and isinstance(e.get("clients_of", []), list)
+              and all(isinstance(c, str) and "/" in c for c in e.get("clients_of", [])))
+        if ok:
+            entries.append(e)
+        else:
+            bad.append(i)
+    err = f"churn list: malformed component entr(y/ies) {bad} ignored" if bad else None
+    return entries, set(shared), err
+
+
+def churn_entry_for(entries, ns, pod, container):
+    """The list entry naming this exact container of this pod's workload, else None."""
+    for e in entries or ():
+        if e["namespace"] != ns or e["container"] != container:
+            continue
+        if re.fullmatch(re.escape(e["workload"]) + _CHURN_POD_SUFFIX[e["kind"]], pod or ""):
+            return e
+    return None
+
+
+def _churn_signal_line(line):
+    return bool(_CHURN_LEASE_RE.search(line) or _CHURN_NOLEADER_RE.search(line)
+                or (_CHURN_APISERVER_RE.search(line) and _CHURN_TIMEOUT_RE.search(line)))
+
+
+def churn_log_signal(text):
+    """(matched, line, why) for a previous container log whose TERMINATION was
+    lease loss / no leader / an apiserver timeout. An apiserver timeout needs
+    BOTH an apiserver reference and a timeout token on the same line.
+
+    The signal must be the terminal cause (reviewer fix 2026-12-08): transient
+    'error retrieving resource lock' lines are routine on election-heavy days
+    and are retried, so one anywhere in 400 lines proves nothing about why the
+    container exited. The LAST signal line must therefore be followed by no
+    crash marker (panic, fatal error, traceback, unhandled rejection, segfault,
+    OOM) and by at most CHURN_LOG_TAIL_LINES log lines (goroutine-dump lines
+    are not counted). Recorded 12-06 envoy-gateway shutdown: 36 lines."""
+    lines = (text or "").splitlines()
+    last = None
+    for i, line in enumerate(lines):
+        if _churn_signal_line(line):
+            last = i
+    if last is None:
+        return False, None, "previous log shows no lease loss, apiserver timeout or 'no leader'"
+    after = lines[last + 1:]
+    for line in after:
+        if _CHURN_CRASH_RE.search(line):
+            return False, None, (f"previous log shows a crash AFTER the last churn line "
+                                 f"({line.strip()[:120]!r}): not a churn exit")
+    n_after = sum(1 for line in after if not _CHURN_STACK_RE.search(line))
+    if n_after > CHURN_LOG_TAIL_LINES:
+        return False, None, (f"last churn line is {n_after} log lines before the exit "
+                             f"(> {CHURN_LOG_TAIL_LINES}): not the terminal cause")
+    return True, lines[last].strip()[:240], None
+
+
+def read_previous_log(ns, pod, container):
+    """The previous container instance's log, or None when unreadable."""
+    rc, out, _ = run(["kubectl", "logs", "-n", ns, pod, "-c", container, "--previous",
+                      "--tail=400"], timeout=60)
+    if rc != 0:
+        return None
+    return out
+
+
+def _prom_query(expr):
+    from urllib.parse import quote
+    rc, out, _ = run(["kubectl", "get", "--raw", f"{_PROM_PROXY}/api/v1/query?query={quote(expr)}"],
+                     timeout=60)
+    if rc != 0:
+        return None
+    try:
+        d = json.loads(out or "{}")
+    except ValueError:
+        return None
+    if d.get("status") != "success":
+        return None
+    return (d.get("data") or {}).get("result")
+
+
+def read_etcd_churn(window_s):
+    """{'leader_changes': float, 'has_leader_min': float} over the last
+    `window_s` seconds, or None when Prometheus is unreadable OR either metric
+    is absent (an empty vector is not evidence of calm)."""
+    w = max(60, int(window_s))
+    out = {}
+    for key, expr in (("leader_changes", f"sum(increase(etcd_server_leader_changes_seen_total[{w}s]))"),
+                      ("has_leader_min", f"min(min_over_time(etcd_server_has_leader[{w}s]))")):
+        res = _prom_query(expr)
+        if not res:
+            return None
+        try:
+            out[key] = float(res[0]["value"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+    return out
+
+
+def churn_context(batch_apps, baseline, started_at=None, log_reader=None, prom_reader=None,
+                  list_path=None, clock=time.time):
+    """Everything evaluate_churn_restart needs for ONE gate run. `batch_apps`
+    is the set of (ns, app) the merged PRs touch."""
+    entries, shared, err = load_churn_list(list_path)
+    if err:
+        log(f"  !! {err}")
+    return {"entries": entries, "shared_infra": shared, "list_error": err,
+            "batch_apps": {f"{ns}/{app}" for ns, app in (batch_apps or ())},
+            "baseline_restarts": dict((baseline or {}).get("restarts") or {}),
+            "started_at": started_at if started_at is not None else clock(),
+            "clock": clock,
+            "log_reader": log_reader or read_previous_log,
+            "prom_reader": prom_reader or read_etcd_churn,
+            "max_cleared": CHURN_MAX_CLEARED,
+            # mutable per-run state
+            "cleared": {}, "verdicts": {}, "rearmed": False}
+
+
+def evaluate_churn_restart(rec, ctx):
+    """Judge ONE restarted pod (a `detail` record from _read_health).
+
+    Returns {'status': 'qualified'|'pending'|'refused'|'unreadable', 'why': str,
+    'evidence': {...}}. 'qualified' means every evidence condition holds (the
+    cap is applied by the caller); 'pending' means it may still qualify once the
+    pod is Ready again. Checks run cheapest-first; logs and Prometheus are read
+    only for a structurally eligible restart."""
+    ns, pod = rec.get("ns"), rec.get("pod")
+    conts = rec.get("containers") or {}
+    ev = {"pod": f"{ns}/{pod}"}
+
+    def out(status, why):
+        return {"status": status, "why": why, "evidence": ev}
+
+    if ctx.get("list_error") and not ctx.get("entries"):
+        return out("unreadable", ctx["list_error"])
+    delta = sum(max(0, int(c.get("count", 0)) - int(c.get("base", 0))) for c in conts.values())
+    ev["restart_delta"] = delta
+    if len(conts) != 1:
+        return out("refused", f"{len(conts)} containers restarted in one pod (delta {delta}), not a single churn restart")
+    (cname, c), = conts.items()
+    ev["container"] = cname
+    entry = churn_entry_for(ctx.get("entries"), ns, pod, cname)
+    if entry is None:
+        return out("refused", "container not on the churn list (runbooks/auto-update-churn-components.yaml)")
+    ev["list_entry"] = f"{entry['namespace']}/{entry['workload']}[{entry['container']}]"
+    if not c.get("in_baseline"):
+        return out("refused", "pod not in the pre-apply baseline -- created during the batch, counts as touched")
+    batch = ctx.get("batch_apps") or set()
+    if entry.get("app") and entry["app"] in batch:
+        return out("refused", f"its app {entry['app']} is in the batch (touched)")
+    hit = sorted(batch & set(ctx.get("shared_infra") or ()))
+    if hit:
+        return out("refused", f"batch touches shared infra {hit}: every listed component is a client")
+    hit = sorted(batch & set(entry.get("clients_of") or ()))
+    if hit:
+        return out("refused", f"client of a workload in the batch: {hit}")
+    if delta != 1:
+        return out("refused", f"restart delta {delta} (only exactly 1 may clear)")
+    if not (rec.get("pod_ready") and c.get("ready")):
+        return out("pending", "restarted once but not Ready again yet")
+    try:
+        text = ctx["log_reader"](ns, pod, cname)
+    except Exception as e:  # noqa: BLE001
+        text = None
+        ev["log_error"] = f"{type(e).__name__}: {e}"
+    if text is None:
+        return out("unreadable", "previous container log unreadable (fail-closed)")
+    matched, line, why_not = churn_log_signal(text)
+    if not matched:
+        return out("refused", why_not)
+    ev["log_line"] = line
+    window = ctx["clock"]() - ctx["started_at"] + CHURN_PROM_LOOKBACK_S
+    try:
+        prom = ctx["prom_reader"](window)
+    except Exception as e:  # noqa: BLE001
+        prom = None
+        ev["prom_error"] = f"{type(e).__name__}: {e}"
+    if prom is None:
+        return out("unreadable", "Prometheus etcd leader metrics unreadable (fail-closed)")
+    ev["etcd"] = prom
+    if not (prom.get("leader_changes", 0) >= 0.5 or prom.get("has_leader_min", 1) < 1):
+        return out("refused", "no etcd leader change or leaderless member in the gate window")
+    return out("qualified", "lease/apiserver churn restart of an untouched control-plane container")
+
+
+def _churn_filter(soft, detail, ctx):
+    """Apply the churn rule to one reading. Returns (soft', newly_cleared[])
+    where soft' drops restart keys that are (or stay) cleared and annotates
+    the ones that are not with the reason."""
+    if not ctx:
+        return soft, []
+    soft = dict(soft)
+    newly = []
+    for key in sorted(k for k in soft if k.startswith("pod:") and k.endswith(":restarted")):
+        rec = (detail or {}).get(key)
+        if rec is None:
+            continue  # no structured facts (injected reader) -> never cleared
+        sig = tuple(sorted((n, c.get("count")) for n, c in (rec.get("containers") or {}).items()))
+        if ctx["cleared"].get(key, {}).get("sig") == sig:
+            del soft[key]  # same restart already cleared earlier in this run
+            continue
+        prev = ctx["verdicts"].get(key)
+        if prev is not None and prev["sig"] == sig and prev["v"]["status"] in ("refused", "qualified",
+                                                                             "unreadable"):
+            # A settled verdict is not re-read every 30 s; 'unreadable' is
+            # STICKY on purpose: evidence that could not be read once does not
+            # turn into a clearance on a later reading (fail closed -> revert).
+            v = prev["v"]
+        else:
+            v = evaluate_churn_restart(rec, ctx)
+            ctx["verdicts"][key] = {"sig": sig, "v": v}
+        if v["status"] == "qualified" and key not in ctx["cleared"] \
+                and len(ctx["cleared"]) < ctx["max_cleared"]:
+            ctx["cleared"][key] = {"sig": sig, "evidence": v["evidence"]}
+            log(f"  churn: cleared {v['evidence'].get('pod')}[{v['evidence'].get('container')}] "
+                f"restart 1 -- {v['why']}; log: {v['evidence'].get('log_line')!r}; "
+                f"etcd: {v['evidence'].get('etcd')}")
+            newly.append(key)
+            del soft[key]
+            continue
+        why = v["why"] if v["status"] != "qualified" else \
+            f"met the churn evidence but the cap of {ctx['max_cleared']} cleared restart(s) per window is used"
+        if v["status"] == "qualified":
+            v = dict(v, over_cap=True)
+            ctx["verdicts"][key] = {"sig": sig, "v": v}
+        soft[key] = f"{soft[key]} [not cleared as churn: {why}]"
+    return soft, newly
+
+
+def churn_attribution(fail_keys, ctx):
+    """True when a FAILED gate's remaining problems are all restarts that met
+    every churn evidence condition and were refused only by the cap."""
+    if not ctx or not fail_keys:
+        return False
+    for k in fail_keys:
+        v = (ctx["verdicts"].get(k) or {}).get("v") or {}
+        if not (k.endswith(":restarted") and v.get("status") == "qualified" and v.get("over_cap")):
+            return False
+    return True
+
+
 def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic,
-                  timeout=None, poll=None, baseline=None):
+                  timeout=None, poll=None, baseline=None, churn=None):
     """Poll until settled or the window ends. Return (ok, problems[], info{}).
 
     OK only after CLEAN_READINGS_REQUIRED consecutive fully clean readings
@@ -1733,10 +2095,18 @@ def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic
     is over. A problem that clears on re-poll is transient (the 2026-10-23
     concurrent-push incident). After the window, up to SETTLE_GRACE_POLLS more
     readings may confirm either verdict; if neither is reached the gate FAILS
-    CLOSED ("did not settle"). A reading that raises is a failure key."""
+    CLOSED ("did not settle"). A reading that raises is a failure key.
+
+    `churn` (a churn_context() dict, or None = the pre-2026-12-08 behaviour
+    exactly) lets ONE restart of an untouched control-plane container clear
+    under the evidence rule of evaluate_churn_restart; the window then re-arms
+    once and needs CLEAN_READINGS_REQUIRED fresh clean readings. `collect` may
+    return (hard, soft, pending) or (hard, soft, pending, restart_detail)."""
     if collect is None:
         def collect(ns):
-            return collect_health(ns, baseline)
+            det = {}
+            h, s_, p = collect_health(ns, baseline, detail=det)
+            return h, s_, p, det
     timeout = SETTLE_TIMEOUT_S if timeout is None else timeout
     poll = SETTLE_POLL_S if poll is None else poll
     base_keys = set((baseline or {}).get("keys", ()))
@@ -1754,26 +2124,66 @@ def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic
 
     def _reading():
         try:
-            h, s_, p = collect(namespaces)
+            r = collect(namespaces)
+            h, s_, p = r[0], r[1], r[2]
+            det = r[3] if len(r) > 3 else {}
+            soft_, newly_ = _churn_filter(_split(s_ or {}), det, churn)
         except Exception as e:  # noqa: BLE001 -- fail closed: unreadable, not healthy
             msg = f"health reading failed: {type(e).__name__}: {e}"
             log(f"  !! {msg}")
-            return {}, {"gate:reading-failed": msg}, {}
-        return _split(h or {}), _split(s_ or {}), p or {}
+            return {}, {"gate:reading-failed": msg}, {}, []
+        return _split(h or {}), soft_, p or {}, newly_
 
-    def _info(n):
+    def _info(n, fail_keys=None):
         if preexisting:
             log(f"  ({len(preexisting)} pre-existing problem(s) excluded from the verdict, "
                 f"present before the apply)")
-        return {"readings": n, "preexisting": sorted(set(preexisting.values()))}
+        info = {"readings": n, "preexisting": sorted(set(preexisting.values()))}
+        if churn:
+            info["churn"] = {
+                "cleared": [v["evidence"] for v in churn["cleared"].values()],
+                "not_cleared": {k: v["v"]["why"] for k, v in churn["verdicts"].items()
+                                if k not in churn["cleared"]},
+                "rearmed": churn["rearmed"],
+                "attributed": churn_attribution(fail_keys, churn) if fail_keys is not None else False,
+                "list_error": churn.get("list_error"),
+            }
+        return info
 
     t0 = now()
     prev_keys, hard_streak, n = None, {}, 0
     clean_streak, past_deadline, grace = 0, False, 0
     while True:
         n += 1
-        hard, soft, pending = _reading()
+        hard, soft, pending, newly = _reading()
         keys = set(hard) | set(soft)
+        if newly:
+            # A restart was just cleared as churn. This reading does not count
+            # as clean; the window re-arms ONCE, and CLEAN_READINGS_REQUIRED
+            # fresh clean readings are needed from here.
+            clean_streak = 0
+            hard_streak = {k: hard_streak.get(k, 0) + 1 for k in hard}
+            # The clearing reading must still FAIL on whatever else it shows
+            # (reviewer fix 2026-12-08): a hard signal confirmed on this very
+            # reading would otherwise be skipped and could vanish unjudged.
+            confirmed = [k for k, c in hard_streak.items() if c >= HARD_CONFIRM_POLLS]
+            if confirmed:
+                return False, ([hard[k] for k in confirmed]
+                               + [hard[k] for k in hard if k not in confirmed]
+                               + list(soft.values())), _info(n, keys)
+            if not churn["rearmed"]:
+                churn["rearmed"] = True
+                t0, past_deadline, grace = now(), False, 0
+                log(f"  churn: settle window re-armed ({timeout}s); needs "
+                    f"{CLEAN_READINGS_REQUIRED} fresh clean readings")
+            if past_deadline or now() - t0 + poll > timeout:
+                persistent = keys & (prev_keys or set())
+                if persistent:
+                    return False, [(hard.get(k) or soft.get(k)) for k in sorted(persistent)], \
+                        _info(n, keys)
+            prev_keys = keys
+            sleep(poll)
+            continue
         if not keys:
             clean_streak += 1
             hard_streak = {}
@@ -1788,7 +2198,7 @@ def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic
             if confirmed:
                 return False, ([hard[k] for k in confirmed]
                                + [hard[k] for k in hard if k not in confirmed]
-                               + list(soft.values())), _info(n)
+                               + list(soft.values())), _info(n, keys)
             if prev_keys:
                 cleared = prev_keys - keys
                 if cleared:
@@ -1797,7 +2207,11 @@ def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic
             persistent = keys & (prev_keys or set())
             if persistent:
                 msgs = [(hard.get(k) or soft.get(k)) for k in sorted(persistent)]
-                return False, msgs, _info(n)
+                # Attribution judges EVERY problem of this reading, not only
+                # the persistent ones (reviewer fix 2026-12-08): a fresh real
+                # regression next to an over-cap churn restart must reset
+                # earned autonomy.
+                return False, msgs, _info(n, keys)
             if past_deadline:
                 grace += 1
             else:
@@ -1808,7 +2222,8 @@ def settle_health(namespaces, collect=None, sleep=time.sleep, now=time.monotonic
                 msgs = [f"health did not settle: no {CLEAN_READINGS_REQUIRED} consecutive clean "
                         f"readings within the window + {SETTLE_GRACE_POLLS} grace reading(s) "
                         f"(fail-closed)"]
-                return False, msgs + [(hard.get(k) or soft.get(k)) for k in sorted(keys)], _info(n)
+                return False, msgs + [(hard.get(k) or soft.get(k)) for k in sorted(keys)], \
+                    _info(n, keys | {"gate:did-not-settle"})
         if keys:
             log(f"  reading {n}: {len(keys)} not clean ({len(hard)} hard, "
                 f"{len(pending)} lagging) -- re-polling in {poll}s")
@@ -1834,9 +2249,9 @@ def settle_timeout_for(apps, policy):
     return best
 
 
-def post_apply_health(namespaces, baseline=None, timeout=None):
+def post_apply_health(namespaces, baseline=None, timeout=None, churn=None):
     """Compat wrapper: the settling health gate. Returns (ok, problems[], info{})."""
-    return settle_health(namespaces, baseline=baseline, timeout=timeout)
+    return settle_health(namespaces, baseline=baseline, timeout=timeout, churn=churn)
 
 
 def merge_pr(number):
@@ -2053,6 +2468,7 @@ def main(argv=None):
             emit_json(result)
         return 1
     scope_ns = {ns for c in plan for ns, _ in apps_by_pr[c["number"]]}
+    baseline_at = time.time()  # start of the churn rule's Prometheus window
     baseline = capture_baseline(scope_ns)
     if baseline["unreadable"]:
         log("!! PRE-APPLY BASELINE UNREADABLE -- not merging anything (the health gate "
@@ -2095,6 +2511,7 @@ def main(argv=None):
             log(f"     - {t}")
 
     merged, all_apps = [], set()
+    churn_attributed = False
     try:
         for c in plan:
             sha, err = merge_pr(c["number"])
@@ -2123,11 +2540,16 @@ def main(argv=None):
         st_to = settle_timeout_for(all_apps, policy)
         if st_to != SETTLE_TIMEOUT_S:
             log(f"-- settle window extended to {st_to}s (slow-start component in this batch) --")
+        # Churn rule (plan 6.1): scoped to the apps the MERGED PRs touch.
+        churn = churn_context(all_apps, baseline, started_at=baseline_at)
         ok, problems, info = post_apply_health({ns for ns, _ in all_apps}, baseline=baseline,
-                                               timeout=st_to)
+                                               timeout=st_to, churn=churn)
         result["health"] = {"ok": ok, "problems": problems,
                             "readings": info.get("readings"),
                             "preexisting": info.get("preexisting", [])}
+        if info.get("churn") is not None:
+            result["health"]["churn"] = info["churn"]
+        churn_attributed = (not ok) and bool((info.get("churn") or {}).get("attributed"))
         if ok and ha_snapshot and any(c in merged for c in ha_prs):
             ok_h, detail_h = ha_gate_compare(ha_snapshot)
             result["ha_integration_gate"] = {"ok": ok_h, "detail": detail_h}
@@ -2139,13 +2561,15 @@ def main(argv=None):
         if not merged:
             raise
         ok = False
+        churn_attributed = False
         problems = [f"auto-update raised after merging {len(merged)} PR(s): "
                     f"{type(e).__name__}: {e} -- health unverified, reverting (fail-closed)"]
         log(f"\n!! {problems[0]}")
         result["health"] = {"ok": False, "problems": problems, "exception": f"{type(e).__name__}: {e}"}
 
     if not ok:
-        return _revert_and_alert(merged, all_apps, problems, result, args)
+        return _revert_and_alert(merged, all_apps, problems, result, args,
+                                 churn_attributed=churn_attributed)
 
     log(f"\n== applied {len(merged)} update(s), post-apply health OK ==")
     result["autonomy_records"] = record_autonomy(merged, "green")
@@ -2160,11 +2584,16 @@ def main(argv=None):
     return 0
 
 
-def _revert_and_alert(merged, all_apps, problems, result, args):
+def _revert_and_alert(merged, all_apps, problems, result, args, churn_attributed=False):
     """Gate failed (or the run raised after merging): revert the batch and
     alert. Every step is guarded -- this is the fail-closed path and must not
     itself abort. Returns 2 when the whole batch is reverted, 3 when any merge
-    is LEFT on main (named, with the reason, in the log, finding and issue)."""
+    is LEFT on main (named, with the reason, in the log, finding and issue).
+
+    churn_attributed: the gate's only remaining problems were restarts that
+    met every churn evidence condition and exceeded the per-window cap. The
+    batch is STILL reverted; only the autonomy outcome differs
+    (`reverted-churn`, which does not reset earned autonomy)."""
     log("\n!! POST-APPLY HEALTH GATE FAILED — reverting the batch:")
     for p in problems:
         log(f"     - {p}")
@@ -2183,9 +2612,16 @@ def _revert_and_alert(merged, all_apps, problems, result, args):
     # B.4: a revert RESETS earned autonomy to zero. The batch is reverted as
     # a whole and the culprit is not isolated, so EVERY merged component gets
     # a `reverted` row — the conservative direction (an innocent component
-    # re-earns; a guilty one never skates).
+    # re-earns; a guilty one never skates). EXCEPTION (plan 6.1, A8): a revert
+    # the churn evidence attributes to background control-plane churn writes
+    # `reverted-churn`, which neither resets nor counts as green.
+    result["churn_attributed"] = bool(churn_attributed)
+    outcome = "reverted-churn" if churn_attributed else "reverted"
+    if churn_attributed:
+        log("  churn-attributed revert: every remaining problem is a qualified churn restart "
+            "over the per-window cap -- autonomy rows are `reverted-churn` (no reset)")
     try:
-        result["autonomy_records"] = record_autonomy(merged, "reverted")
+        result["autonomy_records"] = record_autonomy(merged, outcome)
     except Exception as e:  # noqa: BLE001
         log(f"  !! autonomy records failed: {e}")
     try:
@@ -2195,6 +2631,9 @@ def _revert_and_alert(merged, all_apps, problems, result, args):
     if failed:
         title = (f"Auto-update gate FAILED and {len(failed)} merge(s) could NOT be reverted "
                  f"({len(reverted)} reverted)")
+    elif churn_attributed:
+        title = (f"Auto-update reverted {len(reverted)} merge(s) on background control-plane "
+                 f"churn (churn-attributed, autonomy kept)")
     else:
         title = f"Auto-update reverted: {len(reverted)} merge(s) regressed the cluster"
     # Emit the sweep finding first so we can key the OpenClaw issue on its
@@ -2213,6 +2652,8 @@ def _revert_and_alert(merged, all_apps, problems, result, args):
                              subsection="auto-update",
                              metadata={"reverted": reverted, "left_merged": failed,
                                        "problems": problems[:20],
+                                       "churn_attributed": bool(churn_attributed),
+                                       "churn": ((result.get("health") or {}).get("churn")),
                                        "merged": [f"#{c['number']} {c['dep']}→{c['new']}" for c in merged]})
     except Exception as e:  # noqa: BLE001
         log(f"  !! finding emit failed: {e}")
