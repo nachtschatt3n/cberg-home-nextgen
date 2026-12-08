@@ -230,12 +230,29 @@ spec:
                 # jq/ffmpeg/ffprobe stay on the volume: their installers below skip the
                 # download when present, so a GitHub outage no longer blocks boot.
                 rm -f "$BIN_DIR/gh"
-                # Symlink the runtime-extras bins (tmux/rg + poppler PDF
-                # tools) into BIN_DIR so PATH resolves them at runtime.
+                # Expose the runtime-extras bins (tmux/rg + poppler PDF tools)
+                # in BIN_DIR. rg is static, so a symlink is enough. tmux and the
+                # poppler tools need libs from runtime-extras, and OpenClaw strips
+                # every LD_* variable from the environment of agent exec commands
+                # (loader-hijack protection, since 2026.11.1), so the container's
+                # LD_LIBRARY_PATH never reaches them: since mid-November agents got
+                # "libpoppler.so.126 / libnspr4.so: cannot open shared object file"
+                # (2026-12-08 fix). Each of these gets a tiny wrapper that sets the
+                # library path itself; a variable set by the wrapper for its own
+                # child is not stripped. No dollar-brace syntax in here: Flux
+                # postBuild substitution would eat it.
+                RE_LIBPATH="/home/node/.openclaw/runtime-extras/usr/lib/x86_64-linux-gnu:/usr/local/lib:/usr/lib:/lib"
                 for bin in rg tmux pdftoppm pdftotext pdfinfo pdftocairo; do
-                  if [ -x "/home/node/.openclaw/runtime-extras/usr/bin/$bin" ]; then
-                    ln -sf "/home/node/.openclaw/runtime-extras/usr/bin/$bin" "$BIN_DIR/$bin"
+                  real="/home/node/.openclaw/runtime-extras/usr/bin/$bin"
+                  [ -x "$real" ] || continue
+                  rm -f "$BIN_DIR/$bin"
+                  if [ "$bin" = rg ]; then
+                    ln -sf "$real" "$BIN_DIR/$bin"
                     echo "Linked $bin from runtime-extras"
+                  else
+                    printf '#!/bin/sh\nLD_LIBRARY_PATH="%s" exec "%s" "$@"\n' "$RE_LIBPATH" "$real" > "$BIN_DIR/$bin"
+                    chmod 0755 "$BIN_DIR/$bin"
+                    echo "Wrapped $bin from runtime-extras (own LD_LIBRARY_PATH)"
                   fi
                 done
 
