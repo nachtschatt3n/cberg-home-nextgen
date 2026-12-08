@@ -58,6 +58,8 @@ premises:
 
 > **Status note 2026-12-05 (re-plan dispatch from nightly Step 0.5).** This plan was flagged `needs_replan` because premise `no-voice-support-yet` read `1`. Re-verification (read-only) shows that is because the plan was carried out directly, not because anything drifted: commit `e1eacb628` added `kubernetes/apps/home-automation/voice-support/` exactly as section 3/5 describe (0.2.2, `--no-mdns --models-dir /data/models`, emptyDir 512Mi, no CPU limit, ClusterIP 10900, Recreate); the pod has run 40 h with 0 restarts; and the app log shows HA streaming wake runs (so the Labs flag and the Voice support config entry are live) with Voice PE verdicts `accepted` and arbitration between satellites. Nothing is left for a maintenance window, so the plan is closed as `superseded` instead of rewritten. Observations for whoever follows up (not window work): the Show/Echo satellites DO send runs to the app (contrary to section 6 step 6), several end `run ended before verdict` or `rejected (prefix)`, and one `KaldiFatalError` decode for `hey_jarvis` was logged on 2026-12-04; the German acceptance gate (section 7 test 6) is still an operator observation. The original plan text is kept below unchanged for reference.
 
+> **Version note 2026-12-08.** The image has since been bumped from 0.2.2 to 0.3.0 (tag only; same args, port, probes and emptyDir; the web UI and its debug mode stay off because `--ui-port` is not set). Every "0.2.2" below is the version of the original rollout, not the live one. Live version and rollback: `kubernetes/apps/home-automation/voice-support/app/helmrelease.yaml` and `git revert` of the bump commit.
+
 
 ## 1. Summary
 
