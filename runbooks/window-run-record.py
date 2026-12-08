@@ -53,6 +53,8 @@ window_runs_missing_count, counts it in window_runs_waived_count, and it
 covers no other slot. Refused unless: --notes states a reason, --run-date is
 given and is strictly in the past (a waiver cannot pre-silence a window that
 has not had its chance), --trigger is ad-hoc, and --finalize is not used.
+A recorded waiver pushes the liveness figures to the Pushgateway (best
+effort, same as --finalize), so the MaintenanceWindow* alerts see it at once.
 
 Exit codes: 0 recorded; 2 no DSN (prints the exact row it WOULD have written,
 so a degraded environment is loud, never silent).
@@ -216,11 +218,26 @@ def push_liveness_best_effort(env=None, loader=None) -> str:
     return line
 
 
+def should_push_liveness(a: argparse.Namespace) -> bool:
+    """Pure: does a successful record of `a` change the liveness figures enough
+    that the Pushgateway snapshot must be refreshed now?
+
+    --finalize: a window just completed (2026-11-28).
+    --outcome waived: the waiver takes an occurrence OUT of
+    window_runs_missing_count. Without a push the alerts keep reading the old
+    snapshot and MaintenanceWindowMissed / ...RepeatedlyMissed stay firing
+    until some unrelated finalize or sweep pushes (2026-12-08: two waivers
+    recorded, Prometheus still read missing=2 until an explicit push).
+    A plain insert or an OPEN `running` row does not push: neither is what an
+    operator waits on, and the next finalize pushes anyway."""
+    return bool(a.finalize) or a.outcome == WAIVED
+
+
 def main(argv=None) -> int:
     rc = _record(argv)
     if rc == 0:
         try:
-            if build_parser().parse_args(argv).finalize:
+            if should_push_liveness(build_parser().parse_args(argv)):
                 push_liveness_best_effort()
         except BaseException:  # noqa: BLE001
             pass

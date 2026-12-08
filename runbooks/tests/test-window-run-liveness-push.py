@@ -65,7 +65,7 @@ check("main() exit code unchanged when the push raises", wrr.main(FIN) == 0)
 s = importlib.util.spec_from_file_location("sr", R / "sweep-run.py")
 m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 check("sweep-run.py loads by path and has push_liveness_metrics", callable(getattr(m, "push_liveness_metrics", None)))
-check("wiring: main() calls push after _record only on finalize",
-      "if build_parser().parse_args(argv).finalize" in open(R / "window-run-record.py").read())
+check("wiring: main() gates the push on should_push_liveness (finalize or waived)",
+      "if should_push_liveness(build_parser().parse_args(argv))" in open(R / "window-run-record.py").read())
 print("\nFAILED: " + ", ".join(FAIL) if FAIL else "\nALL PASS")
 sys.exit(1 if FAIL else 0)

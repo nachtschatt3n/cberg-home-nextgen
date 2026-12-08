@@ -131,7 +131,16 @@ rows = [
      "image_repos": ["redis/redisinsight"]},
     {"drift": "coredns-1.50.5.md: plan targets 1.50.7, but 1.50.8 is now published — CHANNEL UNRESOLVED"},
 ]
-cfg, plans, texts, reports, new_texts, degraded, ok, el = run(d2, rows)
+# The fixtures are LIVE plans, and a live plan gets retired: redisinsight-3.10 was
+# marked superseded on 2026-12-05 (afb274055), refine skips retired plans, and this
+# block then died on a KeyError and blocked every commit's regression gate. The
+# block tests the retarget logic, not the status filter (that is covered by the
+# status_override cases), so a retired fixture is refined as if it were a draft.
+_RETIRED = ("executed", "superseded", "reference")
+_live_status = {p: str(pr.fm_parse(pr.split_plan((PLANS / f"{p}.md").read_text())[0]).get("status"))
+                for p in ("redisinsight-3.10", "coredns-1.50.5")}
+cfg, plans, texts, reports, new_texts, degraded, ok, el = run(
+    d2, rows, status_override={p: "draft" for p, s in _live_status.items() if s in _RETIRED})
 by = {r["plan_id"]: r for r in reports}
 for pid, newt in (("redisinsight-3.10", "3.10.2"), ("coredns-1.50.5", "1.50.8")):
     r = by[pid]

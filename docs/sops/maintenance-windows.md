@@ -1,7 +1,7 @@
 # SOP: maintenance-windows — planning + executing NON-safe updates
 
-> Version: `2026.11.28`
-> Last Updated: `2026-11-28`
+> Version: `2026.12.08`
+> Last Updated: `2026-12-08`
 
 ## 1) Description
 
@@ -123,7 +123,10 @@ Related: `docs/sops/auto-update.md`, `docs/sops/application-update.md`,
   row for the slot wins over a waiver. Code: `maintenance-plan.py:waived_slots()`
   (+ `missing_window_runs(waived=)`), `ops-retro.py:window_metrics()`. Test:
   `runbooks/tests/test-window-liveness-waived.py`. The MaintenanceWindowMissed
-  alert rules are unchanged: they read the (now waiver-aware) missing count.
+  alert rules are unchanged: they read the (now waiver-aware) missing count. A
+  recorded waiver pushes the liveness figures to the Pushgateway at once (best
+  effort, like `--finalize`), so those alerts clear on the next evaluation
+  instead of reading the old snapshot.
 - **Plans:** `runbooks/maintenance/plans/<component>-<target>.md` — frontmatter
   (component, PR, current→target, risk, duration, `needs_reboot`, precise
   `touches`, `depends_on`, `conflicts_with`, status, window) + six body sections
@@ -654,7 +657,7 @@ refuses to start without a tty. Two halves, both running as the login user
 | Piece | Runs as | Job |
 |---|---|---|
 | `runbooks/launchd/com.cberg.headless-dispatcher.plist` → `headless-dispatcher-keeper.sh` | LaunchAgent, `gui/<uid>`, Aqua, `RunAtLoad` + `KeepAlive` | keeps **iTerm** running (`open -g -a iTerm` at login and within 30 s after iTerm quits/crashes) and logs dispatcher up/down transitions |
-| `runbooks/launchd/iterm2-headless-dispatcher-keeper.py` via LaunchAgent `com.cberg.iterm-dispatcher-keeper` (`run-iterm-api-script.sh`) | iTerm API script, supervised by launchd `KeepAlive` (2026-11-08; was an iTerm AutoLaunch symlink) | every 30 s: no session whose commandLine contains `headless-dispatcher` → open a new window running `start-headless-dispatcher.command`; single-instance lock; grace/backoff so it never storms windows; log writes can no longer kill it |
+| `runbooks/launchd/iterm2-headless-dispatcher-keeper.py` (iTerm API script, runs inside iTerm's process tree) | started by iTerm AutoLaunch; the launchd template `com.cberg.iterm-dispatcher-keeper` is NOT installed (consent hang, 2026-12-08) | every 30 s: no session whose commandLine contains `headless-dispatcher` → open a new window running `start-headless-dispatcher.command`; single-instance lock (a second copy waits on it since 2026-12-08); heartbeat file after each poll; grace/backoff so it never storms windows; log writes can no longer kill it |
 | `runbooks/launchd/com.cberg.iterm2-harness.plist` | LaunchAgent, same wrapper, `--while-healthy` | supervises the **iterm2-harness** HTTP API (:6770) the pod uses; idles while any copy answers `/api/v1/health`, takes over when none does |
 | `runbooks/launchd/headless-health-exporter.py` via `com.cberg.headless-health-exporter` | LaunchAgent on `:9103` | Prometheus gauges `cberg_headless_dispatcher_up`, `cberg_iterm2_harness_up`, `cberg_iterm_running`, `cberg_iterm_dispatcher_keeper_up`; scraped by ScrapeConfig `headless-cron-path`; alerts in `kubernetes/apps/monitoring/kube-prometheus-stack/app/headless-cron-path-alerts.yaml` (`HeadlessDispatcherDown` 10m, `ItermHarnessDown` 10m critical, `ItermDispatcherKeeperDown` 15m, `ItermNotRunning`, exporter-down + `absent()` guards) |
 | `runbooks/launchd/start-headless-dispatcher.command` | the new window's program (`zsh -il`, so mise `python3` and `claude` resolve as in the operator's panes) | titles the tab `ai-server-cron`, `exec python3 runbooks/headless-dispatcher.py`; the window ends with the dispatcher |
@@ -666,42 +669,45 @@ iTerm's "OK to run script?" modal (which also blocks the harness). iTerm's own
 AutoLaunch API needs neither. Log for both halves:
 `~/Library/Logs/cberg-headless-keeper.log`.
 
-The plist is **machine-specific**: it hard-codes `/Users/mu/...` (program path,
-WorkingDirectory, PATH with the mise shims, `OPERATION_REPO`, log path) and the
-repo at `~/code/cberg-home-nextgen`. On another user or checkout path, edit
-those before `cp`. It also runs whatever is in the live checkout at login
-(security-agent 2026-09-28, accepted: same user, no privilege gain).
+**Internal-disk runtime (2026-12-08).** Since `code/` moved to the external
+volume (2026-12-05), macOS TCC refuses launchd-spawned `/bin/bash`, `/bin/sh`,
+`/bin/zsh` and `/usr/bin/python3` any read of it ("Operation not permitted";
+measured 2026-12-08 with a throwaway LaunchAgent against an internal-file
+control). So launchd never runs code from the checkout:
+`runbooks/launchd/install-ops-runtime.sh` copies the scripts to
+`~/.local/share/cberg-ops/`, renders the plist templates here (`@HOME@`,
+`@RUNTIME@`; no wrapper, no `WorkingDirectory`, no repo path) into
+`~/Library/LaunchAgents/`, runs `plutil -lint`, and writes
+`MANIFEST.sha256`. The repo realpath lives in exactly one file,
+`~/.config/cberg-ops/env` (`CBERG_OPS_REPO=`), parsed (never sourced) by the
+dispatcher launcher. `--check` exits 1 on any drift between the checkout and
+the installed copy. The two iTerm-API LaunchAgent templates
+(`com.cberg.iterm-dispatcher-keeper`, `com.cberg.iterm2-harness`) are NOT
+installed: a launchd-spawned iTerm-API script hangs silently on a one-time
+consent click. Do not restore the `*.bak-20261205` plists (wrapper form, they
+point at the volume).
 
 ```bash
-# INSTALL (once, on the Mac, as mu -- never sudo)
+# INSTALL / UPDATE (on the Mac, as mu -- never sudo; from an iTerm pane, which can
+# read the volume -- never from launchd)
 cd ~/code/cberg-home-nextgen
-cp runbooks/launchd/com.cberg.headless-dispatcher.plist \
-   runbooks/launchd/com.cberg.headless-health-exporter.plist \
-   runbooks/launchd/com.cberg.iterm-dispatcher-keeper.plist \
-   runbooks/launchd/com.cberg.iterm2-harness.plist ~/Library/LaunchAgents/
-# retire the AutoLaunch copy of the keeper (launchd owns it now; a second copy
-# would just exit on the lock every 20 s)
-rm -f ~/.config/iterm2/AppSupport/Scripts/AutoLaunch/headless-dispatcher-keeper.py \
-      ~/Library/Application\ Support/iTerm2/Scripts/AutoLaunch/headless-dispatcher-keeper.py
-for j in headless-dispatcher headless-health-exporter iterm-dispatcher-keeper iterm2-harness; do
-  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cberg.$j.plist
-done
-# FIRST START ONLY: macOS shows "python3 wants access to control iTerm" (Automation
-# consent; the iTerm API fetches its cookie via AppleScript). Click Allow ONCE. Until
-# then the two iTerm-API jobs hang silently with no log output. The grant is keyed on
-# the iterm2env python binary path, so it must be repeated if iTerm upgrades its
-# Python runtime (ItermDispatcherKeeperDown / ItermHarnessDown then fire).
+bash runbooks/launchd/install-ops-runtime.sh            # copy + render + lint + manifest
+bash runbooks/launchd/install-ops-runtime.sh --reload   # same, then (re)bootstrap changed labels
+# a disabled label must be enabled first (--reload does it):
+launchctl enable gui/$(id -u)/com.cberg.headless-health-exporter
 
 # CHECK
-bash runbooks/launchd/headless-dispatcher-keeper.sh --check     # exit 0 = dispatcher running
-curl -s localhost:9103/metrics | grep -v '^#'                    # all four gauges = 1
-launchctl print gui/$(id -u)/com.cberg.iterm-dispatcher-keeper | grep -E 'state|pid|runs'
+bash runbooks/launchd/install-ops-runtime.sh --check    # exit 0 = installed copy matches the checkout
+bash ~/.local/share/cberg-ops/headless-dispatcher-keeper.sh --check   # exit 0 = dispatcher running
+curl -s localhost:9103/metrics | grep -v '^#'          # gauges = 1, heartbeat age small
+launchctl print-disabled gui/$(id -u) | grep cberg     # must list none of the labels
 tail ~/Library/Logs/cberg-headless-keeper.log
 
 # UNINSTALL (back to starting it by hand)
-for j in headless-health-exporter iterm-dispatcher-keeper iterm2-harness headless-dispatcher; do
+for j in headless-health-exporter headless-dispatcher; do
   launchctl bootout gui/$(id -u)/com.cberg.$j; rm ~/Library/LaunchAgents/com.cberg.$j.plist
 done
+rm -rf ~/.local/share/cberg-ops ~/.config/cberg-ops
 ```
 
 **Why AutoLaunch was replaced (2026-11-08 incident).** AutoLaunch starts a script
@@ -943,6 +949,7 @@ ls runbooks/maintenance/plans/*.md 2>/dev/null | grep -v README | wc -l  # activ
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.08 | 2026-12-08 | **A recorded waiver pushes liveness too.** `window-run-record.py --outcome waived` now best-effort pushes the Pushgateway job `maintenance-window-liveness` after the ledger write, gated by the pure `should_push_liveness()` (finalize OR waived; plain inserts and `running` opens still do not push). Before, a waiver left Prometheus on the old snapshot and `MaintenanceWindowMissed*` kept firing until an unrelated finalize or sweep pushed. Test `runbooks/tests/test-window-run-waiver-pushes-liveness.py` (fails against the previous code). |
 | 2026.11.28 | 2026-11-28 | **Liveness metrics refreshed by every finalized window.** `window-run-record.py --finalize` now best-effort pushes the Pushgateway job `maintenance-window-liveness` (reusing `sweep-run.push_liveness_metrics`, loaded by path) after the ledger write succeeds, so `MaintenanceWindowMissed*` no longer reads a snapshot up to 48h old (previously only `sweep-run.py --reconcile-only` pushed). Never raises, exit code unchanged, one stderr line; on failure the old snapshot ages and `MaintenanceWindowLivenessStale` still pages at 50h. Test `runbooks/tests/test-window-run-liveness-push.py`. |
 | 2026.11.25 | 2026-11-25 | **Plan refinement + supply (operator direction).** New `plan-refine.py` run as Step 0a of EVERY window (plan files only; Step 0 safe-update apply still first to change the cluster): mechanical repairs (patch retarget, dead conflicts_with, bounded review extension), `needs_replan` flag + planner queue for the rest; `effective_review()`/`needs_replan` honoured by SD-10/SD-11; `plan-generate.py` templates (stateless, db-backed with restore proof); planner/review caps per calendar day; WEEKEND-ATTENDED auto-slotting in `window-scheduler.py`. Tests `test-plan-refine.py`, `test-plan-generate.py`, `test-window-scheduler-weekend.py`. |
 | 2026.11.07 | 2026-11-07 | **Running-row poll budget 300s -> 480s** (`maintenance-window.py`, `_confirm_timeout`), with the measured latency table and budget arithmetic in §Completion poll; the nightly of 2026-11-07 raised exit 12 although the window ran (row at +330s). The ops-sweep recovery SOP is `docs/sops/operation-sweep-cron.md`. |
