@@ -29,7 +29,7 @@ capability_change: false              # same server source, same env contract, s
 rollback_class: git-revert
 finding_refs: [F-4a274126, F-6a783050]  # open findings for this component (reviewer-verified against the DB 2026-12-05); the earlier F-8217b62a was filed against v1.6.51 and is resolved
 review: ready-for-go@2026-12-05
-status: vetted
+status: awaiting-soak   # nightly:2026-12-08 (cron, SD-10 pre-approved, unsupervised): LANDED e2fd9ab43; V1 PASS (imageID ...ea58416c), V2 PASS (dashcast ready, no forbidden lines), V3 PASS (restart series present = 0, 0 Dashcast alerts firing), V4 PASS (LB 192.168.55.32, pod Ready). OWED at the ~24 h soak (from 2026-12-09T02:41Z): V1-V4 + V6 re-check and V5 (Kitchen Show connect/render - PENDING, no device connected at window time). Then retire this file (executed) or revert e2fd9ab43 per section 5. Pre-check 5 note: upstream was already at v1.6.67; the reviewed v1.6.64 target was executed as written (an unreviewed target is not SD-10 pre-approved). WAS vetted.
 window: null
 premises:
   - id: dashcast-live-image
