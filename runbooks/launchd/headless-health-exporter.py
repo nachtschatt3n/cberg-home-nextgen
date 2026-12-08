@@ -17,17 +17,31 @@ Metrics (1 = healthy):
   cberg_iterm2_harness_up             GET 127.0.0.1:6770/api/v1/health -> 200
   cberg_iterm_running                 the iTerm2 app process exists
   cberg_iterm_dispatcher_keeper_up    the iTerm-side keeper holds its flock
+  cberg_iterm_keeper_heartbeat_age_seconds   age of the keeper's heartbeat file
+                                      (-1 = missing); written after each poll
+  cberg_iterm_watchdog_*              state of com.cberg.iterm-watchdog, read from
+                                      its state file (attempts in the last hour,
+                                      cap hit, seconds since its last run; -1 =
+                                      no state file)
+Runs from the internal-disk runtime copy (~/.local/share/cberg-ops, installed by
+runbooks/launchd/install-ops-runtime.sh): launchd-spawned interpreters may not
+read the external code volume (TCC, measured 2026-12-08). Overrides for tests:
+CBERG_KEEPER_LOCK, CBERG_KEEPER_HEARTBEAT, CBERG_WATCHDOG_STATE.
 Binds 0.0.0.0 like the other Mac exporters (:9100-:9102); read-only, no secrets.
 """
 import fcntl
 import http.server
 import os
 import subprocess
+import time
 import urllib.request
 
 PORT = int(os.environ.get("EXPORTER_PORT", "9103"))
 HEALTH_URL = os.environ.get("HARNESS_HEALTH_URL", "http://127.0.0.1:6770/api/v1/health")
-LOCK = os.path.expanduser("~/Library/Logs/cberg-headless/iterm-keeper.lock")
+STATE_DIR = os.path.expanduser("~/Library/Logs/cberg-headless")
+LOCK = os.environ.get("CBERG_KEEPER_LOCK") or os.path.join(STATE_DIR, "iterm-keeper.lock")
+HEARTBEAT = os.environ.get("CBERG_KEEPER_HEARTBEAT") or os.path.join(STATE_DIR, "iterm-keeper.heartbeat")
+WATCHDOG_STATE = os.environ.get("CBERG_WATCHDOG_STATE") or os.path.join(STATE_DIR, "watchdog", "state")
 
 
 def ps_lines():
@@ -76,6 +90,24 @@ def keeper_up():
     return 0
 
 
+def heartbeat_age():
+    try:
+        return int(time.time() - os.stat(HEARTBEAT).st_mtime)
+    except OSError:
+        return -1
+
+
+def watchdog_state():
+    """key=value lines written by iterm-watchdog.sh on every run."""
+    try:
+        with open(WATCHDOG_STATE) as fh:
+            kv = dict(l.strip().split("=", 1) for l in fh if "=" in l)
+        age = int(time.time() - int(kv.get("last_run", "0")))
+        return int(kv.get("attempts_last_hour", "0")), int(kv.get("cap_hit", "0")), age
+    except (OSError, ValueError):
+        return -1, -1, -1
+
+
 def render():
     try:
         lines = ps_lines()
@@ -89,6 +121,16 @@ def render():
         ("cberg_iterm_running", "iTerm2 app process exists", itr),
         ("cberg_iterm_dispatcher_keeper_up", "iTerm-side keeper holds its lock", keeper_up()),
         ("cberg_headless_exporter_probe_ok", "the ps probe itself worked", scraped),
+        ("cberg_iterm_keeper_heartbeat_age_seconds",
+         "seconds since the iTerm keeper's last poll (-1 = no heartbeat file)", heartbeat_age()),
+    ]
+    wd_attempts, wd_cap, wd_age = watchdog_state()
+    rows += [
+        ("cberg_iterm_watchdog_respawns_last_hour",
+         "iTerm-API respawn opens by the watchdog in the last hour (-1 = no state)", wd_attempts),
+        ("cberg_iterm_watchdog_cap_hit", "1 = the watchdog hit its respawn cap (-1 = no state)", wd_cap),
+        ("cberg_iterm_watchdog_last_run_age_seconds",
+         "seconds since the watchdog last ran (-1 = no state)", wd_age),
     ]
     out = []
     for name, helptext, val in rows:
