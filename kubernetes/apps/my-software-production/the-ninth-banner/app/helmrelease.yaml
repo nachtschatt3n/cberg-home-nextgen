@@ -40,7 +40,7 @@ spec:
               # ImageUpdateAutomation in ./image-automation.yaml. ImagePolicy
               # range '>=0.6.7' since the 0.6 cutover: the main host runs the
               # 3D art line, the v0.5 line stays on ninth-banner-5.
-              tag: v0.6.13 # {"$imagepolicy": "my-software-production:the-ninth-banner:tag"}
+              tag: v0.6.14 # {"$imagepolicy": "my-software-production:the-ninth-banner:tag"}
               pullPolicy: IfNotPresent
             env:
               - name: PORT
