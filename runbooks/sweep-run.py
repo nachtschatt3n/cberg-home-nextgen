@@ -75,12 +75,20 @@ def _activate_mise() -> None:
     if not mise:
         return
     os.environ["_MISE_ACTIVATED"] = "1"
-    # Re-exec via the PATH-resolved "python3" (not sys.executable): under
-    # `mise exec` that resolves to the repo .venv interpreter, which carries
-    # PyYAML + psycopg. Using sys.executable here would re-exec the bare mise
-    # python with no venv site-packages, so the parent's lazy `import psycopg`
-    # (DB auto-close of resolved findings) silently failed — "auto-close skipped".
-    os.execvp(str(mise), [str(mise), "-C", str(REPO_ROOT), "exec", "--", "python3", *sys.argv])
+    # Re-exec via the repo .venv interpreter BY PATH, never a bare "python3".
+    # `mise exec -- python3` resolves the command against mise's own TOOL bin
+    # dirs before the venv, so once the `[tools] python` pin moved past the
+    # interpreter the venv was built on (3.12 -> 3.15.2, Renovate #271,
+    # 2026-12-01) it picked the bare mise python with no psycopg. The startup
+    # probe then raised ImportError, alive() scored that as a DEAD port-forward,
+    # and every DB-writing sweep-run aborted exit 3 with a misleading
+    # "forward is DEAD" message. sys.executable is no better when the caller
+    # used a bare python. The venv is the interpreter that carries PyYAML +
+    # psycopg, so name it explicitly; fall back to sys.executable only when
+    # the venv does not exist.
+    venv_py = REPO_ROOT / ".venv" / "bin" / "python3"
+    interp = str(venv_py) if venv_py.exists() else sys.executable
+    os.execvp(str(mise), [str(mise), "-C", str(REPO_ROOT), "exec", "--", interp, *sys.argv])
 
 
 _activate_mise()
@@ -277,9 +285,23 @@ def _install_teardown_signals(signals=(signal.SIGTERM, signal.SIGHUP)) -> list:
 
 
 def _pg_probe(dsn: str):
-    """END-TO-END liveness for the postgres forward: a round-trip query."""
-    def probe() -> bool:
+    """END-TO-END liveness for the postgres forward: a round-trip query.
+
+    psycopg is imported HERE, at arm time, not inside probe(): alive() scores
+    any exception from probe() as a dead forward, so a missing driver used to
+    surface as "port-forward is DEAD" and send the operator chasing the
+    network. A missing driver is an interpreter defect - fail loud and say so.
+    """
+    try:
         import psycopg
+    except ImportError as e:
+        raise SystemExit(
+            f"psycopg is not importable in {sys.executable} ({e}) - this is an "
+            f"interpreter/venv defect, not a dead port-forward. Run via the repo "
+            f".venv (see _activate_mise)."
+        ) from e
+
+    def probe() -> bool:
         with psycopg.connect(dsn, connect_timeout=5) as c, c.cursor() as cur:
             cur.execute("SELECT 1")
             return cur.fetchone() == (1,)
