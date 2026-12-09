@@ -271,6 +271,17 @@ _TRANSIENT_HTTP = {408, 425, 429, 403}
 S6_ATTACK_QUERY_TIMEOUT_S = 60
 S6_ATTACK_QUERY_MEASURED_S = 51.3   # the replayed latency the budget must beat
 
+# Section 5 Authentik failed-login query budget — same defect class as s6.
+# Five leading-wildcard clauses over 7d of kube-system `body.text` (keyword).
+# Replayed 2026-12-09 through the module's own ElasticPortForward: 36.3s with
+# size=0 and no aggs, i.e. the production shape (size=50 + terms agg) sits at
+# or above the 40s default cap. Sweep cycle ed638981 lost all 3 attempts to
+# the cap while section 7 succeeded against the same index in the same run,
+# so a healthy-but-slow indexer set the whole security section INCOMPLETE and
+# vetoed auto-close of findings the run had proven fixed. Same budget as s6.
+S5_LOGIN_QUERY_TIMEOUT_S = 60
+S5_LOGIN_QUERY_MEASURED_S = 36.3   # replayed latency (lower bound: size=0, no aggs)
+
 # Operator decision 2026-08-28: UniFi threat management (IDS/IPS) is DISABLED
 # on the controller — it cost too much gateway performance. With the feature
 # off, the alarm feed has nothing to serve (`stat alarm` 404s), and probing it
@@ -3865,10 +3876,15 @@ def s5_authentik_logins(es: ElasticPortForward) -> tuple[str, Findings, str]:
         "aggs": {"by_pod": {"terms": {"field": "resource.attributes.k8s.pod.name", "size": 10}}},
     }
 
-    data = es.query(body)
+    # Budget above the measured latency (see S5_LOGIN_QUERY_TIMEOUT_S). A None
+    # is NOT MEASURED — _exec_search's DEGRADED line says whether it was the
+    # client cap (latency) or an unreachable indexer; never "no failed logins".
+    data = es.query(body, timeout=S5_LOGIN_QUERY_TIMEOUT_S)
     if data is None:
-        f.add(WARNING, "Elasticsearch unavailable — skipping Authentik log check")
-        cprint(C.YELLOW, "  🟡 Elasticsearch query failed")
+        f.add(WARNING, "Authentik failed-login query did not complete (timed out or "
+                       "indexer unreachable — see the DEGRADED line) — failed logins "
+                       "NOT MEASURED this run")
+        cprint(C.YELLOW, "  🟡 Authentik failed-login query did not complete — NOT MEASURED")
         return f.worst(), f, f.markdown()
 
     total = data["hits"]["total"]["value"]
@@ -3923,7 +3939,7 @@ def s5_authentik_logins(es: ElasticPortForward) -> tuple[str, Findings, str]:
             "by_namespace": {"terms": {"field": "resource.attributes.k8s.namespace.name", "size": 15}},
         },
     }
-    auth_data = es.query(auth_body)
+    auth_data = es.query(auth_body, timeout=S5_LOGIN_QUERY_TIMEOUT_S)
     if auth_data:
         auth_total = auth_data["hits"]["total"]["value"]
         auth_buckets = auth_data.get("aggregations", {}).get("by_namespace", {}).get("buckets", [])
