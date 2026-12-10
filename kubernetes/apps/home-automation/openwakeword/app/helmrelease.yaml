@@ -40,9 +40,13 @@ spec:
             image:
               repository: rhasspy/wyoming-openwakeword
               tag: 2.1.0
+            # --debug logs each detection with its score, so the confirm
+            # checks can be measured. Threshold and trigger level stay at the
+            # defaults (0.5 / 1) on purpose.
             args:
               - --uri
               - tcp://0.0.0.0:10400
+              - --debug
             probes:
               liveness:
                 enabled: true
