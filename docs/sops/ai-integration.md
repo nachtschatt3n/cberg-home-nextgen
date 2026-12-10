@@ -3,8 +3,8 @@
 > Standard Operating Procedures for AI/ML service integration and management.
 > Reference: `docs/integration.md` for endpoint reference table.
 > Description: Operating and integrating Ollama-based AI endpoints for cluster applications.
-> Version: `2026.11.08`
-> Last Updated: `2026-11-08`
+> Version: `2026.12.10`
+> Last Updated: `2026-12-10`
 > Owner: `Platform`
 
 ---
@@ -425,7 +425,8 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   scripts, homeassistant/config/restart and everything not listed; the kids'
   room cameras are hidden. Household has no messaging tool, so snapshots
   cannot leave the conversation.
-  **Post-restart check (always):** `openclaw/household` answers HTTP 200, the
+  **Post-restart check (always; a pod roll takes about 10 minutes, so wait
+  for Ready first):** `openclaw/household` answers HTTP 200, the
   gateway log `/tmp/openclaw/openclaw-<date>.log` has no "agent database
   remains degraded" and no `AgentDatabaseAdmissionError`, and both
   `oc-voice-stream-v6` and `oc-startup-retry` markers are present.
@@ -465,8 +466,10 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   timer for fifteen minutes." / "Sag: Timer fünfzehn Minuten."). Household
   may still start/read existing HA `timer.*` helpers by name via familyha.
   main/voice-mathias AGENTS.md is now ~37.1K of the 40K `bootstrapMaxChars`.
-  A real device timer from OpenClaw would need the satellite's device_id
-  (custom_conversation `llm_hass_api` client tools; HA lane, not done).
+  (Superseded 2026-12-10: the "device_id / client tools" route is not
+  needed. Home Assistant 2026.12 keeps voice timers in per-satellite
+  `timer_list` entities, which the `ha timer` verb of TIMERS v7.0 uses; see
+  "Reply gate v10.2 + TIMERS v7.0" below.)
   **Listen loop fix: VOICE MODE v5.8 + scrub v5 (2026-11-23):** a TV false
   wake on the TECHO5 Shows ("Scharfe Schere.", "We don't hold it in
   shred.") got the v5.6 FRAGMENTS reply "Hm?" / "Ja?". HA core's
@@ -745,6 +748,58 @@ OpenAI `model` field selects an OpenClaw AGENT (`openclaw` = default,
   (Playwright MCP)" afterwards), revert the commit (seeds + scrub back to
   v8, one pod roll; keep the `workspace-tools.md` change or main grows
   again).
+  **Reply gate v10.2 + TIMERS v7.0 (2026-12-10, commit `fe79f04ac`):** one
+  pod roll; manifests touched: `kubernetes/apps/ai/openclaw/app/
+  helmrelease.yaml` and `skills-configmap.sops.yaml` only.
+  *Restart cost:* old pod gone about 09:05 CET, new pod Ready 09:15:34 CET,
+  so about 10.6 minutes with ALL OpenClaw agents (voice, household,
+  Telegram, crons) down. A pod roll takes about 10 minutes, not 1-2
+  (measured 8.8 to 13.7 minutes over 15 restarts; `Recreate` strategy, init
+  container and plugin/npm installs run before Ready). Plan every "one pod
+  roll" in this section for a ~10-minute voice outage.
+  (1) Reply gate v10.2 (marker `oc-voice-stream-v10`, log tag
+  `[voice-gate] v10.2`): a deterministic filter on the voice reply AFTER the
+  existing scrub. Talk not addressed to the assistant, and clarifying
+  questions that do not narrow a given command, become "Hm."; "stop /
+  nothing / never mind" with nothing named gets at most "Okay."; calls for
+  help always pass; a replaced reply never ends in "?" (so the mic does not
+  reopen). Offline numbers on 472 recorded turns are IN-SAMPLE (tuned on the
+  same turns): 106 of 148 false-wake replies quieted, 0 of 137 real turns
+  turned into "Hm.". The only untuned figure is the earlier frozen v10: 68
+  of 148, 2 of 137. Judge it on live turns, not on these numbers. Rollback:
+  `git revert fe79f04ac` (one more roll, ~10 min).
+  (2) TIMERS v7.0: new `ha timer` verb in `ha.py` for voice-mathias and
+  voice-andrea, and a `timers` tool in `family-mcp.py` for household
+  (added to the `famMcp.familyha` list). It calls HA's `timer_list.*`
+  services (`create_timer`, `cancel_timer`, `get_timers`, `pause_timer`,
+  `unpause_timer`, `add_time`) on the timer list of the satellite that is
+  in state `processing`. None or two satellites in `processing`: it asks
+  which room and never guesses. It refuses when the target satellite is
+  unavailable, prints OK only with a returned timer id, answers "already
+  set" for a duplicate within 10 s on any list, takes lengths in digits
+  only and asks when the length is missing. `timer_list` is NOT in
+  `WRITE_DOMAINS`, so a generic `ha call timer_list.*` stays refused. Voice
+  vs chat is told apart by binding the call to an openai-session of a voice
+  agent (household treats every call as voice). The rule files (three
+  AGENTS.md on the PVC + the three first-boot `workspace-agents*.md` keys)
+  carry the v7.0 TIMERS rule: act only when the person said a length; no OK
+  means never say a timer is set; never a cron job. Verified: one read-only
+  `ha timer status` answered OK after the deploy. NOT yet proven with a
+  spoken request (open item (a) below).
+  (3) Same day, in Home Assistant and on the PVC only (no manifest): the
+  voice base prompt sentence in the custom_conversation entries now says to
+  reply exactly "Hm." to unclear or not-addressed text, and the voice rule
+  files got the v6.1 / v6.2 lines (a question with no clear subject gets
+  "Hm."; stop / nothing / never mind gets "Okay."; "Closed/Opened <room>
+  blinds" is a command). These live in HA config and on the PVC, so a git
+  revert does not undo them.
+  *Open items (2026-12-10):* (a) prove TIMERS v7.0 with one spoken request
+  per voice agent and household, and confirm the timer appears on the
+  satellite that heard it; (b) the init log shows "WARN: plugins install
+  @openclaw/discord@... failed (continuing)" at boot, not investigated;
+  (c) the startup doctor notes that 3 automations failed 3+ runs in a row,
+  not investigated; (d) judge gate v10.2 on live turns (the offline numbers
+  are in-sample).
   **LATENCY-DEBUG (TIME-BOXED, enabled 2026-11-20, REVERT on/after
   2026-11-21):** to explain the ~2.9 s prep gap (tool-catalog -> first model
   request), the ~3.4 s pre-session gap and plugin-reload stalls, the app
@@ -1199,6 +1254,10 @@ Rollback validation:
 
 ## Version History
 
+- `2026.12.10`: OpenClaw voice reply gate v10.2 and `ha timer` / `timers`
+  command (TIMERS v7.0), commit `fe79f04ac`. Corrects the pod-roll duration
+  (about 10 minutes, not 1-2) and supersedes the 2026-11-20 "device_id"
+  timer note. Details in the OpenClaw section; open items listed there.
 - `2026.11.08`: OpenClaw primary is `anthropic/claude-sonnet-5-5` (shared `anthropic-api-key`, plugin `anthropic` enabled, key detected from env, no auth profile), fallbacks `openai/gpt-6.1-terra` then `ollama/gemma4:26b-mlx`; terra, luna and gpt-5.5 stay overlaid + allowlisted for manual `--model` use. Agents on the primary: main, juno-andrea, vita-*, jerry-* (8); `voice` stays on `ollama-native`. Heartbeats and dreaming pin the local model. Details and the 2026.11 runtime rows: `docs/sops/openclaw-config.md`.
 - `2026.11.07`: OpenClaw primary model now `openai/gpt-6.1-terra` (`1cbf86998`).
   Seeded-config guards (web search, memory embeddings, codex plugin strip) are
