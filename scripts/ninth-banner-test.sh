@@ -48,7 +48,7 @@
 # ---
 # Admission (docs/sops/ci-runner.md): the Job is created only once all parallel
 # shard pods first-fit, one at a time, into the schedulable nodes' free CPU
-# AND memory, each node keeping TNB_HEADROOM_CPU (default 2) and TNB_HEADROOM_MEM
+# AND memory, each node keeping TNB_HEADROOM_CPU (default 1) and TNB_HEADROOM_MEM
 # (default 2Gi) free, and the ci-runner ResourceQuota still has room
 # (scripts/ninth-banner-capacity.py decide); until then `queued: need X, free Y
 # (reason)` every TNB_POLL s (60). Queue
@@ -246,7 +246,7 @@ read -r submitter submitter_src <<<"$(python3 "$REPO_ROOT/scripts/ninth-banner-c
     && [ -n "$submitter" ] || { echo "admission: cannot resolve the submitter"; exit 3; }
 # --- admission by per-node CPU+memory fit and quota (+ one sims Job per submitter), BEFORE creating the Job ---
 admit="$REPO_ROOT/scripts/ninth-banner-capacity.py"
-headroom="${TNB_HEADROOM_CPU:-2}"; poll="${TNB_POLL:-60}"; qtimeout="${TNB_QUEUE_TIMEOUT:-14400}"
+headroom="${TNB_HEADROOM_CPU:-1}"; poll="${TNB_POLL:-60}"; qtimeout="${TNB_QUEUE_TIMEOUT:-14400}"
 [[ "$headroom" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "TNB_HEADROOM_CPU must be a number of CPUs"; exit 2; }
 [[ "$poll" =~ ^[1-9][0-9]*$ && "$qtimeout" =~ ^[0-9]+$ ]] || { echo "TNB_POLL / TNB_QUEUE_TIMEOUT must be whole seconds"; exit 2; }
 probe="$(mktemp)"
@@ -679,7 +679,7 @@ grow() {
     while [ "$target" -gt "$cur" ]; do deltas="$deltas $(( target - cur ))"; target=$((target - 1)); done
     [ -n "$deltas" ] || return 0
     rc=0; verdict="$(python3 "$REPO_ROOT/scripts/ninth-banner-capacity.py" decide --req "$grow_req" --par "${deltas# }" \
-        --headroom "${TNB_HEADROOM_CPU:-2}" 2>/dev/null)" || rc=$?
+        --headroom "${TNB_HEADROOM_CPU:-1}" 2>/dev/null)" || rc=$?
     if [ "$rc" -eq 10 ]; then grow_note=""; return 0; fi
     [ "$rc" -eq 0 ] || { grow_skip "cannot read node capacity / quota (rc=$rc)"; return 0; }
     read -r _ delta _ _ <<<"$verdict"
