@@ -37,7 +37,7 @@ spec:
             nameOverride: iobroker
             image:
               repository: buanet/iobroker
-              tag: v12.0.0@sha256:723297a54558ade6f7f9397af0299c65a5b9d15ae2522988a5147ec6a6654d58
+              tag: v12.0.0@sha256:38ac720b415f9902b0e08759a5588433f3f080f9306dd5b2b03f4b4d0b75a775
               #tag: v10.0.0
               pullPolicy: IfNotPresent
 
