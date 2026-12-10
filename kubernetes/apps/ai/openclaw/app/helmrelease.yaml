@@ -602,6 +602,33 @@ spec:
                 #    question remains, the reply ends at the last question so the mic
                 #    reopens for the answer. Unchanged answers stay byte-identical.
                 #    Offline 37/37 (11 leak incl. both incidents, 26 legit).
+                #    v10 (2026-12-10, operator-approved; gate version v10.2): (j) REPLY GATE
+                #    after the scrub, for HA voice turns only (system prompt has "VOICE MODE").
+                #    Deterministic, no model call. Inputs: current STT text (after "[Current message -
+                #    respond to this]"), the reply, HA pasted-history flag, tool-ran-this-turn flag.
+                #    Order: help/emergency words in the message -> pass; a tool ran -> pass; reply
+                #    already "Hm." -> pass; "Say: ..." fallback -> pass; bare stop / nothing / never
+                #    mind / be quiet -> "Okay." (a reply of <= 2 words passes as is); STT junk (no
+                #    letters, Whisper credits) -> "Hm."; bare filler with no history -> "Hm."; a reply
+                #    that is ONLY clarification / questions / commentary, or that OPENS with "not
+                #    understood / sounds like / no context", or carries the dry-run phrases plus a
+                #    question -> "Hm." UNLESS the message holds a command word and the reply narrows it
+                #    ("Which light?", "how long?", "X or Y?"). A replaced reply is "Hm." or "Okay.",
+                #    never ends in "?" (no follow-up mic). Logs one line per gated message
+                #    "[voice-gate] v10.2 <rule> act=<pass|quiet|ack> hist= tool= replyChars=" (no text).
+                #    v10.2 = v10.1 + command words match "<word>timer" (German compounds), so "How long
+                #    should the timer run?" after a bare compound timer request still passes.
+                #    Offline (no model calls, 472 voice turns 12-01..12-09, IN-SAMPLE: v10.1 was tuned
+                #    on them): false-wake replies quieted 106/148, real turns quieted 0/137 (+1 long
+                #    reply to "no, no, no" -> "Okay."); the blind pre-fix v10 scored 68/148 and 2/137.
+                #    Must-pass set (timer replies, "Okay." to stop/nothing/never mind, help calls,
+                #    narrowing questions) 163/163.
+                #    Revert v10 only: git revert of the v10 commit (MARK back to v9, revert regex back
+                #    to v[2345678], ocReplyGate/ocGateInputs and the replyGate/gateIn/gate GATE lines
+                #    and `try { gate(); }` gone), pod roll. npm reinstall restores pristine dist files
+                #    on every boot, so no patched line survives a roll; the v[2-9] revert regex only
+                #    matters if one did: a v2-v9 line is reverted to upstream, a v10 line counts as
+                #    already patched (MARK).
                 # Tradeoffs accepted for voice: no filler, each answer message arrives
                 # in one burst at its end; a refused reply is discarded as upstream.
                 # The object stays truthy, so the "ended before message_stop" check
@@ -618,7 +645,7 @@ spec:
                 const fs = require('fs'), path = require('path'), cp = require('child_process');
                 const dir = process.argv[2];
                 const NEEDLE = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? createDeferredEventBuffer(stream) : void 0;';
-                const MARK = '/*oc-voice-stream-v9*/';
+                const MARK = '/*oc-voice-stream-v10*/';
                 // v5 narration scrub + short-question tail guard: a real function, embedded via
                 // toString() (no escaping), so it must stay self-contained.
                 function ocScrubNarration(s0) {
@@ -726,24 +753,125 @@ spec:
                   const lu = lang(u), lr = lang(r);
                   if (lu && lr && lu !== lr) console.warn('[voice-lang] mismatch user=' + lu + ' reply=' + lr + ' words=' + u.split(/\s+/).length);
                 }
+                // v10 (2026-12-10): reply gate v10.2. Deterministic; inputs = current STT text, the reply,
+                // pasted-history flag, tool-ran flag. Replaces non-answers to room talk with "Hm.", a bare
+                // stop/nothing with "Okay."; help/emergency, tool turns and narrowing questions always pass.
+                // Self-contained (embedded via toString()); the offline scorer runs this same function.
+                function ocReplyGate(cur, reply, hasHist, toolUsed) {
+                  const QUIET = 'Hm.';
+                  const ACK = 'Okay.';
+                  const c = String(cur || '').replace(/\s+/g, ' ').trim();
+                  const r = String(reply || '').trim();
+                  const lc = c.toLowerCase();
+                  const res = (act, rule) => ({ act, text: act === 'quiet' ? QUIET : act === 'ack' ? ACK : reply, rule });
+                  // G1 help / emergency in the current message: always pass, whatever the reply.
+                  const HELP = /\b(hilfe|helft|help|notruf|notfall|emergency|sos|feuer|fire|brennt|polizei|police|krankenwagen|ambulance|rettungswagen|gestürzt|hingefallen|i fell|i've fallen|verletzt|injured|blutet|bleeding|einbrecher|einbruch|burglar|intruder|can't breathe|kann nicht atmen)\b/i;
+                  if (HELP.test(c)) return res('pass', 'G1-help');
+                  // G2 a tool ran in this turn (a command was executed / a lookup was made): pass.
+                  if (toolUsed) return res('pass', 'G2-tool');
+                  // G3 empty reply or already quiet: nothing to do.
+                  if (!r || /^(hm+|mhm|hmm)\.?$/i.test(r)) return res('pass', 'G3-already-quiet');
+                  // v10.1: a v6 "Say: ..." fallback phrase is a scripted narrowing step (timer, queue): pass.
+                  if (/^(say|sag):/i.test(r)) return res('pass', 'G3b-say-phrase');
+                  // G4 stop / nothing / never mind / be quiet with nothing named: at most "Okay."
+                  const STOPW = '(stop|stopp|halt|stopp das|hör auf|hoer auf|aufhören|sei (still|ruhig|leise)|seid (still|ruhig|leise)|ruhe|be quiet|quiet|shut up|silence|nothing|nichts|nix|never ?mind|forget it|vergiss es|schon gut|egal|passt schon|cancel|abbrechen|abbruch|no|nein|nee|okay stop|ok stop|that\'s all|das war\'s|das wars|enough|genug|leave it|lass (es|gut sein))';
+                  const STOP = new RegExp('^(?:(?:computer|jarvis|hey jarvis|okay|ok|oh|ah|na|ja|yes|no|nein)[,.!\\s]+)*' + STOPW +
+                    '(?:[,.!\\s]+(?:' + STOPW + '|please|bitte|thanks|thank you|danke|computer|jarvis|now|jetzt|mal|doch|already|schon|again|wieder))*[.!\\s]*$', 'i');
+                  if (STOP.test(lc)) {
+                    const short = r.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length <= 2 && !/[?;;？；]\s*$/.test(r);
+                    return short ? res('pass', 'G4-stop-short') : res('ack', 'G4-stop');
+                  }
+                  // G5 speech-to-text junk in the current message: no letters, or a known Whisper hallucination.
+                  const JUNK = /^(?:[^\p{L}]*|(?:untertitel\b.*|.*\buntertitelung\b.*|.*\bamara\.org\b.*|(?:thanks|thank you) for watching.*|vielen dank (fürs|für's|für das) zuschauen.*|bis zum nächsten mal.*|sous-titr.*|copyright.*|\[.*\]|\(.*\)|you\.?))$/iu;
+                  if (JUNK.test(lc)) return res('quiet', 'G5-stt-junk');
+                  // G6 bare filler with no HA history: nothing to answer.
+                  const FILLER = /^(?:(?:hm+|mhm|ähm|äh|uh|um|oh|ah|ja|yes|yeah|yep|nö|okay|ok|gut|good|fine|alright|all right|danke|thanks|thank you|bitte|hallo|hello|hi|hey|computer|jarvis|hey jarvis)[,.!\s]*){1,3}$/i;
+                  if (!hasHist && FILLER.test(lc)) return res('quiet', 'G6-filler-no-history');
+                  // Reply analysis.
+                  const sents = (r.match(/[^.!?\n]+(?:[.!?]+["'”“)]*|\n+|$)\s*/g) || [r]).map((x) => x.trim()).filter(Boolean);
+                  // clarification / "not understood" / "not for me" / commentary on the utterance
+                  const CLAR = /(\b(i'?m not (quite |entirely |completely )?sure (what|which|who|whom|whether|if|how|where|why)|not sure what (you|that|this|it)|i (didn'?t|did not|couldn'?t|could not) (quite )?(catch|understand|hear|get|follow|make out)|i can'?t (quite )?(tell|make out|make sense)|can'?t make sense|(could|can|would) you (please )?(repeat|say|tell|clarify|rephrase|explain|give|share|let me know|elaborate|be more specific|specify)|what (do|did) you mean|what did you (want|need|say)|what would you like|what can i (do|help)|how can i help|can i help|anything (else )?i can (help|do)|is there (something|anything)|did you mean|do you mean|meant (for|to) (me|someone)|(directed|addressed|talking) (at|to) me|not (a |an )?(question|request|command) (for|to) me|no (actual |clear |real )?(question|request|command)|(sounds|looks|seems|reads) like (a |an |you('re| are)|someone|people|part of|the tv|a tv|background|conversation|something|it|that|this)|that sounds like|it sounds like|it seems (like )?(you|someone|that)|(background|side) (conversation|chat|talk)|cut off|got cut|garbled|fragment|incomplete|unclear|(let me know|tell me) (if|what|when|how|whether)|just (say|ask|let me know)|i'?m here (if|when|whenever|to help)|if you (need|want) (me|anything|something|help)|happy to help|was meinst du|was meint ihr|meinst du|was (möchtest|willst|brauchst) du|was kann ich (für dich |für euch )?tun|wie kann ich (dir |euch |ihnen )?helfen|womit kann ich|kann ich (dir |euch )?(bei etwas |irgendwie |damit )?helfen|kannst du (das |es )?(bitte |noch ?mal |nochmal |genauer |konkreter )*(sagen|wiederholen|erklären|präzisieren)|könntest du|magst du|sag (mir )?(einfach |gern |gerne )?bescheid|frag einfach|ich bin (da|hier)|(nicht|nicht ganz|nicht genau) (verstanden|mitbekommen|sicher)|ich verstehe (dich |das |es |leider |ich )*nicht|habe ich nicht (ganz |genau )?(verstanden|mitbekommen)|hab ich nicht (ganz |genau )?(verstanden|mitbekommen)|klingt (nach|so|wie|als)|das klingt|scheint (so|als|mir|ein|eine)|abgeschnitten|unvollständig|unklar|(nicht |nicht direkt )?an mich gerichtet|keine (klare |eigentliche )?(frage|anfrage|bitte|anweisung)|worauf (bezieh|du dich)|worum geht|(i )?don'?t have (enough )?(context|information|anything)|i (can'?t|cannot|am not able to|'m not able to) (make sense|tell|understand|act on)|no (earlier |previous |prior )?context|(reads|read) like|nothing (to act on|for me)|what (should|shall|can) i do|what do you need|what('s| is) on your mind|(ich )?(sehe|habe) (hier |gerade |aktuell |leider )*(keinen|keine) (vorherigen |weiteren )?(kontext|zusammenhang|offene|information)|nicht (ganz |richtig |genau )?(verstehen|verstanden|einordnen|zuordnen)|kann (damit|mit dem \w+|mit \w+) (leider )?nichts anfangen|was soll ich (für dich |für euch )?(tun|machen)|was (genau )?(möchtest|willst) du (damit|wissen|machen|tun)|ich (brauche|bräuchte) (dafür |noch )?(etwas )?mehr (information|infos|kontext)|bricht (mitten )?ab|nicht verständlich|wirkt (abgeschnitten|unvollständig|wie))\b)/i;
+                  const FILL = /^(okay|ok|alright|all right|sure|got it|hm+|mhm|oh|ah|alles klar|gut|klar|ja|yes|no worries|kein problem|sorry|entschuldigung|tut mir leid|hallo|hello|hi|hey|guten (morgen|tag|abend)|good (morning|afternoon|evening))[.!,]*$/i;
+                  const isQ = (s) => /[?;;？；]["'”)]*$/.test(s);
+                  const nonInfo = (s) => isQ(s) || CLAR.test(s) || FILL.test(s);
+                  const anyClar = sents.some((s) => CLAR.test(s));
+                  const anyQ = sents.some(isQ);
+                  const allNonInfo = sents.every(nonInfo);
+                  // Narrowing exemption: the current message carries a command and the reply narrows it
+                  // ("Which light?", "Living room or kitchen?", "Welches Rollo?").
+                  const CMD = /\b(turn|switch|schalt\w*|mach\w*|put|set|stell\w*|open|close|öffne\w*|schließ\w*|schliess\w*|play|spiel\w*|start\w*|pause|resume|dim\w*|lauter|leiser|volume|louder|quieter|light|lights|licht\w*|lamp\w*|rollo\w*|blind\w*|shade\w*|jalousie\w*|rolllade\w*|\w*timer|wecker|alarm|music|musik|radio|heiz\w*|heat\w*|temperatur\w*|tv|fernseh\w*|add|füg\w*|hinzu\w*|list|liste|einkauf\w*|shopping|remind\w*|erinner\w*|show|zeig\w*|lock|unlock|sperr\w*|door|tür|vacuum|staubsauger|fan|lüfter|on|off|an|aus|auf|zu)\b/i;
+                  const NARROW = /\b(which|welche[nrsm]?|what|was für (ein|eine|einen)?)\s+(\w+\s+)?(light|lights|lamp|lamps|room|area|blind|blinds|shade|shades|cover|timer|speaker|player|device|song|track|playlist|station|list|one|ones|item|time|duration|temperature|licht|lichter|lampe|lampen|raum|zimmer|bereich|rollo|rollos|jalousie|rollladen|timer|lautsprecher|gerät|lied|song|playlist|sender|liste|uhrzeit|dauer|temperatur)\b|\b(how long|how many|for how|wie lange?|wie viele?|für wie)\b|\b\w+ or (the )?\w+( \w+)?\?|\b\w+ oder (die |der |das |im |in der )?\w+( \w+)?\?/i;
+                  const narrows = CMD.test(c) && anyQ && NARROW.test(r);
+                  // G7 the reply is only clarification / questions / commentary (no information) -> quiet,
+                  //    unless it narrows a given command.
+                  if (allNonInfo && (anyClar || anyQ) && !narrows) return res('quiet', 'G7-only-clarify');
+                  // G8 the reply OPENS with "not understood / not for me / commentary on the talk" -> quiet,
+                  //    unless it narrows a given command.
+                  if (CLAR.test(sents[0]) && !FILL.test(sents[0]) && !isQ(sents[0]) && !narrows &&
+                      /\b(not sure|didn'?t|did not|couldn'?t|could not|can'?t (tell|make)|don'?t have (enough )?(context|information)|no (earlier |previous |prior )?context|reads like|not able to make sense|keinen (vorherigen |weiteren )?(kontext|zusammenhang)|keine offene|nicht (ganz |richtig |genau )?(verstehen|einordnen)|nichts anfangen|mehr (information|infos|kontext)|bricht|nicht verständlich|wirkt|sounds like|seems like|looks like|it seems|cut off|garbled|fragment|incomplete|unclear|directed|addressed|meant for|no (actual |clear |real )?(question|request|command)|nicht (ganz |genau )?(verstanden|mitbekommen|sicher)|verstehe|klingt|scheint|abgeschnitten|unvollständig|unklar|an mich gerichtet|keine (klare |eigentliche )?(frage|anfrage))\b/i.test(sents[0]))
+                    return res('quiet', 'G8-opens-not-understood');
+                  // G8b v10.1: the 12-09 dry-run phrase list (CL, written on 12-01..12-09 replies) anywhere in a reply
+                  //      that also asks something (contains "?"), unless it narrows a given command.
+                  const CL0 = /(could you|can you (tell|say|repeat)|would you like|do you want|did you mean|what would you like|what do you mean|tell me (more|what|the rest|a bit)|say (it|that) again|i'?m not sure (what|which|who)|i can'?t tell|i don'?t (have|see|know) (any|enough|the|a )|cut off|didn'?t catch|not (clear|sure)|unclear|garbled|fragment|no (actual |clear )?request|kannst du|könntest du|was meinst du|ich verstehe .{0,30}nicht|nicht (ganz )?verstanden|abgeschnitten|magst du|womit kann ich|wie kann ich (dir|ihnen) helfen|was kann ich für dich tun|what can i help|how can i help|is there something|what'?s up|ich bin da|i'?m here)/i;
+                  if (CL0.test(r) && /[?？]/.test(r) && !narrows) return res('quiet', 'G8b-dryrun-phrase-and-question');
+                  return res('pass', 'G9-pass');
+                }
+                function ocGateInputs(ctx) {
+                  // v10: inputs for ocReplyGate from the provider context: the CURRENT HA message (after
+                  // "[Current message - respond to this]"), whether HA pasted history, whether a tool ran in
+                  // this turn. Only HA voice requests (system prompt with "VOICE MODE"); null = do not gate.
+                  if (ctx && typeof ctx.systemPrompt === 'string' && !/VOICE MODE/.test(ctx.systemPrompt)) return null;
+                  const msgs = (ctx && Array.isArray(ctx.messages)) ? ctx.messages : [];
+                  let ui = -1, u = '';
+                  for (let i = msgs.length - 1; i >= 0 && ui < 0; i--) {
+                    const m = msgs[i];
+                    if (!m || m.role !== 'user') continue;
+                    const parts = typeof m.content === 'string' ? [m.content] : (Array.isArray(m.content)
+                      ? m.content.filter((x) => x && x.type === 'text').map((x) => String(x.text || '')) : []);
+                    const t = parts.filter((x) => !/## Temporal Context|^\s*Active exec sessions:/.test(x)).join('\n').trim();
+                    if (t) { ui = i; u = t; }
+                  }
+                  if (ui < 0) return null;
+                  const k = u.lastIndexOf('[Current message - respond to this]');
+                  const hasHist = u.indexOf('[Chat messages since your last reply') >= 0;
+                  const cur = k >= 0 ? u.slice(k + 36).replace(/^\s*User:\s*/, '') : u;
+                  let toolUsed = false;
+                  for (let i = ui + 1; i < msgs.length; i++) {
+                    const m = msgs[i];
+                    if (!m) continue;
+                    if (m.role === 'toolResult' || m.role === 'tool') toolUsed = true;
+                    if (m.role === 'assistant' && Array.isArray(m.content) &&
+                      m.content.some((x) => x && /^(toolCall|tool_use|toolUse)$/.test(String(x.type)))) toolUsed = true;
+                  }
+                  return { cur, hasHist, toolUsed };
+                }
                 const GATE = '((sink, out, ctx) => { const scrubText = ' + ocScrubNarration.toString() + '; ' +
                   'const langWarn = ' + ocLangWarn.toString() + '; ' +
+                  'const replyGate = ' + ocReplyGate.toString() + '; ' +
+                  'const gateIn = ' + ocGateInputs.toString() + '; ' +
                   'let held = [], tool = false; ' +
                   'const isText = (e) => String((e && e.type) || "").startsWith("text_"); ' +
                   'const blank = () => { for (const b of (out && out.content) || []) if (b && b.type === "text") b.text = ""; }; ' +
-                  'const scrub = () => { const ch = new Map(); ((out && out.content) || []).forEach((b, i) => { ' +
-                  'if (b && b.type === "text" && typeof b.text === "string") { const n = scrubText(b.text); ' +
+                  'const rewrite = (fn) => { const ch = new Map(); ((out && out.content) || []).forEach((b, i) => { ' +
+                  'if (b && b.type === "text" && typeof b.text === "string") { const n = fn(b.text, i); ' +
                   'if (n !== b.text) { b.text = n; ch.set(i, n); } } }); if (!ch.size) return; const done = new Set(); ' +
                   'held = held.filter((e) => { if (!e || !ch.has(e.contentIndex)) return true; const t = String(e.type || ""); ' +
                   'if (t === "text_delta") { if (done.has(e.contentIndex)) return false; done.add(e.contentIndex); ' +
                   'e.delta = ch.get(e.contentIndex); return true; } if (t === "text_end") e.content = ch.get(e.contentIndex); ' +
                   'return true; }); }; ' +
+                  'const scrub = () => rewrite(scrubText); ' +
+                  'const gate = () => { const inp = gateIn(ctx); if (!inp) return; const blocks = ((out && out.content) || []); ' +
+                  'const reply = blocks.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join(""); ' +
+                  'const g = replyGate(inp.cur, reply, inp.hasHist, inp.toolUsed); ' +
+                  'console.warn("[voice-gate] v10.2 " + g.rule + " act=" + g.act + " hist=" + (inp.hasHist ? 1 : 0) + " tool=" + (inp.toolUsed ? 1 : 0) + " replyChars=" + reply.length); ' +
+                  'if (g.act === "pass") return; let first = -1; blocks.forEach((b, i) => { if (first < 0 && b && b.type === "text" && typeof b.text === "string" && b.text.trim()) first = i; }); ' +
+                  'if (first < 0) return; rewrite((t, i) => (i === first ? g.text : "")); }; ' +
                   'return { push(e) { const t = String((e && e.type) || ""); ' +
                   'if (tool) { if (!isText(e)) sink.push(e); return; } ' +
                   'if (t.startsWith("toolcall_")) { tool = true; blank(); ' +
                   'for (const x of held) if (!isText(x)) sink.push(x); held = []; sink.push(e); return; } ' +
                   'if (held.length || isText(e)) { held.push(e); return; } sink.push(e); }, ' +
-                  'flush() { if (tool) blank(); else { try { scrub(); } catch (_) {} try { langWarn(ctx, out); } catch (_) {} } for (const x of held) sink.push(x); held = []; }, ' +
+                  'flush() { if (tool) blank(); else { try { scrub(); } catch (_) {} try { gate(); } catch (_) {} try { langWarn(ctx, out); } catch (_) {} } for (const x of held) sink.push(x); held = []; }, ' +
                   'discard() { held = []; } }; })(stream, output, typeof context !== "undefined" ? context : null)';
                 const REPL = 'const refusalBuffer = usesClaudeStreamingRefusalContract(model) ? (' + MARK +
                   '(String(model.provider || "").toLowerCase() === "anthropic-voice" && ' +
@@ -760,7 +888,7 @@ spec:
                     // npm normally restores pristine files each boot; if a v2/v3-patched line
                     // survived, revert it to the upstream line first so v5 can apply (v3+
                     // embeds a multi-line function, hence [\s\S] instead of [^\n]).
-                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[2345678]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
+                    const src = orig.replace(/const refusalBuffer = usesClaudeStreamingRefusalContract\(model\) \? \(\/\*oc-voice-stream-v[2-9]\*\/[\s\S]*?: createDeferredEventBuffer\(stream\)\) : void 0;/g, NEEDLE);
                     if (!src.includes(NEEDLE)) continue;
                     // the gate closes over `output`: require its declaration right before the target
                     const at = src.indexOf(NEEDLE);
@@ -2170,7 +2298,8 @@ spec:
                     // reusing the existing HA token (owner/admin) behind allow-lists that are
                     // enforced inside family-mcp (FamilyHA), not in the prompt.
                     // weather (2026-11-20): read-only current + daily forecast for household voice.
-                    familyha: ['list_entities', 'get_state', 'control', 'list_items', 'camera_snapshot', 'calendar_events', 'weather'],
+                    // timers (v6.0): voice timers on the Show's HA timer list (timer_list.*), fixed verbs.
+                    familyha: ['list_entities', 'get_state', 'control', 'list_items', 'camera_snapshot', 'calendar_events', 'weather', 'timers'],
                   };
                   // FAMILY-MCP HTTP (2026-12-04, operator-approved voice-latency item 1): HA voice
                   // opens a new household session per request, and each session spawned all four
