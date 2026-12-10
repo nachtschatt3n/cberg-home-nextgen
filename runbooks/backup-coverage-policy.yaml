@@ -15,11 +15,13 @@ longhorn:
   # volumes are not snapshotted nightly, so they get a longer leash.
   max_age_hours_attached: 26
   max_age_hours_detached: 192
-  # Volumes excluded from Longhorn backup on purpose. Currently none: even the
-  # Prometheus and Elasticsearch data volumes are in the default recurring
-  # group. Add { volume: <name>, reason: <why> } here only after removing the
-  # volume from the recurring group in git.
-  excluded: []
+  # Volumes excluded from Longhorn backup on purpose. Even the Prometheus and
+  # Elasticsearch data volumes are in the default recurring group. Add
+  # { volume: <name>, reason: <why> } here only after removing the volume from
+  # the recurring group in git.
+  excluded:
+    - volume: voice-support-data
+      reason: Kept wake word audio of the household plus a re-downloadable model cache; recordings must not leave the house and the Longhorn backup store goes off-site. Volume names only the trim and snapshot-cleanup jobs (voice-support/volume/volume.yaml)
 
 cifs:
   # Cluster SMB PersistentVolumes whose data path is NOT (fully) in the

@@ -1,0 +1,35 @@
+---
+# Longhorn Volume for the voice-support app's /data: its model cache and, once
+# "Keep wake word audio" is switched on in the app's page, up to 500 wake word
+# recordings (the app's own cap) plus the switch itself (settings.json).
+#
+# NOT BACKED UP, on purpose: the recordings are household audio and must not
+# leave the house, and the Longhorn backup store is uploaded off-site nightly
+# (docs/sops/backup.md). Naming two recurring jobs explicitly keeps Longhorn
+# from adding the `recurring-job-group.longhorn.io/default` label, and only that
+# group runs daily-backup-all-volumes. Trim and snapshot cleanup still run.
+# Listed in runbooks/backup-coverage-policy.yaml (longhorn.excluded).
+#
+# Owned by its OWN Flux Kustomization (voice-support-volume, ks.yaml) WITHOUT a
+# targetNamespace: the app Kustomization's targetNamespace would rewrite
+# `namespace: storage` and create a broken duplicate Longhorn ignores.
+# prune is disabled so removing this file from git can never delete the data.
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: voice-support-data
+  namespace: storage
+  labels:
+    recurring-job.longhorn.io/global-filesystem-trim: enabled
+    recurring-job.longhorn.io/global-snapshot-cleanup: enabled
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  size: "2147483648"  # 2Gi in bytes
+  numberOfReplicas: 2
+  staleReplicaTimeout: 30
+  dataEngine: v1
+  accessMode: rwo
+  frontend: blockdev
+  migratable: false
+  encrypted: false

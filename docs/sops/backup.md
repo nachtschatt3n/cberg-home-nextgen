@@ -402,6 +402,14 @@ The media share is not mounted whole: `backup-src-6..9` are four read-only PVs
 whose SMB source is a SUBPATH of that share (one per included tree), so the
 excluded trees are not even visible to the job. Their share paths live in
 `offsite-backup-sources` as `OFFSITE_SRC_6..9`; no PV uses subdir `/`.
+
+Longhorn volumes are all in the nightly backup (and therefore off-site) except
+`voice-support-data` (operator decision 2026-12-10): it holds recordings of the
+household that must stay in the house, so its Volume CR names only the trim and
+snapshot-cleanup jobs and never joins the `default` group that
+`daily-backup-all-volumes` runs on. Listed in
+`runbooks/backup-coverage-policy.yaml` (`longhorn.excluded`).
+
 `backup-src-10` (added 2026-12-02, operator decision) is the same pattern for a
 subpath of the documents share: the Ninth Banner game data share (about 66 GB:
 media and art that must be backed up, plus CI output directories). The WHOLE

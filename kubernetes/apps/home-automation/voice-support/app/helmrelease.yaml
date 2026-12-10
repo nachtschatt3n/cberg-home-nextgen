@@ -43,10 +43,29 @@ spec:
               tag: 0.3.1
             # Outside the Supervisor the model dir defaults to a path INSIDE the
             # image, so --models-dir is what makes the volume matter.
+            #
+            # --ui-port serves the app's page (listen to / tag the wake word
+            # audio it keeps). The page has NO login of its own and plays
+            # household audio, so it gets NO Service port, NO HTTPRoute and no
+            # LoadBalancer. --ui-trusted-proxy 127.0.0.1 refuses every client
+            # except the pod's own loopback, which is where `kubectl
+            # port-forward` connects from; any other pod reaching the pod IP
+            # gets 403. Open it from a trusted machine on the house network:
+            #   kubectl -n home-automation port-forward deploy/voice-support 8099:8099
+            #   then browse http://localhost:8099/
+            # "Keep wake word audio" is a switch ON THAT PAGE (no flag); it is
+            # saved in /data/wake_debug/settings.json and the app keeps the
+            # newest 500 recordings (a fixed cap, no time limit).
             args:
               - --no-mdns
               - --models-dir
               - /data/models
+              - --data-dir
+              - /data
+              - --ui-port
+              - "8099"
+              - --ui-trusted-proxy
+              - 127.0.0.1
             probes:
               liveness:
                 enabled: true
@@ -97,9 +116,10 @@ spec:
             port: 10900
     persistence:
       data:
-        # The model re-downloads in seconds; until it is back the app verifies
-        # with Kaldi alone. No PVC needed.
-        type: emptyDir
-        sizeLimit: 512Mi
+        # Model cache plus the kept wake word audio and its on/off switch, so
+        # they survive restarts. Static Longhorn volume that is deliberately
+        # NOT in any backup (household audio stays in the house):
+        # ../volume/volume.yaml.
+        existingClaim: voice-support-data
         globalMounts:
           - path: /data
