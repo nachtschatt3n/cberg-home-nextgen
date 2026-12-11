@@ -34,15 +34,21 @@ BASE["version"] = hag.SNAPSHOT_VERSION
 
 class FakeHA(hag.HA):
     """Serves successive states; a reload flips an entry to loaded when `reload_fixes`."""
-    def __init__(self, states, reload_fixes=False, fail_reads=0):
+    def __init__(self, states, reload_fixes=False, fail_reads=0, core=("RUNNING",)):
         self.states = states; self.i = 0; self.reload_fixes = reload_fixes
         self.reloads = []; self.fail_reads = fail_reads; self._token = SECRET; self.url = "http://x"
+        self.core = list(core); self.ci = 0
     def cur(self):
         return self.states[min(self.i, len(self.states) - 1)]
     def get(self, path):
         if self.fail_reads > 0:
             self.fail_reads -= 1
             raise hag.GateError("HA GET unreachable (URLError)")
+        if path == "/api/config":
+            cs = self.core[min(self.ci, len(self.core) - 1)]; self.ci += 1
+            if cs != "RUNNING":
+                self.i += 1   # bootstrapping: the entry view moves on underneath
+            return {"state": cs}
         st = self.cur(); self.i += 1
         return [{"entry_id": k, "domain": v["domain"], "title": v["title"], "state": v["state"], "disabled_by": None}
                 for k, v in st["entries"].items()]
@@ -58,7 +64,7 @@ class FakeHA(hag.HA):
 
 def run(now_states, **kw):
     ha = FakeHA([copy.deepcopy(s) for s in now_states], reload_fixes=kw.pop("reload_fixes", False),
-                fail_reads=kw.pop("fail_reads", 0))
+                fail_reads=kw.pop("fail_reads", 0), core=kw.pop("core", ("RUNNING",)))
     t = [0.0]
     def clock(): return t[0]
     def sleep(s): t[0] += max(s, 1)
@@ -113,6 +119,33 @@ pending = copy.deepcopy(BASE); pending["entries"]["e1"]["state"] = "setup_in_pro
 good = copy.deepcopy(BASE)
 rc, rep, _ = run([pending, good], reload=False, **kw)
 check("a transient state that settles inside the window => PASS", rc == 0, rep)
+
+# bootstrap race (2026-12-11): entries read while HA was still starting were
+# reloaded mid-setup and stuck failed_unload. Nothing may be judged or reloaded
+# before /api/config says RUNNING.
+booting = copy.deepcopy(BASE)
+booting["entries"]["e1"]["state"] = "not_loaded"; booting["entries"]["e2"]["state"] = "setup_in_progress"
+rc, rep, ha = run([booting, booting, BASE], reload=True, core=("NOT_RUNNING", "NOT_RUNNING", "RUNNING"), **kw)
+check("entries still bootstrapping (core NOT_RUNNING) are never reloaded; PASS once RUNNING",
+      rc == 0 and ha.reloads == [], (rc, rep, ha.reloads))
+rc, rep, ha = run([BASE], reload=True, core=("NOT_RUNNING",), **kw)
+check("core never reaches RUNNING => exit 2 (precondition), NOT pass, no reloads",
+      rc == 2 and ha.reloads == [], (rc, rep, ha.reloads))
+rc, rep, ha = run([pending], reload=True, **kw)
+check("an entry stuck setup_in_progress after RUNNING => FAIL but is never reloaded",
+      rc == 1 and ha.reloads == [], (rc, rep, ha.reloads))
+fu = copy.deepcopy(BASE); fu["entries"]["e1"]["state"] = "failed_unload"
+rc, rep, ha = run([fu], reload=True, **kw)
+check("failed_unload => FAIL, and no pointless reload", rc == 1 and ha.reloads == [], (rc, ha.reloads))
+
+# BLE trackers a fresh start has not heard yet
+blegone = copy.deepcopy(BASE); blegone["domains"]["bluetooth"]["e"] = []
+rc, rep, _ = run([blegone], **kw)
+check("BLE tracker not re-created yet (entry loaded) is tolerated", rc == 0 and rep["tolerated_count"] >= 2, rep)
+blegone2 = copy.deepcopy(blegone); blegone2["entries"]["e2"]["state"] = "setup_error"
+rc, rep, _ = run([blegone2], reload=False, **kw)
+check("...but a BLE entity gone while its entry FAILED is a regression",
+      rc == 1 and any(r[0] == "entity-gone" and r[1] == "bluetooth" for r in rep["regressions"]), rep)
 
 # empty denominators
 empty = state({}, {}); empty["version"] = hag.SNAPSHOT_VERSION

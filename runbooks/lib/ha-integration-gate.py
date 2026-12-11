@@ -26,9 +26,14 @@ TOLERATED (reported, never failing):
     dead devices): they are in the snapshot's unavailable set, so they never
     count as new;
   * entities of BLE tracker integrations (policy BLE_DOMAINS) that are
-    unavailable but whose config entry is `loaded`: trackers legitimately wait
-    for the next advert after a restart;
+    unavailable OR not yet re-created but whose config entry is `loaded`:
+    trackers legitimately wait for the next advert after a restart (ibeacon
+    creates its entities only on the first advert);
   * entities that are new now.
+NOTHING IS JUDGED BEFORE HA IS UP: until /api/config reports state RUNNING,
+entries sit in not_loaded / setup_in_progress during bootstrap, so compare
+keeps polling without evaluating or reloading. A reload goes only to an entry in
+RELOADABLE_STATES, never to one still `setup_in_progress`.
 
 FAIL CLOSED: no credentials, unreachable API, a snapshot with zero config
 entries or zero entities (an empty denominator proves nothing), a live read with
@@ -58,6 +63,12 @@ BLE_DOMAINS = {"bluetooth", "ibeacon", "private_ble_device", "bluetooth_le_track
                "ble_monitor", "bermuda"}
 BAD_ENTRY_STATES = {"setup_error", "setup_retry", "migration_error", "failed_unload",
                     "not_loaded"}
+# Only these are worth ONE reload. `setup_in_progress` is HA still working on it:
+# a reload POSTed into an in-flight setup unloads a half-built entry and leaves
+# it `failed_unload`, which only a core restart clears (2026-12-11: 203 entries
+# reloaded during bootstrap, 4 stuck failed_unload). `failed_unload` and
+# `migration_error` cannot be fixed by a reload at all.
+RELOADABLE_STATES = {"setup_error", "setup_retry", "not_loaded"}
 
 
 class GateError(Exception):
@@ -137,6 +148,17 @@ def read_state(ha: HA):
     return {"entries": ent, "domains": dom}
 
 
+def core_state(ha: HA) -> str:
+    """HA core run state from /api/config ('RUNNING' once bootstrap is done).
+    Before RUNNING, entries legitimately sit in not_loaded / setup_in_progress,
+    so nothing read then may be judged or reloaded."""
+    cfg = ha.get("/api/config")
+    st = cfg.get("state") if isinstance(cfg, dict) else None
+    if not st:
+        raise GateError("/api/config reply carries no core state")
+    return st
+
+
 def snapshot(ha: HA):
     st = read_state(ha)
     n_ent = sum(len(v["e"]) for v in st["domains"].values())
@@ -166,7 +188,13 @@ def compare_states(before: dict, now: dict):
         was_ok = set(b["e"]) - was_bad
         now_all, now_bad = set(n["e"]), set(n["u"])
         for ent in sorted(was_ok - now_all):
-            reg.append(("entity-gone", dom, ent, "available before, no longer exists (feature loss)"))
+            if dom in BLE_DOMAINS and dom in now_loaded_domains:
+                # iBeacon-class trackers are created on the first advert after a
+                # start: a long-running pod knows dozens (rotating ids included)
+                # that a fresh one has not heard yet. Registry rows persist.
+                tol.append(("ble-not-yet-seen", dom, ent, "not re-created yet; BLE tracker, entry loaded"))
+            else:
+                reg.append(("entity-gone", dom, ent, "available before, no longer exists (feature loss)"))
         for ent in sorted((was_ok & now_all) & now_bad):
             if dom in BLE_DOMAINS and dom in now_loaded_domains:
                 tol.append(("ble-awaiting-advert", dom, ent, "unavailable; BLE tracker, entry loaded"))
@@ -202,6 +230,9 @@ def compare(ha: HA, before: dict, settle=120, reload=True, interval=10, sleep=ti
     last_err, now = None, None
     while True:
         try:
+            cs = core_state(ha)
+            if cs != "RUNNING":                     # still bootstrapping: judge nothing yet
+                raise GateError(f"HA core state is {cs}, not RUNNING")
             now = read_state(ha)
             last_err = None
         except GateError as e:                      # HA restarting: keep polling
@@ -216,7 +247,7 @@ def compare(ha: HA, before: dict, settle=120, reload=True, interval=10, sleep=ti
             if reload and bad_entries and now_fn() < deadline + interval:
                 ids = [eid for eid, b in before["entries"].items()
                        if b["state"] == "loaded" and eid in now["entries"]
-                       and now["entries"][eid]["state"] != "loaded" and eid not in reloaded]
+                       and now["entries"][eid]["state"] in RELOADABLE_STATES and eid not in reloaded]
                 for eid in ids:
                     try:
                         ha.post(f"/api/config/config_entries/entry/{eid}/reload")
