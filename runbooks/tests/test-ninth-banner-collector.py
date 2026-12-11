@@ -889,12 +889,13 @@ def n_grow(bash, tag):
         farm = Farm(tmp, 6, suite="clipgate", parallelism=2, deadline=17100, pod_deadline=5400, job=clip)
         farm.parallelism(2)
         farm.look(1, "", [running(farm, 0), running(farm, 1)])
-        farm.cluster(1, [2.5, 2.5, 2.5])                 # 0.5 CPU each after the 2 CPU headroom: no room
-        farm.cluster(2, [4, 2.5, 2.5])                   # room for 2 more 1-CPU pods
+        # free CPU per node; the default per-node headroom is 1 CPU (TNB_HEADROOM_CPU)
+        farm.cluster(1, [1.5, 1.5, 1.5])                 # 0.5 CPU each after the 1 CPU headroom: no room
+        farm.cluster(2, [3, 1.5, 1.5])                   # room for 2 more 1-CPU pods
         farm.look(3, "", [running(farm, i) for i in range(4)])
-        farm.cluster(3, [6, 2.5, 2.5])                   # room for 4: only 2 shards still wait
+        farm.cluster(3, [5, 1.5, 1.5])                   # room for 4: only 2 shards still wait
         farm.look(4, "", [running(farm, i) for i in range(6)])
-        farm.cluster(4, [2.5, 2.5, 2.5])                 # tight again: nothing is lowered
+        farm.cluster(4, [1.5, 1.5, 1.5])                 # tight again: nothing is lowered
         farm.look(5, "SuccessCriteriaMet:CompletionsReached Complete:CompletionsReached ",
                   [finished(farm, i) for i in range(6)])
         for i in range(6):
