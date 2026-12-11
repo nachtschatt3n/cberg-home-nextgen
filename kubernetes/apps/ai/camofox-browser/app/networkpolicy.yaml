@@ -1,6 +1,12 @@
-# Only OpenClaw may reach the browser API (9377); only the internal Envoy
-# Gateway proxies may reach noVNC (6080). Everything else ingress-wise
-# is denied; egress is left open (the browser must reach the internet).
+# Only OpenClaw may reach the browser API (9377) over the pod network; only
+# the internal Envoy Gateway proxies may reach noVNC (6080). Everything else
+# ingress-wise is denied; egress is left open (the browser must reach the
+# internet).
+# NOT a complete access list: `kubectl port-forward` dials the port from
+# inside the pod's network namespace and is not subject to this policy
+# (verified 2026-12-11). Claude Code on the Mac mini uses exactly that path
+# (runbooks/camofox-mcp.py), so CAMOFOX_ACCESS_KEY plus cluster-admin
+# kubeconfig are the real gate. docs/sops/camofox-browser.md
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

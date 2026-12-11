@@ -385,6 +385,9 @@ Zigbee2MQTT operations (permit_join API, device removal pre-flight, DB-injection
 - `docs/sops/zigbee2mqtt.md`
 - Sub-agent: `zigbee-agent` (global, `~/.claude/agents/zigbee-agent.md`) — SLZB-06P10 coordinator + SLZB-06 router topology, coordinator crash/socket-drop playbook, SLZB firmware-update impact, mesh-health snapshot. Delegates cluster mutations to cberg-agent/cluster-ops-agent and HA/firmware-flash to ha-agent.
 
+Shared agent browser (camofox-browser, `ai` namespace): Claude Code reaches it through the `camofox` MCP server, which runs `runbooks/camofox-mcp.py` (a guard that gives each session its own `claude-*` userId, lets at most 2 Mac sessions browse at once, caps tabs at 2 per session including popups, and blocks cross-agent routes). Never call the camofox REST API directly or reuse an OpenClaw agent's userId; rules and setup:
+- `docs/sops/camofox-browser.md`
+
 Document management (paperless-ngx: Epson ES-580W scanner → SMB inbox → validator → consume pipeline, email ingestion, native AI (LLM suggestions + RAG, retired the paperless-gpt/paperless-ai sidecars 2026-08-24), OCR tuning `deu+eng`/`force`/rotate, library curation):
 - `docs/sops/paperless.md`
 - Sub-agent: `paperless-agent` (global, `~/.claude/agents/paperless-agent.md`) — full ingestion-pipeline context, hard rules (OCR_MODE=force ⇒ 6Gi/OOM, inline-PDF email gotcha, rotate-both-tesseract for flipped pages, native AI is DB-stored config not GitOps), "check paperless" health snapshot. Delegates cluster/PVC/manifest changes to cberg-agent/cluster-ops-agent, Ollama models to ollama-agent, scanner PoE/VLAN to unifi-agent.

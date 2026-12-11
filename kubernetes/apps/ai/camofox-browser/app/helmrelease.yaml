@@ -1,8 +1,16 @@
 ---
 # camofox-browser — anti-detect (Camoufox / Firefox) browser server for AI
 # agents. Official image from jo-inc (the project behind @askjo/camofox-browser,
-# the OpenClaw plugin). Reached ONLY in-cluster by OpenClaw:
-#   http://camofox-browser.ai.svc.cluster.local:9377   (NetworkPolicy-gated)
+# the OpenClaw plugin). Two consumers, both via the shared CAMOFOX_ACCESS_KEY:
+#   - OpenClaw in-cluster: http://camofox-browser.ai.svc.cluster.local:9377
+#     (NetworkPolicy-gated; userId = OpenClaw agentId)
+#   - Claude Code on the Mac mini: runbooks/camofox-mcp.py (kubectl
+#     port-forward + guard proxy; one claude-* userId per session, at most 2
+#     Mac sessions browsing at once). A port-forward
+#     is NOT subject to the NetworkPolicy, so the key is the real gate.
+# The server has ONE shared key and no per-caller identity: every isolation
+# rule (userId, tab cap, blocked routes) lives in the clients. SOP:
+# docs/sops/camofox-browser.md
 # Profiles/cookies persist on the PVC at /root/.camofox (the published image runs
 # as root with HOME=/root; /home/camofox/.camofox is the non-root variant's path and
 # was NOT what the app wrote to — measured 2026-11-23, profiles were ephemeral).
@@ -56,6 +64,18 @@ spec:
                 value: "10"
               - name: SESSION_TIMEOUT_MS
                 value: "600000"
+              # Upstream defaults made visible (values unchanged, server.js v1.19.0,
+              # lib/config.js): a tab idle 5 min is reaped at the next 60 s
+              # reaper tick (so within ~6 min) and an empty session closes on the
+              # tick after; 3 in-flight ops per userId (extra
+              # ones queue 30 s, then 503 concurrency_timeout); the browser
+              # process stops after 5 min with no sessions.
+              - name: TAB_INACTIVITY_MS
+                value: "300000"
+              - name: MAX_CONCURRENT_PER_USER
+                value: "3"
+              - name: BROWSER_IDLE_TIMEOUT_MS
+                value: "300000"
               - name: MAX_OLD_SPACE_SIZE
                 value: "384"
               # Interactive logins via noVNC (VNC_PASSWORD from the Secret). Published

@@ -1,0 +1,8 @@
+{
+  "name": "cberg-camofox-mcp",
+  "private": true,
+  "description": "Pinned official camofox MCP adapter, run behind runbooks/camofox-mcp.py (guard). Installed into ~/.local/share/camofox-mcp by `camofox-mcp.py install`.",
+  "dependencies": {
+    "@askjo/camofox-browser-mcp": "1.19.0"
+  }
+}
