@@ -98,7 +98,7 @@ spec:
 
     image:
       repository: mintplexlabs/anythingllm
-      tag: "1.20.0"
+      tag: "1.21.0"
       pullPolicy: IfNotPresent
 
     podSecurityContext:
