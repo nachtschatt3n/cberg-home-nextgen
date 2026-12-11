@@ -173,7 +173,13 @@ spec:
               # runner OOMKills in 7d at the 6Gi limit (GitHub "lost
               # communication"). Request = real working set; limit = the
               # LimitRange max. Quota raised in the same commit.
-              requests: { cpu: 1500m, memory: 6Gi, ephemeral-storage: 2Gi }
+              # 2026-12-11 cpu request 1500m -> 1000m (owner): measured 7d,
+              # busy runners median ~1.5 CPU (47% of busy 5m samples < 1.5,
+              # 26% < 1.0), idle ~0. The request only weights CPU under
+              # contention; the 6 CPU limit (what a job can burst to) is
+              # unchanged, so free CPU still goes to the build. Frees 0.5 CPU
+              # per runner pod (4 CPU at 8 runners) for test shards.
+              requests: { cpu: 1000m, memory: 6Gi, ephemeral-storage: 2Gi }
               limits: { cpu: "6", memory: 10Gi, ephemeral-storage: 16Gi }
             volumeMounts:
               - { name: runner, mountPath: /runner }
@@ -192,7 +198,8 @@ spec:
               capabilities:
                 drop: ["ALL"]
             resources:
-              requests: { cpu: 100m, memory: 128Mi }
+              # 2026-12-11 cpu request 100m -> 50m: measured p99 0.011 CPU (7d)
+              requests: { cpu: 50m, memory: 128Mi }
               limits: { cpu: 500m, memory: 512Mi }
         volumes:
           # runner agent + _work (checkout, node_modules, tool cache)
