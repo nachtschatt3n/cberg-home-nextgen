@@ -61,12 +61,12 @@ conflicts_with:
   # One database event per namespace per window (attribution) + office DB plans:
   - postgres-fleet-18.7-bookworm       # draft: restarts mealie-pg in office
   - mealie-3.32.0                      # draft: dump/restore + migration of mealie-pg in office
-  - redis-fleet-8.12.1                 # awaiting-go: restarts office redis instances that affine and sure use in the same request paths
   # Platform serialisation:
   - longhorn-1.13.0                    # exclusive: engine upgrade under all three volumes; the restore proofs need a quiet backup target
   - talos-linux-1.14.6                 # exclusive: node roll; all three servers run on k8s-nuc14-01
   - helm-drift-detection               # awaiting-go sat-attended:2026-12-12: switches drift detection on every HelmRelease incl. affine-pg / sure-pg
   - flux-oci-chart-sources             # vetted sun-attended:2026-12-13: re-sources app-template charts (affine-pg / sure-pg use bjw-s app-template)
+  # plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned
 exclusive: false
 security_ref: null                     # not security-driven. The AR-accepted register rows for the 0.8.7-pg16 tag stay in the DB; see section 6.4 for the AR-104 lapse.
 capability_change: false               # same PostgreSQL build, same extension catalog version (NO ALTER EXTENSION in this plan), no feature/route/permission/exposure change.
@@ -148,8 +148,6 @@ premises:
     why: Same for the two HelmReleases of stages 3/4.
     run: kubectl get helmrelease affine-pg sure-pg -n office -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}'
     expect_exact: "True True"
-needs_replan: "premise-fail: databases-kustomizations-ready: got 'False True False False True False', want exactly 'True True True True True True'"
-needs_replan_since: "2026-12-12"
 ---
 
 # pgvector-fleet-1.0.0 — pgvector 0.8.7 -> 1.0.0 on all 8 members, on the `-bookworm` variant

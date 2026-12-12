@@ -30,7 +30,6 @@ touches:
 depends_on: []
 conflicts_with:
   # Same Renovate PR / same coverage group:
-  - redis-fleet-8.12.1                  # awaiting-go, owns immich-redis/nextcloud-redis/sure-redis of the SAME redis bump (Renovate #675).
                                         # Coverage folded those three into this group via the shared redis repo (F-8792dba3); they are NOT
                                         # planned here. Separate windows so each plan's redis-restart gates are attributable, and so the
                                         # #675 rebase after one plan lands is seen before the other runs (section 6).
@@ -54,6 +53,7 @@ conflicts_with:
   - envoy-proxy-config-distroless-v1.40.2  # blocked - same
   # The window's instrument (4.3 reads Prometheus):
   - kube-prometheus-stack-94.5.0        # draft - a same-night kube-prometheus-stack roll confounds the 4.3 gates
+  # plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned
 exclusive: false
 security_ref: F-4030f552              # detail lives in the DB only (docs/sops/vulnerability-disclosure.md)
 capability_change: true               # user-visible new capabilities and behaviour changes (section 1.4): Teams/sharing, programmable automations,
