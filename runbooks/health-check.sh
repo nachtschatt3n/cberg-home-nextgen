@@ -5730,8 +5730,17 @@ log_section "Section 24a: Network Infrastructure Services"
         # exceed the 120s LLM idle timeout before the chain moves on.
         # At 90s this reported a false critical while the agent
         # was in fact answering.
+        # FRESH session per run (2026-12-12): the old fixed --session-id
+        # healthcheck-canary grew without bound, so every run re-wrote ~180K
+        # tokens of its own history into the Sonnet prompt cache (~$6.67/week).
+        # A new id keeps the prompt at the bare system prompt; still main + the
+        # default model chain, so the check stays meaningful. Deleted right
+        # after the turn so canary sessions do not pile up in the store.
+        CANARY_SID="healthcheck-canary-$(date +%s)"
         CANARY_OUT=$(kubectl exec -n ai "$OC_POD" -c app -- bash -lc \
-            'openclaw agent -m "Reply with exactly this token and nothing else: CANARY7F3" --session-id healthcheck-canary --timeout 300 2>&1' 2>/dev/null | tail -4)
+            "openclaw agent -m 'Reply with exactly this token and nothing else: CANARY7F3' --session-id $CANARY_SID --timeout 300 2>&1" 2>/dev/null | tail -4)
+        kubectl exec -n ai "$OC_POD" -c app -- bash -lc \
+            "openclaw gateway call sessions.delete --params '{\"key\":\"agent:main:explicit:$CANARY_SID\"}' --json >/dev/null 2>&1" >/dev/null 2>&1 || true
         # Success is checked FIRST. With a fallback chain the run can emit
         # intermediate failover/auth noise on its way to a good answer, so the
         # sentinel — not the absence of scary strings — is the pass condition.
