@@ -198,3 +198,94 @@ export function pickTab(tabs, preferredTabId) {
   }
   return tabs[tabs.length - 1];
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2: human control. While a human holds an agent's browser, that
+// agent's camofox_* tool calls are blocked (before_tool_call). A disconnect
+// does NOT release control: it lapses only on handback, stop, or holdMs of
+// human inactivity. "stop" keeps blocking for stopMs so the task is abandoned.
+// ---------------------------------------------------------------------------
+export class ControlRegistry {
+  constructor(opts = {}) {
+    this.holdMs = opts.holdMs ?? 10 * 60_000;
+    this.stopMs = opts.stopMs ?? 10 * 60_000;
+    this.now = opts.now ?? (() => Date.now());
+    this.state = new Map(); // agent -> {mode, telegramId, since, expiresAt}
+    this.onLapse = opts.onLapse || null; // (agent, prevState) when a hold times out
+  }
+
+  status(agent) {
+    const s = this.state.get(agent);
+    if (!s) return null;
+    if (this.now() >= s.expiresAt) {
+      this.state.delete(agent);
+      if (s.mode === "human" && this.onLapse) this.onLapse(agent, s);
+      return null;
+    }
+    return s;
+  }
+
+  take(agent, telegramId) {
+    const s = this.status(agent);
+    if (s && s.mode === "human" && s.telegramId !== telegramId) return { ok: false, reason: "held by another viewer" };
+    const t = this.now();
+    this.state.set(agent, { mode: "human", telegramId, since: s && s.mode === "human" ? s.since : t, expiresAt: t + this.holdMs });
+    return { ok: true };
+  }
+
+  touch(agent, telegramId) {
+    const s = this.status(agent);
+    if (!s || s.mode !== "human" || s.telegramId !== telegramId) return false;
+    s.expiresAt = this.now() + this.holdMs;
+    return true;
+  }
+
+  holds(agent, telegramId) {
+    const s = this.status(agent);
+    return Boolean(s && s.mode === "human" && s.telegramId === telegramId);
+  }
+
+  handback(agent, telegramId) {
+    const s = this.status(agent);
+    if (!s || s.telegramId !== telegramId) return false;
+    this.state.delete(agent);
+    return true;
+  }
+
+  stop(agent, telegramId) {
+    const s = this.status(agent);
+    if (s && s.mode === "human" && s.telegramId !== telegramId) return false;
+    const t = this.now();
+    this.state.set(agent, { mode: "stopped", telegramId, since: t, expiresAt: t + this.stopMs });
+    return true;
+  }
+}
+
+export const BLOCK_HUMAN =
+  "A human has taken control of your browser through the live view and is using it right now. " +
+  "Do NOT call any camofox tool. Tell the user you are waiting for them to finish, then end your turn. " +
+  "You will get a message when control is handed back; the page may have changed by then, so take a fresh snapshot first.";
+export const BLOCK_STOPPED =
+  "The human STOPPED this browser task from the live view. Abandon it: do not retry any camofox tool, " +
+  "and tell the user briefly that you stopped as asked.";
+
+export function toolBlockFor(registry, agent, toolName) {
+  if (!agent || typeof toolName !== "string" || !toolName.startsWith("camofox_")) return null;
+  const s = registry.status(agent);
+  if (!s) return null;
+  return { block: true, blockReason: s.mode === "stopped" ? BLOCK_STOPPED : BLOCK_HUMAN };
+}
+
+// PNG IHDR -> pixel size (screenshots are PNG; viewport px == CSS px at DPR 1).
+export function pngSize(buf) {
+  if (!buf || buf.length < 24 || buf.readUInt32BE(12) !== 0x49484452) return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+// Map a tap given as fractions of the displayed screenshot onto page CSS px,
+// clamped inside the viewport.
+export function mapTap(fx, fy, viewport) {
+  const x = Math.min(viewport.width - 1, Math.max(0, Math.round(fx * viewport.width)));
+  const y = Math.min(viewport.height - 1, Math.max(0, Math.round(fy * viewport.height)));
+  return { x, y };
+}

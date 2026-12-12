@@ -19,6 +19,13 @@
   #stage { position: relative; }
   #shot { width: 100%; display: block; }
   #msg { padding: 24px 12px; text-align: center; opacity: .8; }
+  #bar, #input { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; }
+  button { flex: 1; padding: 10px 6px; border: 0; border-radius: 8px; font-size: 14px;
+           background: var(--tg-theme-button-color, #3a7bd5); color: var(--tg-theme-button-text-color, #fff); }
+  button.warn { background: #c0392b; } button.sec { background: #555; }
+  #input input { flex: 3; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #666; }
+  #shot.ctl { outline: 3px solid #e67e22; }
+  #banner { padding: 6px 10px; background: #e67e22; color: #000; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -27,12 +34,28 @@
   <div id="meta"><div id="title">Connecting...</div><div id="url"></div></div>
   <select id="tabs" hidden></select>
 </header>
+<div id="banner" hidden>You have control. The agent is paused.</div>
 <div id="stage"><img id="shot" alt="" hidden><div id="msg">Connecting...</div></div>
+<div id="bar">
+  <button id="take">Take control</button>
+  <button id="handback" class="sec" hidden>Hand back</button>
+  <button id="stop" class="warn">Stop task</button>
+</div>
+<div id="input" hidden>
+  <input id="text" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type into the focused field">
+  <button id="send">Type</button>
+  <button id="enter" class="sec">Enter</button>
+  <button id="tabkey" class="sec">Tab</button>
+  <button id="up" class="sec">Scroll up</button>
+  <button id="down" class="sec">Scroll down</button>
+  <button id="back" class="sec">Back</button>
+  <button id="bksp" class="sec">Del</button>
+</div>
 <script>
 (function () {
   "use strict";
   var tg = window.Telegram && window.Telegram.WebApp;
-  if (tg) { tg.ready(); tg.expand(); }
+  if (tg) { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); }
   var base = location.pathname.replace(/\/(index\.html)?$/, "");
   var agent = new URLSearchParams(location.search).get("agent") || "";
   var viewToken = null, etag = null, frameMs = 1000, stopped = false, lastUrl = null;
@@ -94,12 +117,17 @@
       .then(function () { if (!stopped) setTimeout(pollFrame, frameMs); });
   }
 
-  function pollState() {
-    if (stopped || !viewToken) return;
-    authGet("/api/state")
+  function refreshState() {
+    return authGet("/api/state")
       .then(function (r) { if (r.status === 401) { expired(); return null; } return r.ok ? r.json() : null; })
       .then(function (s) {
         if (!s) return;
+        var mine = s.control && s.control.mine && s.control.mode === "human";
+        $("banner").hidden = !mine; $("input").hidden = !mine; $("handback").hidden = !mine;
+        $("take").hidden = mine; $("shot").className = mine ? "ctl" : "";
+        $("take").disabled = Boolean(s.control && s.control.mode === "human" && !s.control.mine);
+        if (s.control && s.control.mode === "stopped") { $("banner").hidden = false; $("banner").textContent = "Task stopped."; }
+        else $("banner").textContent = "You have control. The agent is paused.";
         $("title").textContent = s.title || (s.tabId ? "(untitled)" : s.agent + ": no tab");
         $("url").textContent = s.url || "";
         var sel = $("tabs");
@@ -112,10 +140,41 @@
           sel.appendChild(o);
         });
       })
-      .catch(function () {})
-      .then(function () { if (!stopped) setTimeout(pollState, 3000); });
+      .catch(function () {});
+  }
+  function pollState() {
+    if (stopped || !viewToken) return;
+    refreshState().then(function () { if (!stopped) setTimeout(pollState, 3000); });
   }
 
+  function input(o) { return post("/api/input", o).then(function (r) { etag = null; if (!r.ok) status("err", "Input failed."); }); }
+  function control(a) {
+    return post("/api/control", { action: a }).then(function (r) {
+      etag = null;
+      if (r.status === 409) status("err", "Someone else has control right now.");
+      return refreshState();
+    });
+  }
+  $("take").onclick = function () { control("take"); };
+  $("handback").onclick = function () { control("handback"); };
+  $("stop").onclick = function () {
+    var q = "Stop the agent's browser task? Its current run is aborted.";
+    if (tg && tg.showConfirm) tg.showConfirm(q, function (ok) { if (ok) control("stop"); });
+    else if (confirm(q)) control("stop");
+  };
+  $("send").onclick = function () { var t = $("text").value; if (!t) return; $("text").value = ""; input({ kind: "type", text: t }); };
+  $("enter").onclick = function () { input({ kind: "key", key: "Enter" }); };
+  $("tabkey").onclick = function () { input({ kind: "key", key: "Tab" }); };
+  $("bksp").onclick = function () { input({ kind: "key", key: "Backspace" }); };
+  $("up").onclick = function () { input({ kind: "scroll", dy: -500 }); };
+  $("down").onclick = function () { input({ kind: "scroll", dy: 500 }); };
+  $("back").onclick = function () { input({ kind: "back" }); };
+  $("shot").addEventListener("click", function (e) {
+    if (!$("shot").classList.contains("ctl")) return;
+    // Fractions of the DISPLAYED box: independent of CSS scaling and devicePixelRatio.
+    var r = $("shot").getBoundingClientRect();
+    input({ kind: "click", fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height });
+  });
   $("tabs").addEventListener("change", function (e) { etag = null; post("/api/tab", { tabId: e.target.value }); });
   window.addEventListener("pagehide", function () {
     if (viewToken) navigator.sendBeacon && fetch(base + "/api/close", { method: "POST", keepalive: true, headers: { Authorization: "Bearer " + viewToken } });

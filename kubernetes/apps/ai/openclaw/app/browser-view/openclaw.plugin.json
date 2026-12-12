@@ -1,7 +1,7 @@
 {
   "id": "browser-view",
   "name": "Browser live view",
-  "description": "Telegram Mini App live view of an agent's camofox browser (watch only, allowlisted viewers).",
+  "description": "Telegram Mini App live view of an agent's camofox browser: watch, take control, hand back, stop (allowlisted viewers).",
   "version": "0.1.0",
   "activation": {
     "onStartup": true
@@ -54,6 +54,9 @@
             }
           }
         }
+      },
+      "controlHoldMs": {
+        "type": "number"
       }
     }
   }

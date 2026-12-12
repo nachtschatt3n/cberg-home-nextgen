@@ -97,3 +97,60 @@ test("pickTab prefers the chosen tab, else the newest", () => {
   assert.equal(pickTab(tabs, "gone").tabId, "b");
   assert.equal(pickTab([], null), null);
 });
+
+// ---- phase 2 ----
+import { ControlRegistry, toolBlockFor, pngSize, BLOCK_HUMAN, BLOCK_STOPPED } from "../lib.js";
+
+test("control: take blocks only that agent's camofox tools", () => {
+  const reg = new ControlRegistry({ now: () => 0 });
+  assert.equal(reg.take("main", "4242").ok, true);
+  assert.equal(toolBlockFor(reg, "main", "camofox_click").blockReason, BLOCK_HUMAN);
+  assert.equal(toolBlockFor(reg, "main", "exec"), null);
+  assert.equal(toolBlockFor(reg, "juno-andrea", "camofox_click"), null);
+});
+
+test("control: another viewer cannot take or hand back", () => {
+  const reg = new ControlRegistry({ now: () => 0 });
+  reg.take("main", "4242");
+  assert.equal(reg.take("main", "9999").ok, false);
+  assert.equal(reg.handback("main", "9999"), false);
+  assert.equal(reg.handback("main", "4242"), true);
+  assert.equal(toolBlockFor(reg, "main", "camofox_click"), null);
+});
+
+test("control: hold lapses after inactivity, touch extends, lapse callback fires", () => {
+  let t = 0;
+  const lapsed = [];
+  const reg = new ControlRegistry({ now: () => t, holdMs: 100, onLapse: (a) => lapsed.push(a) });
+  reg.take("main", "4242");
+  t = 90; assert.equal(reg.touch("main", "4242"), true);
+  t = 180; assert.ok(reg.status("main"));
+  t = 191; assert.equal(reg.status("main"), null);
+  assert.deepEqual(lapsed, ["main"]);
+});
+
+test("control: stop blocks with the stop reason until it expires", () => {
+  let t = 0;
+  const reg = new ControlRegistry({ now: () => t, stopMs: 100 });
+  reg.take("main", "4242");
+  assert.equal(reg.stop("main", "4242"), true);
+  assert.equal(toolBlockFor(reg, "main", "camofox_snapshot").blockReason, BLOCK_STOPPED);
+  t = 101; assert.equal(toolBlockFor(reg, "main", "camofox_snapshot"), null);
+});
+
+test("pngSize reads IHDR", () => {
+  const b = Buffer.alloc(24);
+  b.writeUInt32BE(0x49484452, 12); b.writeUInt32BE(1280, 16); b.writeUInt32BE(720, 20);
+  assert.deepEqual(pngSize(b), { width: 1280, height: 720 });
+  assert.equal(pngSize(Buffer.alloc(4)), null);
+});
+
+import { mapTap } from "../lib.js";
+
+test("mapTap: fractions map onto the CSS viewport, not the screenshot pixels", () => {
+  // screenshot 2560x1440 (DPR 2) but viewport 1280x720: centre tap -> 640,360
+  assert.deepEqual(mapTap(0.5, 0.5, { width: 1280, height: 720 }), { x: 640, y: 360 });
+  // edges clamp inside the viewport
+  assert.deepEqual(mapTap(1, 1, { width: 1280, height: 720 }), { x: 1279, y: 719 });
+  assert.deepEqual(mapTap(0, 0, { width: 1280, height: 720 }), { x: 0, y: 0 });
+});

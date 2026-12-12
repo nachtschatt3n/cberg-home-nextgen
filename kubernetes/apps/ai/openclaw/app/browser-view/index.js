@@ -1,5 +1,5 @@
 // browser-view: live view of an OpenClaw agent's camofox browser inside a
-// Telegram Mini App ("Meta-Muse style"). Phase 1 = watch only.
+// Telegram Mini App ("Meta-Muse style"): watch, take control, hand back, stop.
 //
 // Security model (the camofox server has no caller identity -- its shared key
 // can address any userId -- so THIS plugin is the authorization boundary):
@@ -16,7 +16,8 @@
 // is disabled for the ConfigMap, but do not rely on that alone).
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { verifyInitData, resolveViewers, viewersForAgent, ViewerHub, pickTab } from "./lib.js";
+import { execFile } from "node:child_process";
+import { verifyInitData, resolveViewers, viewersForAgent, ViewerHub, pickTab, ControlRegistry, toolBlockFor, pngSize, mapTap } from "./lib.js";
 
 const ROUTE = "/browser-view";
 const MAX_BODY = 16 * 1024;
@@ -72,6 +73,14 @@ export default function register(api) {
   const viewers = resolveViewers(pcfg.viewers, process.env);
   const hub = new ViewerHub();
   const html = fs.readFileSync(new URL("./viewer.html", import.meta.url), "utf8");
+  // Last session that touched the browser per agent, so handback/stop can be
+  // announced into the conversation that was paused.
+  const lastSession = new Map(); // agent -> sessionKey
+  const controls = new ControlRegistry({
+    holdMs: Number(pcfg.controlHoldMs) || 10 * 60_000,
+    onLapse: (agent) => notifyAgent(agent, "lapsed"),
+  });
+  const KEYS = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
 
   // Bot tokens come from the live OpenClaw Telegram config (default + accounts).
   function botTokens() {
@@ -132,6 +141,131 @@ export default function register(api) {
     } catch (err) {
       frames.delete(agent);
       throw err;
+    }
+  }
+
+  // --- talking to the paused agent -------------------------------------
+  // Messages never contain anything the human typed.
+  const MSG = {
+    handback:
+      "[browser-view] The human handed browser control back to you. The page may have changed while they had it: " +
+      "take a fresh camofox_snapshot before acting, then continue the task you were doing.",
+    stop:
+      "[browser-view] The human STOPPED your browser task from the live view and your run was aborted. " +
+      "Do not resume or retry it. If you reply, just confirm briefly that you stopped.",
+    lapsed:
+      "[browser-view] The human's browser control timed out without a handback. The page may have changed: " +
+      "take a fresh camofox_snapshot before acting, and ask the user before anything sensitive.",
+  };
+
+  // Gateway RPC through the local CLI (it authenticates with the gateway's own
+  // config). sessions.send wakes the paused session with a real turn;
+  // chat.abort is Stop. Resolves {ok, out, err}.
+  function gatewayCall(method, params, timeoutMs) {
+    const t = timeoutMs || 15000;
+    return new Promise((resolve) => {
+      execFile(
+        "openclaw",
+        ["gateway", "call", method, "--params", JSON.stringify(params), "--json", "--timeout", String(t)],
+        { timeout: t + 10000, env: process.env, maxBuffer: 1024 * 1024 },
+        (err, stdout) => resolve({ ok: !err, out: String(stdout || "").slice(0, 500), err: err ? String(err.message).slice(0, 200) : null }),
+      );
+    });
+  }
+
+  function systemEvent(agent, sessionKey, text, wake) {
+    try {
+      const sys = api.runtime && api.runtime.system;
+      if (!sys || !sys.enqueueSystemEvent) return false;
+      sys.enqueueSystemEvent(text, { agentId: agent, sessionKey });
+      if (wake && sys.requestHeartbeat) sys.requestHeartbeat({ source: "other", intent: "immediate", reason: "browser-view", agentId: agent, sessionKey });
+      return true;
+    } catch (err) {
+      log.warn && log.warn("browser-view: system event failed for " + agent + " (" + (err && err.message) + ")");
+      return false;
+    }
+  }
+
+  async function notifyAgent(agent, what) {
+    const sessionKey = lastSession.get(agent);
+    if (!sessionKey) {
+      log.info && log.info("browser-view: no paused session recorded for " + agent + "; nothing to notify (" + what + ")");
+      return { ok: false, how: "no-session" };
+    }
+    if (what === "stop") {
+      const ab = await gatewayCall("chat.abort", { sessionKey }, 15000);
+      log.info && log.info("browser-view: chat.abort for " + agent + " " + (ab.ok ? "ok" : "failed: " + ab.err));
+      systemEvent(agent, sessionKey, MSG.stop, false); // seen on the next turn; no new turn now
+      return { ok: ab.ok, how: "chat.abort" };
+    }
+    if (what === "handback") {
+      const r = await gatewayCall("sessions.send", { key: sessionKey, message: MSG.handback }, 15000);
+      if (r.ok) {
+        log.info && log.info("browser-view: handback sent into the paused session of " + agent);
+        return { ok: true, how: "sessions.send" };
+      }
+      log.warn && log.warn("browser-view: sessions.send failed for " + agent + " (" + r.err + "); falling back to system event + wake");
+      return { ok: systemEvent(agent, sessionKey, MSG.handback, true), how: "system-event" };
+    }
+    return { ok: systemEvent(agent, sessionKey, MSG.lapsed, false), how: "system-event" };
+  }
+
+  async function camofoxPost(path, body) {
+    const r = await camofox(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error("camofox " + path.split("/").pop() + " " + r.status);
+  }
+
+  async function viewportOf(userId, tabId) {
+    try {
+      const r = await camofox("/tabs/" + encodeURIComponent(tabId) + "/evaluate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, expression: "({ width: window.innerWidth, height: window.innerHeight })" }),
+      });
+      if (!r.ok) return null;
+      const j = await r.json();
+      const v = j && (j.result !== undefined ? j.result : j.value);
+      return v && v.width > 0 && v.height > 0 ? { width: v.width, height: v.height } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Human input. Deliberately NO logging of the body (it may be a password).
+  async function applyInput(view, tab, body) {
+    const tid = "/tabs/" + encodeURIComponent(tab.tabId);
+    const userId = view.agent;
+    switch (body.kind) {
+      case "click": {
+        // fx/fy are fractions of the DISPLAYED image box (client side), so CSS
+        // scaling and devicePixelRatio cancel out. Map onto the page's CSS
+        // viewport, which can differ from the screenshot's pixel size.
+        const fx = Number(body.fx), fy = Number(body.fy);
+        if (!(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)) throw new Error("bad click");
+        const f = frames.get(view.agent);
+        const size = (await viewportOf(userId, tab.tabId)) || (f && f.buf ? pngSize(f.buf) : null);
+        if (!size) throw new Error("no viewport");
+        return camofoxPost(tid + "/click", { userId, coordinates: mapTap(fx, fy, size) });
+      }
+      case "type": {
+        const text = typeof body.text === "string" ? body.text.slice(0, 2000) : "";
+        if (!text) throw new Error("bad text");
+        return camofoxPost(tid + "/type", { userId, text, mode: "keyboard", delay: 20 });
+      }
+      case "key":
+        if (!KEYS.has(body.key)) throw new Error("bad key");
+        return camofoxPost(tid + "/press", { userId, key: body.key });
+      case "scroll": {
+        const dy = Math.max(-3000, Math.min(3000, Math.round(Number(body.dy) || 0)));
+        if (!dy) throw new Error("bad scroll");
+        return camofoxPost(tid + "/mouse-wheel", { userId, deltaY: dy });
+      }
+      case "back":
+      case "forward":
+      case "refresh":
+        return camofoxPost(tid + "/" + body.kind, { userId });
+      default:
+        throw new Error("bad kind");
     }
   }
 
@@ -198,7 +332,9 @@ export default function register(api) {
       try {
         const tabs = await listTabs(view.agent);
         const tab = pickTab(tabs, view.tabId);
-        return sendJson(res, 200, { agent: view.agent, tabs, tabId: tab ? tab.tabId : null, title: tab ? tab.title : "", url: tab ? tab.url : "" });
+        const c = controls.status(view.agent);
+        const control = c ? { mode: c.mode, mine: c.telegramId === view.telegramId, expiresAt: c.expiresAt } : null;
+        return sendJson(res, 200, { agent: view.agent, tabs, tabId: tab ? tab.tabId : null, title: tab ? tab.title : "", url: tab ? tab.url : "", control });
       } catch (err) {
         return sendJson(res, 502, { error: "browser unavailable" });
       }
@@ -225,6 +361,7 @@ export default function register(api) {
           res.end();
           return true;
         }
+        controls.touch(view.agent, view.telegramId); // holder still watching -> keep the hold
         const f = await frameFor(view.agent, tab.tabId);
         baseHeaders(res);
         res.setHeader("ETag", f.etag);
@@ -239,6 +376,49 @@ export default function register(api) {
         return true;
       } catch (err) {
         return sendJson(res, 502, { error: "browser unavailable" });
+      }
+    }
+
+    if (method === "POST" && (sub === "/api/control" || sub === "/api/input")) {
+      let body;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "bad request" });
+      }
+      if (sub === "/api/control") {
+        if (body.action === "take") {
+          const r = controls.take(view.agent, view.telegramId);
+          if (!r.ok) return sendJson(res, 409, { error: r.reason });
+          log.info && log.info("browser-view: human took control of agent " + view.agent);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (body.action === "handback") {
+          if (!controls.handback(view.agent, view.telegramId)) return sendJson(res, 409, { error: "not holding control" });
+          log.info && log.info("browser-view: control handed back to agent " + view.agent);
+          const n = await notifyAgent(view.agent, "handback");
+          return sendJson(res, 200, { ok: true, notified: n.ok });
+        }
+        if (body.action === "stop") {
+          if (!controls.stop(view.agent, view.telegramId)) return sendJson(res, 409, { error: "held by another viewer" });
+          log.info && log.info("browser-view: human stopped agent " + view.agent + " browser task");
+          const n = await notifyAgent(view.agent, "stop");
+          return sendJson(res, 200, { ok: true, aborted: n.ok });
+        }
+        return sendJson(res, 400, { error: "bad action" });
+      }
+      // /api/input
+      if (!controls.holds(view.agent, view.telegramId)) return sendJson(res, 409, { error: "take control first" });
+      controls.touch(view.agent, view.telegramId);
+      try {
+        const tabs = await listTabs(view.agent);
+        const tab = pickTab(tabs, view.tabId);
+        if (!tab) return sendJson(res, 409, { error: "no tab" });
+        await applyInput(view, tab, body);
+        frames.delete(view.agent); // next frame shows the result
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 400, { error: "input failed" });
       }
     }
 
@@ -268,6 +448,20 @@ export default function register(api) {
     },
   });
 
+  // Phase 2 pause: while a human holds (or stopped) an agent's browser, block
+  // that agent's camofox_* calls with a clear reason the model can act on.
+  api.on(
+    "before_tool_call",
+    (event, ctx) => {
+      const agent = ctx && ctx.agentId;
+      if (agent && ctx.sessionKey && typeof event.toolName === "string" && event.toolName.startsWith("camofox_")) {
+        lastSession.set(agent, ctx.sessionKey);
+      }
+      return toolBlockFor(controls, agent, event && event.toolName) || undefined;
+    },
+    { priority: 100 },
+  );
+
   // Tool: the agent offers the operator a button that opens the live view.
   // It always goes to the allowlisted owner's PRIVATE chat with the bot
   // (web_app inline buttons only work in private chats), never to the chat the
@@ -277,7 +471,8 @@ export default function register(api) {
       name: "browser_live_view",
       label: "browser_live_view",
       description:
-        "Send your owner a Telegram button that opens a LIVE view of your camofox browser (watch only). " +
+        "Send your owner a Telegram button that opens a LIVE view of your camofox browser. They can watch, take control " +
+        "(you are paused: camofox calls are blocked until they hand back), or stop your browser task. " +
         "Use it when a human needs to see the page: a login, a CAPTCHA, 2FA, or when asked to 'show me'. " +
         "It is sent to the owner's private chat, not to the current chat.",
       parameters: {
