@@ -7,8 +7,9 @@ current: "2026.11.2"
 target: "2026.11.3"
 update_type: patch
 risk: medium                      # whole-house Recreate restart; integrations can break while the pod stays Ready
-est_duration_min: 30
+est_duration_min: 40              # +10 for the voice-link gate (SOP Step 9; up to ~25 extra with device repairs)
 needs_reboot: false
+post_apply_gates: [ha-voice-link]   # mandatory after every HA restart (docs/sops/home-assistant-updates.md Step 9)
 capability_change: false
 rollback_class: git-revert
 security_ref: F-d0c18b47
@@ -147,6 +148,21 @@ python3 runbooks/lib/ha-integration-gate.py compare --snapshot /tmp/ha-2026.11.3
 ```
 
 - **4.1** Gate exit 0 = PASS. Exit 2 = not verified, never a pass.
+- **4.1a Voice link (mandatory, `docs/sops/home-assistant-updates.md` Step 9).**
+  Run after the integration gate. `MERGED_AT` is the UTC time the bump was
+  pushed (stamp `MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` right after the push
+  in section 3); the gate waits for the rollout's HA start, then 6.5 min:
+
+  ```bash
+  python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before "$MERGED_AT" --record /tmp/home-assistant-2026.11.3-voice.json; echo "voice rc=$?"
+  ```
+
+  Exit 0 = PASS or REPAIRED. **Exit 1 = FAIL: roll back (section 5).** Exit 2 =
+  UNKNOWN: the gate has notified; do NOT roll back on an unknown. The only
+  repair is the gate's own per-device restart button; never restart HA core as
+  a repair. Record the gate's last stdout line (`HA-VOICE-LINK: ...`) in
+  `autonomy-record.py record --notes` and keep the `--record` JSON with the run
+  notes.
 - **4.2** Exit 1 is tolerated only if EVERY row is `entity-gone`, integration
   `onkyo`, entity `switch.vsx_1131_mute_*`, and both checks hold: the onkyo config
   entry is `loaded`, and `media_player.vsx_1131` exists without `restored: true`
@@ -162,6 +178,17 @@ On success close F-d0c18b47, F-5654e431 and F-ec028485 with the merge commit.
 
 1. `git log --format='%h %s' -3 -- kubernetes/apps/home-automation/home-assistant/app/helmrelease.yaml`
 2. `git revert <merge-sha>` and push.
+   Stamp `REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` at the push. The revert
+   is itself an HA restart, so once it has rolled out run the voice-link gate
+   in its rollback form (replaces 4.1a):
+
+   ```bash
+   python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record /tmp/home-assistant-2026.11.3-voice-rollback.json; echo "voice rc=$?"
+   ```
+
+   Exit 0 = pass. Exit 1 or 2 = the gate has already notified; NO second
+   rollback and NO HA core restart. Record the gate's last line
+   (`HA-VOICE-LINK: ... (after rollback)`) in `autonomy-record.py record --notes`.
 3. Confirm `.HA_VERSION` reads 2026.11.2 and rerun the gate compare (4.2 applies).
 4. Only if an entry shows `migration_error`, the git revert is not enough: stop and
    restore `/config` from backup per `docs/sops/home-assistant-updates.md` (operator present).

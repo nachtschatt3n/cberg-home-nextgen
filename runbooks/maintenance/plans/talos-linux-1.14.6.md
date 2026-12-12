@@ -10,6 +10,7 @@ update_type: patch
 risk: high
 est_duration_min: 180
 needs_reboot: true
+post_apply_gates: [ha-voice-link]   # a drain evicts the HA pod: voice-link gate after every HA restart (§3.1 item 6, §4.4; docs/sops/home-assistant-updates.md Step 9)
 exclusive: true
 touches:
   namespaces:
@@ -756,6 +757,12 @@ Execute PROC Phase A and Phase B **step by step as written**, with §3.0 substit
 3. **After each node returns:** run CA8 (§4.1) on that node, in addition to PROC §4.1.
 4. **Never re-run `plan-premises.py` mid-roll** (§2.1): `nodes-on-v1.14.1`, the etcd `3.7.1` group and the etcd election gates (2.1a/2.2) are pre-roll facts.
 5. **Skip PROC §3.7b (the Kubernetes 1.36.6 image pre-pull)** and take PROC §3.K0's DEFER branch without running its clock (section 3.2). Nothing is pre-pulled onto the nodes for Phase K in this plan.
+6. **HA voice link (added 2026-12-12, mandatory; `docs/sops/home-assistant-updates.md` Step 9).** The HA pod is not node-pinned (RWO volume, Recreate), so
+   any drain can evict it, and it can land on a node that is drained later. Before EACH drain read its node:
+   `kubectl get pod -n home-automation -l app.kubernetes.io/name=home-assistant -o jsonpath='{.items[0].spec.nodeName}'`. If it is the node about to be drained,
+   stamp `HA_EVICTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` just before the drain, and after that node returns run §4.4 with that stamp (it can overlap the
+   >= 10 min quiet wait before the next drain; the gate only presses a listed satellite restart button, nothing on the nodes). The next drain waits for
+   the gate's exit. A node whose drain did not host HA needs no gate run.
 
 ### 3.2 Phase K — DEFERRED (changed 2026-11-27; PROC §3.7b and §3.K1–§3.K7 are NOT executed)
 
@@ -830,6 +837,19 @@ next morning: `etcdquiet.py` with `--max-elections-2h 999` is NOT the soak gate;
 < 6 **and** no pattern-(ii) triage record (PROC §3.10). The roll itself MAY raise elections on each reboot (the
 expected, pre-recorded ones per PROC §3.10a); only an *unrecorded* election is a FAIL.
 
+### 4.4 HA voice-link gate (mandatory, added 2026-12-12; `docs/sops/home-assistant-updates.md` Step 9)
+
+Run after every drain that evicted the HA pod (§3.1 item 6), and confirm at the end of the roll that the last HA restart has a passing run
+(the HA pod's `status.startTime` is earlier than that run's stamp). The gate waits for the HA start after the stamp, then 6.5 min:
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before "$HA_EVICTED_AT" --record "$SCR/talos-linux-1.14.6-voice-<node>.json"; echo "voice rc=$?"
+```
+
+Exit 0 = PASS or REPAIRED: continue. **Exit 1 = FAIL: §5 "voice-link FAIL"** (notify-only for this plan: a Talos unwind is more HA restarts and
+cannot fix an ESPHome startup race). Exit 2 = UNKNOWN: the gate has notified; NO rollback on an unknown. Never restart HA core as a repair.
+Record each run's last stdout line (`HA-VOICE-LINK: ...`) in `autonomy-record.py record --notes` and keep the `--record` JSONs with the run notes.
+
 ## 5) Rollback
 
 PROC §5 applies unchanged: **§5.1 per-node, DRAINED** (`talosctl upgrade --image <factory installer>:v1.14.1` on a Ready
@@ -845,6 +865,17 @@ canary, §5.3 git revert only after no node runs v1.14.7 (the commit is inert; F
   restic lock check before the next nightly. No data is lost (append-only restic repo, dedup); the cost is time. Do NOT use `suspend` on these Jobs (§2.3: it fails them).
 - Confirm back on target: `kubectl get nodes -o jsonpath='{.items[*].status.nodeInfo.osImage}'` prints the intended
   per-node versions and `etcdstat.py converged` passes (PROC helpers).
+- **Voice-link FAIL (§4.4 exit 1, added 2026-12-12):** STOP before the next drain (the same part-rolled stop as an etcd trip, freeze lifted per PROC
+  §5.4). No per-node unwind for it and no HA core restart; the gate has notified and the operator decides.
+- **HA restarted by a rollback (added 2026-12-12):** if a §5.1 per-node rollback drains the node hosting HA, stamp
+  `REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` before that drain and, after the node returns, run the gate in its rollback form:
+
+  ```bash
+  python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record "$SCR/talos-linux-1.14.6-voice-rollback.json"; echo "voice rc=$?"
+  ```
+
+  Exit 0 = pass. Exit 1 or 2 = already notified; NO further rollback and NO HA core restart. Record the last line
+  (`HA-VOICE-LINK: ... (after rollback)`) in `autonomy-record.py record --notes`.
 
 ## 6) Interference notes
 
@@ -866,7 +897,9 @@ canary, §5.3 git revert only after no node runs v1.14.7 (the commit is inert; F
 - **Duration:** 180 = the sun-attended schedulable cap (200 − 20 Step 0), priced as PROC §7 (OS roll 165–290 depending on
   rebuild time R at limit 2, UNMEASURED; the canary measures it; Phase K is deferred, 0 min). v1.14.7 changes no mechanics. §2.2's two
   15-minute-apart reads add ≤ 20 min at window start and are inside Step 0's slack only if Step 0 finishes early: if
-  the window cannot afford them, that is a reason not to start.
+  the window cannot afford them, that is a reason not to start. The §4.4 voice-link gate (>= 6.5 min after each HA restart, up to
+  ~25 min with device repairs) is meant to overlap the >= 10 min node-mode quiet wait; it is not priced on top, so a gate run that outlasts the
+  quiet wait delays the next drain by the difference.
 
 ## Open items / repo corrections (reported, not worked around)
 
