@@ -3051,7 +3051,7 @@ log_section "Section 10: Longhorn Storage"
 
     echo ""
     AUTO_DELETE=$(kubectl get settings.longhorn.io auto-delete-pod-when-volume-detached-unexpectedly -n storage -o jsonpath='{.value}' 2>/dev/null || echo "unknown")
-    echo "autoDeletePodWhenVolumeDetachedUnexpectedly: $AUTO_DELETE (should be false)"
+    echo "autoDeletePodWhenVolumeDetachedUnexpectedly: $AUTO_DELETE (should be true since 2026-12-12)"
 
     # Check volume replica count mismatches via robustness field
     # NOTE: currentNumberOfReplicas is often null in the status API even when healthy;
@@ -3092,8 +3092,11 @@ log_section "Section 10: Longhorn Storage"
         if [ "$PENDING_PVC" -gt 0 ]; then
             add_major_issue "Pending PVCs: $PENDING_PVC"
         fi
-        if [ "$AUTO_DELETE" != "false" ]; then
-            add_minor_issue "AutoDelete setting is $AUTO_DELETE (should be false)"
+        # true since 2026-12-12 (operator decision after the 12-11 dead-mount
+        # incident; kubernetes/apps/storage/longhorn/app/auto-delete-setting.yaml).
+        # Was "must be false" since 2025-12-14 (Longhorn 1.10.1 detach incident).
+        if [ "$AUTO_DELETE" != "true" ]; then
+            add_minor_issue "AutoDelete setting is $AUTO_DELETE (should be true; auto-delete-setting.yaml)"
         fi
         # No finding emitted here: REPLICA_MISMATCHES (degraded/faulted) is a
         # strict subset of UNHEALTHY_DETAIL above, so emitting it again produced

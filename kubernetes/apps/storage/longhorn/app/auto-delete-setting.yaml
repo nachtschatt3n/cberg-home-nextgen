@@ -1,0 +1,29 @@
+---
+# auto-delete-pod-when-volume-detached-unexpectedly: true (operator decision
+# 2026-12-12, after the 12-11 dead-mount incident).
+#
+# With false, Longhorn answers an instance-manager loss by restarting the
+# engines elsewhere and setting status.remountRequestedAt. The workload pods
+# are NOT restarted and keep running on an ext4 mount that has shut down.
+# On 2026-12-11 15:40Z the kubelet preempted the instance-manager on nuc14-01:
+# 10 pods ran on dead mounts for ~16 h while every volume showed healthy, and
+# 2026-11-28..30 shows a smaller earlier case (trim EIO on nuc14-01). With
+# true, Longhorn deletes the controller-managed pod, and its controller
+# recreates it on a fresh attach + mount: minutes instead of hours.
+#
+# History: set false on 2025-12-14 (ed0b5e3) during a Longhorn v1.10.1 mass
+# detachment incident with Flux/admission-webhook conflicts; we run v1.12.2
+# now. Watch for pod-delete loops on the next unexpected detach (events
+# reason DetachedUnexpectedly in storage, pod restarts of Longhorn-backed
+# workloads). The kernel alert NodeKernelFilesystemIOError stays the backstop
+# for pods this does not cover (bare pods, no controller).
+#
+# Setting CR, not helmrelease.yaml defaultSettings: that block is INERT (see
+# concurrency-settings.yaml). helmrelease.yaml carries the same value.
+# Rollback = git revert (Flux re-applies false).
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: auto-delete-pod-when-volume-detached-unexpectedly
+  namespace: storage
+value: "true"

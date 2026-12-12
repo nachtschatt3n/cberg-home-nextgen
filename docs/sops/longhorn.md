@@ -455,10 +455,15 @@ kubectl scale deployment {name} -n {namespace} --replicas=1
 
 If an instance-manager pod dies, every engine it hosted dies with it. Longhorn
 restarts those engines in another instance-manager, sets
-`status.remountRequestedAt` and reports the volume `attached/healthy`. **The pods
-do not restart**, because `auto-delete-pod-when-volume-detached-unexpectedly` is
-`false` here. They keep running on an ext4 mount that has shut down (`shutdown`
-appears in `/proc/mounts`; reads return `Input/output error`).
+`status.remountRequestedAt` and reports the volume `attached/healthy`. Until
+2026-12-12 `auto-delete-pod-when-volume-detached-unexpectedly` was `false` here,
+so **the pods did not restart**: they kept running on an ext4 mount that had
+shut down (`shutdown` appears in `/proc/mounts`; reads return `Input/output
+error`). Since 2026-12-12 the setting is `true`
+(`kubernetes/apps/storage/longhorn/app/auto-delete-setting.yaml`): Longhorn
+deletes controller-managed pods and their controllers recreate them on a fresh
+mount. The procedure below is still needed for pods without a controller, and
+if the auto-delete does not happen (check `NodeKernelFilesystemIOError`).
 
 Incident 2026-12-11 15:40Z: the kubelet preempted the instance-manager on
 nuc14-01 to admit control-plane static pods. A CI runner had been scheduled into

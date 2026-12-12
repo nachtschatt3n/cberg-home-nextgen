@@ -6,6 +6,7 @@ resources:
   - helmrelease.yaml
   - instance-manager-cpu-setting.yaml
   - concurrency-settings.yaml
+  - auto-delete-setting.yaml
   - httproute.yaml
   - secret.sops.yaml
   - alertmanager-telegram-config.yaml

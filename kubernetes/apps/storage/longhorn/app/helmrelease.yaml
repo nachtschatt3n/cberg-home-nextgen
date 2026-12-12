@@ -86,7 +86,9 @@ spec:
         instanceManagerPodLivenessProbeTimeout: 30
         replicaFileSyncHttpClientTimeout: 30
         replicaDiskSoftAntiAffinity: true
-        autoDeletePodWhenVolumeDetachedUnexpectedly: false
+        # 2026-12-12: true (operator decision). Live value set by the Setting CR in
+        # auto-delete-setting.yaml; this INERT block is kept in step.
+        autoDeletePodWhenVolumeDetachedUnexpectedly: true
         replicaReplenishmentWaitInterval: 600
         concurrentReplicaRebuildPerNodeLimit: 2
         systemManagedPodsImagePullPolicy: if-not-present
