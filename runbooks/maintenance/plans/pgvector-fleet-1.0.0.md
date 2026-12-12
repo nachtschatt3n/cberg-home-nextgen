@@ -148,6 +148,8 @@ premises:
     why: Same for the two HelmReleases of stages 3/4.
     run: kubectl get helmrelease affine-pg sure-pg -n office -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}'
     expect_exact: "True True"
+needs_replan: "premise-fail: databases-kustomizations-ready: got 'False True False False True False', want exactly 'True True True True True True'"
+needs_replan_since: "2026-12-12"
 ---
 
 # pgvector-fleet-1.0.0 — pgvector 0.8.7 -> 1.0.0 on all 8 members, on the `-bookworm` variant
