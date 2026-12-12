@@ -29,6 +29,12 @@ spec:
     cleanupOnFail: false
     remediation:
       retries: 3
+  # Rollback must wait as long as an upgrade: a pod needs ~14 min to boot, so
+  # the 5 min default failed every remediation rollback on 2026-12-12 and Flux
+  # kept rolling the pod (each roll = ~15 min voice/Telegram outage).
+  rollback:
+    timeout: 30m
+    cleanupOnFail: false
   uninstall:
     keepHistory: false
   # Raise the Deployment progress deadline (10 min default) so helm's wait does not
@@ -415,11 +421,41 @@ spec:
                 git config --global --add url."https://github.com/".insteadOf "git://github.com"
                 git config -l --show-origin | grep url || true
 
+                # npm_try: ONE bounded attempt (2026-12-12). A hung `npm install -g
+                # openclaw` blocked init for 17 min with no CPU/IO; killing it by hand
+                # left a half-replaced install (missing @openclaw/fs-safe) that the old
+                # WARN-and-continue path would have booted. Now every attempt has a
+                # time limit, a failed attempt is retried once after removing npm's
+                # leftover staging dirs, and the openclaw host itself is FATAL if it
+                # still fails (init exits non-zero; kubelet re-runs init).
+                npm_try() {
+                  timeout -k 30 900 npm install -g --prefix /home/node/.openclaw "$1"
+                }
+                npm_stage_clean() {
+                  find /home/node/.openclaw/lib/node_modules /home/node/.openclaw/lib/node_modules/@*/ \
+                    -maxdepth 1 -type d -name '.[a-z]*-*' -exec rm -rf {} + 2>/dev/null || true
+                }
                 install_npm() {
                   pkg="$1"
                   echo "npm install -g $pkg..."
-                  if ! npm install -g --prefix /home/node/.openclaw "$pkg"; then
-                    echo "WARN: npm install failed for $pkg (continuing)"
+                  if ! npm_try "$pkg"; then
+                    echo "WARN: npm install failed or timed out for $pkg -- retrying once"
+                    npm_stage_clean
+                    if ! npm_try "$pkg"; then
+                      echo "WARN: npm install failed for $pkg (continuing)"
+                    fi
+                  fi
+                }
+                install_npm_required() {
+                  pkg="$1"
+                  echo "npm install -g $pkg (required)..."
+                  if ! npm_try "$pkg"; then
+                    echo "WARN: npm install failed or timed out for $pkg -- retrying once"
+                    npm_stage_clean
+                    if ! npm_try "$pkg"; then
+                      echo "FATAL: npm install failed twice for $pkg -- refusing to boot a possibly half-installed host"
+                      exit 1
+                    fi
                   fi
                 }
                 install_pip() {
@@ -450,7 +486,13 @@ spec:
                 # are all published in lockstep at 2026.6.11 (@openclaw/discord
                 # 2026.6.11 declares peerDependencies openclaw>=2026.6.11) and the
                 # host bundles the matching plugin-sdk. Keep all three on the same version.
-                install_npm openclaw@2026.11.1
+                install_npm_required openclaw@2026.11.1
+                # Prove the host actually loads (a half-replaced install still has a
+                # package.json and a full dist/ -- the 2026-12-12 breakage looked intact).
+                if ! node -e 'import("/home/node/.openclaw/lib/node_modules/openclaw/dist/index.js").catch(e=>{console.error(e.message);process.exit(1)})'; then
+                  echo "FATAL: openclaw host does not import after install"
+                  exit 1
+                fi
 
                 install_npm @openai/codex
                 install_npm @google/gemini-cli
