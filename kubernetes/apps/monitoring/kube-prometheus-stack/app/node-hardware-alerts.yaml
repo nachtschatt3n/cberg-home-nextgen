@@ -106,7 +106,13 @@ spec:
           # shipped from Talos via KmsgLogConfig and counted by the edot-collector
           # count/hwerrors connector (metric labelled by net_peer_ip = node). Catches
           # hardware errors that don't trip EDAC or crash the node outright.
-          expr: increase(talos_kernel_hardware_errors_total[1h]) > 0
+          # count_over_time, not increase(): the connector/exporter pair is not
+          # a monotonic counter. Each sample is one batch's count (1, 2, 1, ...)
+          # stamped at arrival, so increase() reads 0 on a run of 1s and on a
+          # single line (needs two samples). Measured 2026-12-12; same trap as
+          # the removed TalosKmsgNodeSilent below. "Any sample in 1h" = "any
+          # matching line in 1h". Value = number of batches, roughly lines.
+          expr: sum by (net_peer_ip) (count_over_time(talos_kernel_hardware_errors_total[1h])) > 0
           for: 0m
           labels:
             severity: critical
@@ -125,13 +131,14 @@ spec:
           # device, counted by the edot count/hwerrors connector
           # (talos_kernel_storage_errors). On 12-11 the kubelet preempted a
           # Longhorn instance-manager; 10 pods ran on shut-down ext4 mounts for
-          # ~16 h while Longhorn showed every volume healthy. The series only
-          # exists after the first match, so the second branch fires when it
-          # first APPEARS (increase() needs two samples). Absence is guarded by
-          # TalosKmsgPipelineDown below (the kmsg_lines metric, same connector).
-          expr: >-
-            (increase(talos_kernel_storage_errors_total[1h]) > 0)
-            or (talos_kernel_storage_errors_total unless talos_kernel_storage_errors_total offset 1h)
+          # ~16 h while Longhorn showed every volume healthy. count_over_time,
+          # not increase() (see NodeKernelHardwareError): the first version
+          # used increase() + an "appeared" arm and would have resolved an
+          # hour into an ongoing incident. With the "error -5" / emergency_ro
+          # patterns a dead mount keeps producing samples, so this stays
+          # firing until an hour after the last failing I/O. Absence is
+          # guarded by TalosKmsgPipelineDown / TalosKmsgSenderStalled.
+          expr: sum by (net_peer_ip) (count_over_time(talos_kernel_storage_errors_total[1h])) > 0
           for: 0m
           labels:
             severity: critical
@@ -148,6 +155,35 @@ spec:
               attributes.log_source:talos-kernel AND attributes.net.peer.ip:"{{ $labels.net_peer_ip }}"
               AND body.text:*EXT4-fs*. Fix: scale the workload to 0, wait for the volume to
               detach, scale back (docs/sops/longhorn.md).
+        - alert: TalosKmsgSenderStalled
+          # 2026-12-12: after an edot-collector roll, nuc14-01's kmsg sender
+          # stayed pinned to the deleted pod IP (connected UDP socket, Cilium
+          # socket-LB translated once at connect()) while its service-log
+          # sender (5173) re-dialled. TalosKernelLogsMissingFromNode needs 3h
+          # of silence; this fires in ~40 min. Kernel lines arrive on both
+          # channels 1:1, so "kernel lines on 5173 in 30m but none on 5171"
+          # can only be a stalled kmsg sender. A quiet node (no kernel lines
+          # at all) does not fire: the left side is empty too.
+          expr: >-
+            (sum by (net_peer_ip) (count_over_time(talos_service_kernel_lines_total[30m])) > 0)
+            unless on (net_peer_ip)
+            (sum by (net_peer_ip) (count_over_time(talos_kernel_kmsg_lines_total[30m])) > 0)
+          for: 10m
+          labels:
+            severity: warning
+            category: node-hardware
+            component: kernel-kmsg
+          annotations:
+            summary: "kmsg sender on node {{ $labels.net_peer_ip }} is stalled (kernel lines arrive only on the service-log channel)"
+            description: >-
+              Node {{ $labels.net_peer_ip }} ships kernel lines over the Talos service-log
+              channel (5173) but none over kmsg (5171) for 30 minutes. Usual cause: an
+              edot-collector roll left the node's connected UDP kmsg socket on the old pod IP.
+              Check: talosctl -n {{ $labels.net_peer_ip }} netstat -u -a -p | grep 5171 (must
+              point at the current edot-collector pod IP). Fix: the url toggle in
+              docs/troubleshooting/node-reboot-observability.md (patch KmsgLogConfig
+              ship-kmsg-to-otel to :5172, then back to :5171). The kernel error alerts still
+              see this node through the 5173 channel meanwhile.
         # REMOVED 2026-08-09: TalosKmsgNodeSilent fired continuously and falsely.
         # The rule assumed talos_kernel_kmsg_lines_total behaves as a monotonic
         # counter, but the OTel count-connector/prometheus-exporter pair reports a

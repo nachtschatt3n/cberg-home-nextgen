@@ -45,3 +45,30 @@ spec:
             description: 'etcd cluster "{{ $labels.job }}": database size in use on instance {{ $labels.instance }} is {{ $value | humanizePercentage }} of the actual allocated disk space, please run defragmentation (e.g. etcdctl defrag) to retrieve the unused fragmented disk space.'
             runbook_url: https://runbooks.prometheus-operator.dev/runbooks/etcd/etcddatabasehighfragmentationratio
             summary: etcd database size in use is less than 50% of the actual allocated storage.
+    - name: etcd-stalls
+      rules:
+        - alert: EtcdLeaseRenewalErrorsHigh
+          # 2026-12-12: etcd stalls (I/O contention on the NVMe that etcd shares
+          # with Longhorn, containerd and CI) make lease GET/PUT calls fail with
+          # 500/504 "etcdserver: request timed out". Every leader-elected
+          # controller (csi-*, cilium-operator, elastic-operator, flux, kcm,
+          # scheduler, ...) then misses its renew deadline and restarts. The
+          # leader-change count misses stalls that do not move the leader
+          # (07:36Z that day), so measure the failed lease calls directly.
+          # Per 6h, cluster-wide: rose from 0-700 two weeks earlier to
+          # 1,000-1,700 on 12-11/12. A healthy etcd serves ~0.
+          expr: sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[6h])) > 500
+          for: 30m
+          labels:
+            severity: warning
+            category: platform
+            component: etcd
+          annotations:
+            summary: "etcd stalls: {{ $value | printf \"%.0f\" }} failed lease calls in 6h"
+            description: >-
+              The API server returned {{ $value | printf "%.0f" }} 5xx answers on Lease objects in the
+              last 6 hours, i.e. etcd stalled long enough for controllers to lose leader election
+              (expect restarts of csi-*, cilium-operator, elastic-operator, flux controllers).
+              Check etcd WAL fsync / backend commit latency per node and what was writing to the
+              node disks at the time (CI runners, Longhorn rebuilds). Background: the 2026-12-12
+              section on instance-manager loss in docs/sops/longhorn.md.

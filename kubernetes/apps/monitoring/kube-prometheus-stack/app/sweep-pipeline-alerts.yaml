@@ -46,3 +46,29 @@ spec:
               A quiet cluster is NOT evidence of a healthy one while this fires: nothing is
               sweeping. Check the Mac mini, the OpenClaw sweep cron (8163c139), and the
               sweep-heartbeat Job logs.
+        - alert: SweepCronSweepMissed
+          # 2026-12-12: no cron sweep ran for 58h (the 12-12 02:00Z run was
+          # blocked) and nothing paged. SweepPipelineDead keys on the
+          # sweep-heartbeat CronJob, which only FAILS when no cycle of ANY
+          # trigger exists for 50h -- and the windows' 0/1-row bookkeeping
+          # cycles (trigger=manual) satisfy that every night. Its cron-only
+          # arm is WARN-only by design (65aca3909). This rule uses the
+          # independent liveness gauge maintenance-plan.py pushes to the
+          # Pushgateway (job maintenance-window-liveness): the start time of
+          # the newest trigger=cron cycle. The cron runs every 48h, so 52h =
+          # one missed run plus 4h grace. A stale push (nothing pushing) only
+          # makes the age grow, so it still fires.
+          expr: (time() - sweep_cron_newest_cycle_timestamp_seconds) > 52 * 3600
+          for: 30m
+          labels:
+            severity: warning
+            category: pipeline
+            component: sweep
+          annotations:
+            summary: "No scheduled operation sweep for {{ $value | humanizeDuration }}"
+            description: >-
+              The newest trigger=cron sweep cycle started {{ $value | humanizeDuration }} ago (cron
+              runs every 48h). The cluster is not being swept on schedule even though windows and
+              manual cycles keep the heartbeat green. Check the OpenClaw cron 8163c139 lastRun, the
+              daily-operation session, and quota/usage-limit blocks; then run one
+              `operation sweep`.

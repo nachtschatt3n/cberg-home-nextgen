@@ -417,12 +417,25 @@ data:
     connectors:
       # Counts Talos kmsg lines matching hardware-error patterns (MCE / machine
       # check / Hardware Error / thermal), labelled by source node, into a metric.
+      #
+      # The two ERROR counters below read kernel lines from BOTH channels: the
+      # kmsg sender (5171, log_source=talos-kernel) and the Talos service-log
+      # sender (5173, log_source=talos-service, talos-service=kernel), which
+      # carries the same kernel lines (1:1 over 14 days, checked 2026-12-12).
+      # Reason: the kmsg sender pins its connected UDP socket to one collector
+      # pod and does not re-dial after a collector roll (Recreate strategy), so
+      # on 2026-12-12 nuc14-01 shipped no kmsg for ~4h after a config edit and
+      # both error alerts were blind on it. The 5173 sender re-dialled. The
+      # alerts only test "any sample", so counting a line twice is harmless.
+      # talos_kernel_kmsg_lines stays kmsg-only so a stalled kmsg sender stays
+      # detectable (TalosKmsgSenderStalled compares it with
+      # talos_service_kernel_lines).
       count/hwerrors:
         logs:
           talos_kernel_hardware_errors:
-            description: Talos kmsg hardware-error lines (mce/machine check/Hardware Error/thermal)
+            description: Talos kernel hardware-error lines (mce/machine check/Hardware Error/thermal), kmsg + service-log channels
             conditions:
-              - 'log.attributes["log_source"] == "talos-kernel" and IsString(log.body) and IsMatch(log.body, "(?i)(mce:|machine check|hardware error|uncorrected|cpu[0-9]+: machine check|thermal throttl|critical temperature)")'
+              - '(log.attributes["log_source"] == "talos-kernel" or (log.attributes["log_source"] == "talos-service" and log.attributes["talos-service"] == "kernel")) and IsString(log.body) and IsMatch(log.body, "(?i)(mce:|machine check|hardware error|uncorrected|cpu[0-9]+: machine check|thermal throttl|critical temperature)")'
             attributes:
               - key: net.peer.ip
           # Counts kmsg lines that mean a mounted filesystem lost its block device
@@ -432,10 +445,19 @@ data:
           # ext4 mounts for ~16 h while Longhorn reported every volume healthy,
           # and these exact lines were in Elasticsearch the whole time. Every
           # pattern below had 0 hits on all nodes 2026-11-28..12-11 15:30Z.
+          # Extended the same day: those patterns only match the first ~40 s of
+          # the incident. For the following ~16 h the dead mounts logged
+          # "EXT4-fs warning (device sdX): ...: error -5 reading directory
+          # block" (1,902 lines) and "ext4: Unknown parameter 'emergency_ro'"
+          # (7,161 lines, remount attempts) and nothing else. 30 days of ES
+          # history: emergency_ro only in that window; "EXT4-fs warning ...
+          # Error -5" also on 2026-11-28..30 (ext4_trim_all_free on sdt,
+          # nuc14-01, during the 22:00 trim) -- a real earlier EIO, i.e. a
+          # true positive, not noise.
           talos_kernel_storage_errors:
-            description: Talos kmsg filesystem/block I/O failure lines (ext4 shutdown, JBD2/Buffer I/O errors, lost writes)
+            description: Talos kernel filesystem/block I/O failure lines (ext4 shutdown, EIO, JBD2/Buffer I/O errors, lost writes), kmsg + service-log channels
             conditions:
-              - 'log.attributes["log_source"] == "talos-kernel" and IsString(log.body) and IsMatch(log.body, "(?i)(EXT4-fs error|EXT4-fs \\(sd[a-z]+\\): shut down requested|JBD2: I/O error|Aborting journal|Buffer I/O error|device offline error|failed to convert unwritten extents|I/O error, dev sd)")'
+              - '(log.attributes["log_source"] == "talos-kernel" or (log.attributes["log_source"] == "talos-service" and log.attributes["talos-service"] == "kernel")) and IsString(log.body) and IsMatch(log.body, "(?i)(EXT4-fs error|EXT4-fs \\(sd[a-z]+\\): shut down requested|EXT4-fs warning \\(device sd[a-z]+\\):.*error -5|Unknown parameter .emergency_ro.|JBD2: I/O error|Aborting journal|Buffer I/O error|device offline error|failed to convert unwritten extents|I/O error, dev sd)")'
             attributes:
               - key: net.peer.ip
           # Counts EVERY kmsg line per node, so we can tell a node has gone
@@ -448,6 +470,16 @@ data:
             description: All Talos kmsg lines received, labelled by source node
             conditions:
               - 'log.attributes["log_source"] == "talos-kernel"'
+            attributes:
+              - key: net.peer.ip
+          # Kernel lines that arrived over the service-log channel (5173), per
+          # node. A node with lines here but none in talos_kernel_kmsg_lines is
+          # a stalled kmsg sender (alert TalosKmsgSenderStalled), found in
+          # ~40 min instead of the 3 h heartbeat window.
+          talos_service_kernel_lines:
+            description: Talos kernel lines received over the service-log channel, labelled by source node
+            conditions:
+              - 'log.attributes["log_source"] == "talos-service" and log.attributes["talos-service"] == "kernel"'
             attributes:
               - key: net.peer.ip
 
@@ -468,7 +500,9 @@ data:
         logs/talos-service:
           receivers: [udp_log/talos-service]
           processors: [memory_limiter, transform/talos-service-name, batch]
-          exporters: [elasticsearch/syslog]
+          # count/hwerrors: kernel lines on this channel feed the error
+          # counters too (see the connector comment).
+          exporters: [elasticsearch/syslog, count/hwerrors]
         logs/unifi:
           receivers: [udp_log/unifi]
           processors: [memory_limiter, resource/unifi, batch]
