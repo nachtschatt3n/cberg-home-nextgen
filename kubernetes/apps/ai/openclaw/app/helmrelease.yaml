@@ -2138,6 +2138,8 @@ spec:
                         initDataMaxAgeSec: 3600,
                         viewers: [
                           { name: 'mathias', telegramIdEnv: 'TELEGRAM_ID_MATHIAS', account: 'default', agents: ['main'] },
+                          // Andrea: her own Juno only (operator approved 2026-12-12).
+                          { name: 'andrea', telegramIdEnv: 'TELEGRAM_ID_ANDREA', account: 'default', agents: ['juno-andrea'] },
                         ],
                       },
                     };
