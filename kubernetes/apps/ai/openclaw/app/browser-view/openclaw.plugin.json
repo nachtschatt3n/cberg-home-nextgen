@@ -3,25 +3,55 @@
   "name": "Browser live view",
   "description": "Telegram Mini App live view of an agent's camofox browser (watch only, allowlisted viewers).",
   "version": "0.1.0",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "browser_live_view"
+    ]
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "camofoxUrl": { "type": "string" },
-      "publicOrigin": { "type": "string" },
-      "frameIntervalMs": { "type": "number" },
-      "initDataMaxAgeSec": { "type": "number" },
+      "camofoxUrl": {
+        "type": "string"
+      },
+      "publicOrigin": {
+        "type": "string"
+      },
+      "frameIntervalMs": {
+        "type": "number"
+      },
+      "initDataMaxAgeSec": {
+        "type": "number"
+      },
       "viewers": {
         "type": "array",
         "items": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["telegramIdEnv", "agents"],
+          "required": [
+            "telegramIdEnv",
+            "agents"
+          ],
           "properties": {
-            "name": { "type": "string" },
-            "telegramIdEnv": { "type": "string" },
-            "account": { "type": "string" },
-            "agents": { "type": "array", "items": { "type": "string" } }
+            "name": {
+              "type": "string"
+            },
+            "telegramIdEnv": {
+              "type": "string"
+            },
+            "account": {
+              "type": "string"
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       }
