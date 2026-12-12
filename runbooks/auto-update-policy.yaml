@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.12.04"
+version: "2026.12.12"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -680,6 +680,13 @@ deny:
       reverted the whole 7-PR batch. The bump goes through that plan, which
       renames the Job in the same commit. Remove this rule once the Job is
       renamed per bump automatically or carries kustomize.toolkit.fluxcd.io/force.
+  # hold since 2026-12-12; review 2027-01-10; reason: voice measurement in progress; manual updates only
+  - match: "*ohf-voice/app-voice-support-standalone*"
+    reason: "hold since 2026-12-12; review 2027-01-10; reason: voice measurement in progress; manual updates only"
+  # hold since 2026-12-12; review 2027-01-10; reason: voice measurement in progress; manual updates only
+  # (must stay above the permanent HA rule below: first match wins)
+  - match: "*home-assistant/home-assistant*"
+    reason: "hold since 2026-12-12; review 2027-01-10; reason: voice measurement in progress; manual updates only"
   - match: "*home-assistant/home-assistant*"
     max: patch
     post_apply_gate: ha-integration
