@@ -90,6 +90,9 @@ spec:
           app.kubernetes.io/name: the-ninth-banner-runner
           ci.cberg.home/lane: cpu
           ci.cberg.home/suite: gha-runner
+          # shared by every Ninth Banner CI pod in ci-runner (both ARC pools +
+          # the test shard Jobs): topologySpreadConstraints below (2026-12-12)
+          ci.cberg.home/spread: tnb-ci
       spec:
         # Negative priority, never preempts (cluster-scoped, from
         # ../../the-ninth-banner-tests/app/priorityclass.yaml).
@@ -107,6 +110,17 @@ spec:
           fsGroup: 1001
           seccompProfile:
             type: RuntimeDefault
+        # 2026-12-12 (etcd/disk, CI writes share the NVMe with etcd): spread
+        # all Ninth Banner CI pods (this label is also on the other ARC pool
+        # and the shard Job template) over the nodes; nuc14-01 took 38% of
+        # runner pods. Soft: ScheduleAnyway never leaves a pod Pending.
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                ci.cberg.home/spread: tnb-ci
         affinity:
           # Owner, 2026-10-12: nuc14-02 is clean again (cooler cleaned, coolest
           # node under the RAPL caps), so the node affinity that kept CI on
@@ -187,9 +201,29 @@ spec:
               - { name: tmp, mountPath: /tmp }
           - name: postgres
             image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+            # 2026-12-12 (etcd/disk): a throwaway test DB, so no durability.
+            # PGDATA lives in RAM (pgdata volume, 256Mi; measured ~40 MB after
+            # the unit step), fsync/sync commit/full-page writes are off and
+            # the WAL is capped so it cannot outgrow the tmpfs between
+            # checkpoints (default max_wal_size 1GB). The image's entrypoint
+            # prepends `postgres` to args that start with "-".
+            args:
+              - "-c"
+              - "fsync=off"
+              - "-c"
+              - "synchronous_commit=off"
+              - "-c"
+              - "full_page_writes=off"
+              - "-c"
+              - "max_wal_size=64MB"
+              - "-c"
+              - "min_wal_size=32MB"
             env:
               - { name: POSTGRES_PASSWORD, value: postgres }
-              - { name: PGDATA, value: /tmp/pgdata }
+              # a subdir: initdb must chmod 0700 its data dir, and uid 70 does
+              # not own the emptyDir's mount root
+              - { name: PGDATA, value: /pgdata/data }
+              - { name: POSTGRES_INITDB_ARGS, value: "--no-sync" }
             securityContext:
               runAsNonRoot: true
               runAsUser: 70
@@ -199,8 +233,12 @@ spec:
                 drop: ["ALL"]
             resources:
               # 2026-12-11 cpu request 100m -> 50m: measured p99 0.011 CPU (7d)
+              # 2026-12-12 memory limit 512Mi -> 768Mi: the in-RAM PGDATA
+              # (tmpfs, up to 256Mi) is charged to this container.
               requests: { cpu: 50m, memory: 128Mi }
-              limits: { cpu: 500m, memory: 512Mi }
+              limits: { cpu: 500m, memory: 768Mi }
+            volumeMounts:
+              - { name: pgdata, mountPath: /pgdata }
         volumes:
           # runner agent + _work (checkout, node_modules, tool cache)
           - name: runner
@@ -210,3 +248,7 @@ spec:
             emptyDir: { sizeLimit: 4Gi }
           - name: tmp
             emptyDir: { sizeLimit: 4Gi }
+          # Postgres sidecar data dir, in RAM (2026-12-12; was /tmp/pgdata
+          # in the container's writable layer on the node's NVMe)
+          - name: pgdata
+            emptyDir: { medium: Memory, sizeLimit: 256Mi }

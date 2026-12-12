@@ -39,6 +39,8 @@
 # <results>/<job>/pics/shard-N/<source>/, at most PICS_CAP_MB (default 200,
 # max 2000) per Job (split evenly over the shards; INDEX.txt lists what was
 # copied and what was over the cap).
+# Clone (clone.sh): SPARSE=1 (default; 0 when PICS=1) fetches blobless and
+# checks out everything but /docs/art/review-shots/; SPARSE=0 the full tree.
 # NAS workspace (SOP §2f): NAS=1 (default for clipgate and the browser suites,
 # 0 for unit/sims) mounts /nas/shared read-only; NAS_OUT=1 also mounts
 # /nas/farm/<job> read-write (only then is a farm folder created) and copies each shard's results to /nas/farm/<job>/shard-N/results,
@@ -139,6 +141,11 @@ elif [ -n "$clip_args" ]; then
 fi
 pics="${PICS:-0}"; pics_env="${PICS_ENV:-}"; pics_cap="${PICS_CAP_MB:-200}"
 [[ "$pics" =~ ^[01]$ ]] || { echo "PICS must be 0 or 1"; exit 2; }
+# SPARSE (clone.sh): 1 = blobless fetch, checkout without /docs/art/review-shots/
+# (disk writes, 2026-12-12); default 0 for picture jobs (PICS=1), whose art
+# specs may compose committed review shots, else 1.
+sparse="${SPARSE:-$([ "$pics" = 1 ] && echo 0 || echo 1)}"
+[[ "$sparse" =~ ^[01]$ ]] || { echo "SPARSE must be 0 or 1"; exit 2; }
 [[ "$pics_env" =~ ^([A-Z][A-Z0-9_]*(_DIR|_SHOTS)( |$))*$ ]] || { echo "PICS_ENV: names of picture-folder variables (ending _DIR or _SHOTS), space-separated"; exit 2; }
 [[ "$pics_cap" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$pics_cap" -le 2000 ] || { echo "PICS_CAP_MB must be 1..2000"; exit 2; }
 # Per-JOB parallelism: CPU/SwiftShader mode 2, GPU mode 3 (below). The
@@ -259,7 +266,7 @@ sed -e "s|__JOB_NAME__|tnb-probe|g" -e "s|__REF__|$sha|g" -e "s|__SUITE__|$suite
     -e "s|__EPH_REQ__|$eph_req|g" -e "s|__EPH_LIM__|$eph_lim|g" \
     -e "s|__CHROMIUM_ARGS__||g" -e "s|__SPECS__||g" -e "s|__PROJECT__||g" \
     -e "s|__CLIP_ARGS__||g" -e "s|__PICS__|0|g" -e "s|__PICS_ENV__||g" -e "s|__PICS_CAP_MB__|$pics_cap|g" \
-    -e "s|__NAS_OUT__|0|g" -e "$nas_sed" -e "$nasout_sed" "$TEMPLATE" > "$probe"
+    -e "s|__NAS_OUT__|0|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" "$TEMPLATE" > "$probe"
 # the pod's CPU request comes from the rendered pod spec, never hardcoded
 req_m="$(python3 "$admit" podreq "$probe")" || { rm -f "$probe"; echo "admission: cannot read the pod CPU request from the rendered template"; exit 3; }
 rm -f "$probe"
@@ -290,7 +297,7 @@ render() {
         -e "s|__EPH_REQ__|$eph_req|g" -e "s|__EPH_LIM__|$eph_lim|g" \
         -e "s|__CHROMIUM_ARGS__|$chromium_args|g" -e "s|__SPECS__|${SPECS:-}|g" -e "s|__PROJECT__|${PROJECT:-}|g" \
         -e "s|__CLIP_ARGS__|$clip_args|g" -e "s|__PICS__|$pics|g" -e "s|__PICS_ENV__|$pics_env|g" -e "s|__PICS_CAP_MB__|$pics_cap|g" \
-        -e "s|__NAS_OUT__|$nas_out|g" -e "$nas_sed" -e "$nasout_sed" \
+        -e "s|__NAS_OUT__|$nas_out|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" \
         "$TEMPLATE" > "$2"
 }
 if [ "${DRY_RUN:-0}" = 1 ]; then

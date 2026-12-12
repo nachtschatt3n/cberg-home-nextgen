@@ -48,6 +48,9 @@ spec:
         ci.cberg.home/suite: __SUITE__
         # browser | cpu (resource profile only; no admission gate since 2026-10-06)
         ci.cberg.home/lane: __LANE__
+        # shared by every Ninth Banner CI pod in ci-runner (both ARC runner
+        # pools + these shards): the node-wide topology spread below (2026-12-12)
+        ci.cberg.home/spread: tnb-ci
     spec:
       restartPolicy: Never
       # Per-shard time limit, counted from THIS pod's start (clone included),
@@ -75,13 +78,19 @@ spec:
         fsGroup: 1001
         seccompProfile:
           type: RuntimeDefault
+      # 2026-12-12 (etcd/disk): spread ALL Ninth Banner CI pods (ARC runners
+      # + shards, label ci.cberg.home/spread) over the nodes; nuc14-01 took
+      # 38% of runner pods. Replaces the per-Job selector
+      # (batch.kubernetes.io/job-name): the API allows only one constraint per
+      # topologyKey + whenUnsatisfiable, and this one also spreads a Job's own
+      # shards. Soft (ScheduleAnyway), never blocks a pod.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
-              batch.kubernetes.io/job-name: __JOB_NAME__
+              ci.cberg.home/spread: tnb-ci
       initContainers:
         - name: clone
           # Pinned by multi-arch INDEX digest; tag kept for readability. Bump
@@ -93,6 +102,12 @@ spec:
               value: "__REF__"
             - name: REPO_URL
               value: https://github.com/nachtschatt3n/the-ninth-banner.git
+            # 1 (default): blobless fetch + sparse checkout without
+            # /docs/art/review-shots/ (~4.9 GB -> a fraction per pod, 2026-12-12);
+            # 0: full tree (the trigger sets 0 for PICS=1; SPARSE=0|1 overrides).
+            # clone.sh treats anything but 0 as 1.
+            - name: SPARSE
+              value: "__SPARSE__"
           securityContext: &csc
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

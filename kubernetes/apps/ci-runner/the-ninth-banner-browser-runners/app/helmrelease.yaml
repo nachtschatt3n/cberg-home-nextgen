@@ -66,6 +66,9 @@ spec:
           app.kubernetes.io/name: the-ninth-banner-runner
           ci.cberg.home/lane: browser
           ci.cberg.home/suite: gha-browser
+          # shared by every Ninth Banner CI pod in ci-runner (both ARC pools +
+          # the test shard Jobs): topologySpreadConstraints below (2026-12-12)
+          ci.cberg.home/spread: tnb-ci
       spec:
         # Negative priority, never preempts (cluster-scoped, from
         # ../../the-ninth-banner-tests/app/priorityclass.yaml).
@@ -83,6 +86,17 @@ spec:
           fsGroup: 1001
           seccompProfile:
             type: RuntimeDefault
+        # 2026-12-12 (etcd/disk, CI writes share the NVMe with etcd): spread
+        # all Ninth Banner CI pods (this label is also on the other ARC pool
+        # and the shard Job template) over the nodes; nuc14-01 took 38% of
+        # runner pods. Soft: ScheduleAnyway never leaves a pod Pending.
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                ci.cberg.home/spread: tnb-ci
         affinity:
           # Owner, 2026-10-12: nuc14-02 is clean again (cooler cleaned, coolest
           # node under the RAPL caps), so the node affinity that kept CI on
