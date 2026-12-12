@@ -22,9 +22,12 @@ reports NOT VERIFIED, never clean.
 
 Retry crons (2026-09-14). A window that declares `retry_after_min: N` also
 needs a SECOND cron at start+N running `maintenance-window retry --window
-<id>` — the skill's retry verb is a no-op whenever ANY window_runs row exists
-for (slot, today), so it only re-fires an occurrence the console never picked
-up. The driving cron cannot tell those apart: it reports `ok` on DELIVERY of
+<id>` — the skill's retry verb is a no-op when a finished row, or a `running`
+row younger than 75 min, exists for (slot, today), so it only re-fires an
+occurrence the console never picked up — or (2026-12-12) one whose run died
+and left its `running` row open, and only when the headless dispatcher pane
+PROVES that run exited (it then finalizes the row aborted and re-fires
+headless-only; unprovable liveness fails loud, exit 15). The driving cron cannot tell those apart: it reports `ok` on DELIVERY of
 the prompt, not on completion, and five nightly dates were lost that way.
 --render prints the retry `cron add`; --check asserts it exists/enabled/at the
 derived expression, and flags a retry cron for a window that declares no

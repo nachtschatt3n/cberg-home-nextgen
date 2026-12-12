@@ -277,6 +277,11 @@ def test_maintenance_window(mw):
                 return Res(ledger["rc"], "", "psql: connection refused")
             c = ledger["counts"]
             n = c.pop(0) if len(c) > 1 else c[0]
+            if "SELECT id, outcome" in " ".join(argv):
+                # retry's row reader (2026-12-12): n FINISHED rows for today --
+                # "a row exists" still means picked up. Stale-row cases live in
+                # runbooks/tests/test-mw-retry-stale-row.py.
+                return Res(0, "".join(f"{i + 1}|green|0|200\n" for i in range(n)))
             return Res(0, f"{n}\n")
         raise AssertionError(f"unexpected subprocess {argv}")
 
@@ -654,6 +659,11 @@ def test_headless(mw, op):
                 return Res(ledger["rc"], "", "psql: connection refused")
             c = ledger["counts"]
             n = c.pop(0) if len(c) > 1 else c[0]
+            if "SELECT id, outcome" in " ".join(argv):
+                # retry's row reader (2026-12-12): n FINISHED rows for today --
+                # "a row exists" still means picked up. Stale-row cases live in
+                # runbooks/tests/test-mw-retry-stale-row.py.
+                return Res(0, "".join(f"{i + 1}|green|0|200\n" for i in range(n)))
             return Res(0, f"{n}\n")
         raise AssertionError(f"unexpected subprocess {argv}")
 

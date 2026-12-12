@@ -1,7 +1,7 @@
 # SOP: maintenance-windows — planning + executing NON-safe updates
 
-> Version: `2026.12.08`
-> Last Updated: `2026-12-08`
+> Version: `2026.12.12`
+> Last Updated: `2026-12-12`
 
 ## 1) Description
 
@@ -593,6 +593,7 @@ count, diff, round-trip or served-bytes check **is** a reject. See
 | Cron `error`, exit 14 `the dispatcher REFUSED run=...` / `no STARTED/REFUSED marker` | a job of the same kind is still running (e.g. a long sweep), or the dispatcher pane is wedged | look at the `ai-server-cron` pane and `~/Library/Logs/cberg-headless/`; a refused duplicate needs no action, a wedged pane: ctrl-c and restart the dispatcher (running jobs keep going) |
 | Window cron `error`, exit 8 `console is not at the prompt (state 'busy' or 'menu')` | the ops pane was mid-turn, had background agents in flight, or had a menu open at fire time; nothing was typed (F-b8c6b6d6) | by design. The retry cron at start+`retry_after_min` re-fires once the pane is idle; if the occurrence stays lost, run it by hand as an ad-hoc stand-in. Check with `maintenance-window classify` |
 | Window **retry** cron `error`, exit 8 (or 4) `retry 'nightly': today's occurrence (nightly, <date>) is LOST ...` | the scheduled run and its one retry both found the console not at the prompt (busy / background agents / menu, or exhausted and not auto-clearable); nothing was typed and nothing will re-fire it today | by design since 2026-09-26: this is the same-day page. Check `maintenance-window classify`. Once the console is idle, run the nightly by hand as an ad-hoc stand-in. A completed, non-aborted on-demand (`now`/ad-hoc) run the same Berlin day also counts as covering the nightly (§1) |
+| Window **retry** cron `error`, exit 15 `retry '<slot>': (<slot>, <date>) has a STALE running row (id N, M min old, never finalized) but ...` | the run that opened today's row is gone without closing it, or still alive, and retry could not tell which from the headless dispatcher pane (no dispatcher, the run scrolled out, or it was started via the console) | by design (2026-12-12): never guess. Check `~/Library/Logs/cberg-headless/mw-<slot>.pid` and the newest `*-mw-<slot>-*` log. Dead → `runbooks/window-run-record.py --slot <slot> --run-date <date> --outcome aborted --trigger cron --finalize --notes 'run died; finalized by hand'`, then run the window by hand. Alive → let it finish |
 | Window cron `error`, exit 12 `NO new window_runs row appeared within <N>s` (N = 480 since 2026-11-07, was 300) | the prompt was accepted but the agent never opened its running row (slow start, or a pane that swallows input). On 2026-11-07 a 300s budget raised this falsely: the row landed at 330s and the window ran green (F-b8c6b6d6 / F-8eea4d9e follow-up) | `maintenance-window status` and `window_runs` (`select id, slot, started_at, outcome from window_runs order by id desc limit 5`); if the row now exists the run was merely slow, nothing is lost and the retry cron no-ops; if there is still no row and the headless log is empty or ended early, treat as lost and let the retry cron / an ad-hoc run cover it |
 | Cron log shows `CONSOLE_AUTO_CLEARED` | the ops pane was at context exhaustion and idle; the cron discarded its conversation context (transcript kept) and proceeded (F-7d9b201b, operator-approved) | expected. If it recurs nightly, a long session is being left in the ops pane — end such sessions with `/clear` |
 | `home-operation run --issue X` exits 8 / `MAINTENANCE_WINDOW_HANDOFF_FAILED: ... mid-turn` | the ops console was not at the prompt (mid-turn, background agents in flight, or a menu open); `run-now` never sends into (or /clears) it | nothing is left behind: the say-so is undone (approvals it newly recorded withdrawn → open go/no-go, event `sayso-approval-reverted`; an existing GO it re-scoped gets its original window back, event `rescope-reverted`; the JSON `reverted` list names each). Re-run `home-operation run --issue X` when the console is idle |
@@ -822,7 +823,7 @@ still reported, 3 minutes later than before. If the measured latency approaches
 
 | Exit | Meaning (maintenance-window) |
 |---|---|
-| 0 | delivered (and, for cron, the running row appeared), or a retry no-op (a `window_runs` row already exists — nothing lost) |
+| 0 | delivered (and, for cron, the running row appeared), or a retry no-op (a finished row, a `running` row younger than 75 min, or a stale `running` row whose headless run is provably still RUNNING — nothing lost) |
 | 2 | usage |
 | 3 / 4 | openclaude unreachable, or the pane was refused (wrong cwd, dead, or exhausted in a non-clearable state, or `/clear` did not take) |
 | 5 / 6 | send / ask failed |
@@ -832,6 +833,7 @@ still reported, 3 minutes later than before. If the measured latency approaches
 | 11 | prompt delivered but window_runs could not be read during the poll |
 | 12 | prompt delivered but no new window_runs row appeared in the poll budget |
 | 14 | headless path: the dispatcher refused the run (same kind still running), or no STARTED marker within 45 s after typing -- never a console fallback |
+| 15 | retry found a STALE `running` row (open, > 75 min) but could not PROVE its run is dead (no dispatcher pane, or today's `mw-<slot>` run not on its screen) — nothing finalized, nothing sent; or it proved death but the finalize / headless re-fire failed |
 
 `operation` keeps its own codes:
 
@@ -959,6 +961,7 @@ ls runbooks/maintenance/plans/*.md 2>/dev/null | grep -v README | wc -l  # activ
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.12 | 2026-12-12 | **Retry re-fires a run that died with its row open.** On 12-09/10/11 the nightly `claude -p` run was killed ~10 min after its last turn (background-task ceiling, fixed in `240aa681b`), leaving its Step 0 row at outcome=running; the 05:45 retry treated ANY row as picked up and no-op'd three mornings, nothing paged. `maintenance-window retry` now treats an open `running` row older than 75 min as a candidate and re-fires only on POSITIVE proof of death: the headless dispatcher pane shows `HEADLESS_EXITED` for today's newest `mw-<slot>` run. It then finalizes that row `aborted` in the pod (WRITER DSN, one UPDATE by id that only matches a still-open row) BEFORE re-firing headless-only, with a banner telling the agent not to finalize it again. A run still in flight is a no-op; unprovable liveness is exit 15 with nothing touched, so the failureAlert pages. Test `runbooks/tests/test-mw-retry-stale-row.py`. |
 | 2026.12.08 | 2026-12-08 | **A recorded waiver pushes liveness too.** `window-run-record.py --outcome waived` now best-effort pushes the Pushgateway job `maintenance-window-liveness` after the ledger write, gated by the pure `should_push_liveness()` (finalize OR waived; plain inserts and `running` opens still do not push). Before, a waiver left Prometheus on the old snapshot and `MaintenanceWindowMissed*` kept firing until an unrelated finalize or sweep pushed. Test `runbooks/tests/test-window-run-waiver-pushes-liveness.py` (fails against the previous code). |
 | 2026.11.28 | 2026-11-28 | **Liveness metrics refreshed by every finalized window.** `window-run-record.py --finalize` now best-effort pushes the Pushgateway job `maintenance-window-liveness` (reusing `sweep-run.push_liveness_metrics`, loaded by path) after the ledger write succeeds, so `MaintenanceWindowMissed*` no longer reads a snapshot up to 48h old (previously only `sweep-run.py --reconcile-only` pushed). Never raises, exit code unchanged, one stderr line; on failure the old snapshot ages and `MaintenanceWindowLivenessStale` still pages at 50h. Test `runbooks/tests/test-window-run-liveness-push.py`. |
 | 2026.11.25 | 2026-11-25 | **Plan refinement + supply (operator direction).** New `plan-refine.py` run as Step 0a of EVERY window (plan files only; Step 0 safe-update apply still first to change the cluster): mechanical repairs (patch retarget, dead conflicts_with, bounded review extension), `needs_replan` flag + planner queue for the rest; `effective_review()`/`needs_replan` honoured by SD-10/SD-11; `plan-generate.py` templates (stateless, db-backed with restore proof); planner/review caps per calendar day; WEEKEND-ATTENDED auto-slotting in `window-scheduler.py`. Tests `test-plan-refine.py`, `test-plan-generate.py`, `test-window-scheduler-weekend.py`. |

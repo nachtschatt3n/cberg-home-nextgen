@@ -83,10 +83,22 @@ windows:
                               # The retry cron (`window-crons.py --render` prints
                               # it; --check asserts it exists) calls
                               # `maintenance-window retry --window nightly`, which
-                              # is a NO-OP if ANY window_runs row exists for
-                              # (nightly, today) — including outcome=running, the
-                              # row the window agent now writes at Step 0 start —
-                              # so a live or finished run is never re-fired.
+                              # is a NO-OP when a FINISHED row exists for
+                              # (nightly, today), or a `running` row younger than
+                              # 75 min (may be live) — so a live or finished run
+                              # is never re-fired. STALE ROWS (2026-12-12): on
+                              # 12-09..11 the run was killed (claude -p bg
+                              # ceiling, fixed 240aa681b) and left its row at
+                              # outcome=running, so the old "ANY row = picked
+                              # up" rule no-op'd three mornings. Now an open
+                              # running row older than 75 min is LOST only on
+                              # POSITIVE proof the run is dead: the headless
+                              # dispatcher pane shows HEADLESS_EXITED for today's
+                              # newest mw-nightly run. Then retry finalizes the
+                              # row `aborted` (WRITER DSN, by id) and re-fires
+                              # headless-only; a still-running run is a no-op;
+                              # unprovable liveness (no dispatcher / run not on
+                              # screen) is exit 15, nothing touched — it pages.
                               # If NO row exists and the console is busy /
                               # in a menu (exit 8) or exhausted and not
                               # auto-clearable (exit 4), retry fails LOUDLY,
