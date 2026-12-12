@@ -32,6 +32,7 @@ configMapGenerator:
   - name: openclaw-voice-warmup
     files:
       - voice-warmup/index.js
+      - voice-warmup/lib.js
       - voice-warmup/package.json
       - voice-warmup/openclaw.plugin.json
 generatorOptions:

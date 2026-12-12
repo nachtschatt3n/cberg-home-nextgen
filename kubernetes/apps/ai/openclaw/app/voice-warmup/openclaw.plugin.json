@@ -1,7 +1,7 @@
 {
   "id": "voice-warmup",
   "name": "Voice warm-up",
-  "description": "One silent synthetic turn per voice agent after gateway start and config/plugin reload: warms the request-path plugin registry and the prompt cache.",
+  "description": "Silent synthetic voice-agent turns: warm-up after gateway start/config/plugin reload, and a daytime keep-warm that keeps the 1 h prompt cache alive.",
   "version": "0.1.0",
   "activation": {
     "onStartup": true
@@ -10,8 +10,45 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "agents": { "type": "array", "items": { "type": "string" } },
-      "startDelayMs": { "type": "number" }
+      "agents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "startDelayMs": {
+        "type": "number"
+      },
+      "keepWarm": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "idleMinutes": {
+            "type": "number"
+          },
+          "checkIntervalMs": {
+            "type": "number"
+          }
+        }
+      }
     }
   }
 }

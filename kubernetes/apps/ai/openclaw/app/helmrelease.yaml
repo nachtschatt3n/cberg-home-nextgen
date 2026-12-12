@@ -1227,7 +1227,7 @@ spec:
                 VW_DIR=/home/node/.openclaw/local-plugins/voice-warmup
                 if [ -f /etc/openclaw-voice-warmup/index.js ]; then
                   rm -rf "$VW_DIR" && mkdir -p "$VW_DIR"
-                  cp -L /etc/openclaw-voice-warmup/index.js /etc/openclaw-voice-warmup/package.json \
+                  cp -L /etc/openclaw-voice-warmup/index.js /etc/openclaw-voice-warmup/lib.js /etc/openclaw-voice-warmup/package.json \
                         /etc/openclaw-voice-warmup/openclaw.plugin.json "$VW_DIR/"
                   chown -R 1000:1000 /home/node/.openclaw/local-plugins
                   echo "voice-warmup plugin staged at $VW_DIR"
@@ -1874,8 +1874,15 @@ spec:
                     'main': '57m', 'juno-andrea': '58m', 'vita-mathias': '59m', 'vita-andrea': '61m',
                     'vita-margaret': '62m', 'vita-cora': '63m', 'jerry-mathias': '64m', 'jerry-andrea': '65m',
                   };
+                  // 1 h Anthropic prompt cache for the Haiku voice agents (operator GO
+                  // 2026-12-12). Explicit "long" on the custom anthropic-messages
+                  // provider anthropic-voice -> cache_control {type: ephemeral, ttl: 1h}
+                  // (@openclaw/ai resolveAnthropicEphemeralCacheControl). A cache read
+                  // refreshes the TTL; voice-warmup's keep-warm covers idle gaps.
+                  const famLongCache = new Set(['voice-mathias', 'voice-andrea', 'household']);
                   cfg.agents.list.forEach((a) => {
                     if (!a || !a.id) return;
+                    if (famLongCache.has(a.id)) a.params = Object.assign({}, a.params, { cacheRetention: 'long' });
                     if (famHbOff.has(a.id)) a.heartbeat = { every: '0m' };
                     else {
                       a.heartbeat = a.heartbeat || {};
@@ -2234,9 +2241,27 @@ spec:
                     const vwPaths = new Set(cfg.plugins.load.paths || []);
                     vwPaths.add(vwDir);
                     cfg.plugins.load.paths = [...vwPaths];
+                    // keepWarm (operator GO 2026-12-12): 06:30-22:30 Europe/Berlin, any
+                    // Anthropic voice agent idle > 50 min gets one silent refresh turn,
+                    // so the 1 h prompt cache (cacheRetention long, set on the agents
+                    // below) never goes cold in the day. NOT `voice` (local gemma: no
+                    // Anthropic cache; Ollama keep_alive=-1 keeps it resident).
+                    // allowConversationAccess: the model_call_ended activity hook (a
+                    // real HA turn resets the idle clock) must not be blocked the way
+                    // heartbeat-local's hook was.
                     cfg.plugins.entries['voice-warmup'] = {
                       enabled: true,
-                      config: { agents: ['voice-mathias', 'voice-andrea', 'household', 'voice'], startDelayMs: 20000 },
+                      hooks: { allowConversationAccess: true },
+                      config: {
+                        agents: ['voice-mathias', 'voice-andrea', 'household', 'voice'],
+                        startDelayMs: 20000,
+                        keepWarm: {
+                          enabled: true,
+                          agents: ['voice-mathias', 'voice-andrea', 'household'],
+                          start: '06:30', end: '22:30', timeZone: 'Europe/Berlin',
+                          idleMinutes: 50, checkIntervalMs: 60000,
+                        },
+                      },
                     };
                   }
 
