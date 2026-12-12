@@ -96,8 +96,11 @@ finding_refs: [F-4b7ecd9c]            # "plex: image plexinc/pms-docker 1.43.5.1
                                       # 1.43.6.11212-fa660d0cd" - queried 2026-12-03 with SWEEP_PG_DSN up
                                       # (`finding list --grep plex` and `--grep pms-docker`). F-ba0fe5d7
                                       # (plex chart source UNRESOLVED) is a different job, not answered here.
-status: draft   # 2026-12-12 final scheduler: round-2 review NEEDS-FIX (not obsolete; premises 9/9 PASS) - G5 discards quick_check via tail -1; (section 1.2 disclosure parenthetical removed by the scheduler 2026-12-12). No window until fixed + re-reviewed; then a nightly after 12-13 with operator GO
-window: null
+review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 9/9 PASS; G5 2-line quick_check gate replay-tested
+status: vetted  # 2026-12-12 final scheduler: vetted after round-3 review. AUTO-BACKUP-GATED; once vetted maintenance-plan.py derives SD-11 pre-approval (interruption-tolerant, backup-restore rollback, nightly). Earlier: round-2 NEEDS-FIX applied in place: G5 now requires quick_check == ok on the whole 2-line output (old tail -1 passed a corrupt DB; fail-proof in G5). Needs re-review before any window; then a nightly after 12-13 with operator GO
+window: "nightly:2026-12-14"   # 2026-12-12 final scheduler: first nightly AFTER the 2026-12-13 Step 0 (reviewer); nightly:2026-12-13 holds
+                                 # mcpo-0.0.22. 40 min fits the nightly budget; no conflicts_with plan holds this slot. SD-11 pre-approved (no per-plan GO by policy; operator may veto by moving the window);
+                                 # push between :32 and :50 past the hour and confirm the butler copy is fresh first.
 premises:
   - id: sts-image-is-current
     why: >-
@@ -216,7 +219,7 @@ No item is marked breaking; no operator migration step is required.
 ### 1.2 Upstream "(Security)" category items
 
 The notes contain two items in Plex's own "(Security)" category. Their
-subject and operational reading are is not reproduced here (`docs/sops/vulnerability-disclosure.md`). This
+subject and operational reading are not reproduced here (`docs/sops/vulnerability-disclosure.md`). This
 plan gates the proxied-auth behaviour as the predecessor did (G7). No sweep
 security finding exists for this image; if one is filed, it belongs on the DB
 and this plan should then carry its `security_ref`.
@@ -553,13 +556,36 @@ calling it a FAIL.
 ```bash
 . /tmp/plex-11212-win/fns.sh
 test -n "$SM_BASE" || { echo "GUARD: SM_BASE unset"; false; }
-n=$(pms sh -c "cd \"$DBDIR\" && \"/usr/lib/plexmediaserver/Plex SQLite\" 'file:com.plexapp.plugins.library.db?mode=ro' 'pragma quick_check; select count(*) from schema_migrations;'" | tail -1)
-echo "SM_NEW=$n"; case "$n" in ''|*[!0-9]*) echo MIG_BAD;; *) [ "$n" -ge "$SM_BASE" ] && echo MIG_OK || echo MIG_BAD;; esac; save SM_NEW "$n"
+out=$(pms sh -c "cd \"$DBDIR\" && \"/usr/lib/plexmediaserver/Plex SQLite\" 'file:com.plexapp.plugins.library.db?mode=ro' 'pragma quick_check; select count(*) from schema_migrations;'" 2>&1)
+qc=$(printf '%s\n' "$out" | sed -n 1p); n=$(printf '%s\n' "$out" | sed -n 2p); nl=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+echo "QC=$qc SM_NEW=$n LINES=$nl"
+if [ "$qc" = ok ] && [ "$nl" = 2 ] && case "$n" in ''|*[!0-9]*) false;; esac && [ "$n" -ge "$SM_BASE" ]; then save SM_NEW "$n"; echo MIG_OK; else echo MIG_BAD; fi
 ```
 
-PASS = `MIG_OK`. Record whether SM_NEW > SM_BASE in the window log (answers
-"does a Plex line change migrate" for future plans). If SM_NEW == SM_BASE,
-§5's DB restore is unnecessary (plain revert). Error text / smaller = FAIL.
+PASS = `MIG_OK`, which requires ALL of: the WHOLE output is exactly two lines,
+line 1 is exactly `ok` (quick_check), line 2 is a number >= `$SM_BASE`. Record
+whether SM_NEW > SM_BASE in the window log (answers "does a Plex line change
+migrate" for future plans). If SM_NEW == SM_BASE, §5's DB restore is
+unnecessary (plain revert). `SM_NEW` is saved ONLY on `MIG_OK`, so after a
+`MIG_BAD` §5.2 finds it unset and takes the 5.3 restore path (a DB that fails
+quick_check is restored even if no migration row was added).
+
+Why the old form was wrong (round-2 review 2026-12-12): it piped the output
+through `tail -1`, keeping only the count and discarding the quick_check
+verdict. Reproduced 2026-12-12 with `sqlite3` on a scratch DB with 448
+`schema_migrations` rows and four overwritten index pages: the same two
+statements print `Error in 2nd command line argument: database disk image is
+malformed`, `*** in database main ***`, `Tree 3 page 165 cell 64: Extends off
+end of page`, ... and finally `448`; `tail -1` = `448` = old `MIG_OK` on a
+corrupt DB. Fail-proof of THIS block (decision lines run verbatim in zsh with
+`pms` stubbed to replay a captured output, `SM_BASE=448`): live 11079 output
+(`ok`,`448`, captured 2026-12-12) -> `MIG_OK`; the corrupt-DB output above ->
+`MIG_BAD`; the real in-pod error for an unopenable DB (`Error: unable to open
+database ... unable to open database file`, captured live 2026-12-12) ->
+`MIG_BAD`; `ok`,`447` (count went backwards) -> `MIG_BAD`; `ok` alone (count
+missing) -> `MIG_BAD`; empty output -> `MIG_BAD`. `2>&1` is deliberate: an
+exec/sqlite error lands in line 1 and fails the `ok` test instead of
+vanishing.
 
 **G6 — LAN and proxied paths serve the new build.**
 
@@ -659,8 +685,9 @@ old binary may instead fail to start (11212's own notes: "Exit with a clear
 error instead of crashing when the library database cannot be opened" is new
 in 11212, so 11079 may crash-loop) — that is the 5.3 case.
 
-5.2 Decide: if G5 recorded SM_NEW == SM_BASE and the old build serves, skip to
-5.4. Otherwise continue with 5.3. An empty `$CP` = STOP (the §3.2 gate never
+5.2 Decide: if G5 recorded SM_NEW == SM_BASE (it saves SM_NEW only on
+`MIG_OK`; unset = G5 failed or never ran = restore) and the old build serves,
+skip to 5.4. Otherwise continue with 5.3. An empty `$CP` = STOP (the §3.2 gate never
 ran) — surface to the operator.
 
 5.3 Restore the §3.2 pre-change copy. In-pod edit of app data on a PVC with no
@@ -744,6 +771,16 @@ this plan `status: blocked` with the failing gate.
   `media-per-item-refresh` (every 6h at :00), `media-library-audit` 01:45,
   `media-plex-fs-classifier` 01:35. A run landing in the outage fails once and
   retries next schedule; §2.7 times the push. Do not suspend them.
+- **Longhorn `auto-delete-pod-when-volume-detached-unexpectedly` is `true`**
+  (since 2026-12-12 13:32Z, `d38494923`). This plan scales nothing and never
+  detaches `plex-config` on purpose: the forward roll is the STS's own
+  delete-then-create, and §5.3 stops PMS via s6 INSIDE the running container
+  (volume stays attached), so the setting does not fire on any step here.
+  Checked live 2026-12-12: pod started 07:35Z, after the volume's
+  `remountRequestedAt` (2026-12-11T15:40Z), so it was not among the pods the
+  setting deleted. If an instance-manager fault does detach the volume
+  mid-window, Longhorn now deletes the pod and the STS recreates it: during
+  §5.3 that aborts the exec, which is the existing "re-run the block" case.
 - **Post-start background work**: AAC re-analysis (§1.1) and loudness analysis
   may raise CPU on the node for a while after start; transient, but a
   same-node CPU-sensitive gate in another plan could misread it.

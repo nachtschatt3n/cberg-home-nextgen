@@ -134,10 +134,17 @@ premises:
     why: "Stage 10 exists because both emptyDir volumes have no sizeLimit; once a limit is set this stage is done and must not be re-run."
     run: kubectl get deploy source-controller -n flux-system -o jsonpath='{.spec.template.spec.volumes[*].emptyDir}'
     expect_exact: "{} {}"
-status: draft     # 2026-12-12 final scheduler: round-2 review NEEDS-FIX (1 blocking: Step 6 deny-rule grep cannot fail and its
+review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; denycheck.py replaces the unfailable grep (known-bad cases shown); HUMAN-GATED weekend_attended
+status: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (ready-for-go). Still needs a fresh operator GO for
+                  # sun-attended:2026-12-20 (section 1.00 text) AND the hard etcd gate (section 2(0)) must PASS at window start
+                  # (it FAILED on 2026-12-12: lease5xx_6h=1066.57, alert firing -> the slice would defer). Before the window:
+                  # confirm no new kps/flux-fleet plan took 12-20; take the baseline after helm-drift-detection (sat 12-19).
+                  # PRIOR: 2026-12-12 final scheduler: round-2 review NEEDS-FIX (1 blocking: Step 6 deny-rule grep cannot fail and its
                   # comment wrongly says no Stage 3 chart is deny-listed; *intel-device-plugin* covers all three Intel releases ->
                   # replace with the reviewer's denycheck script). Window 12-20 KEPT as the operator's reservation, but the plan is
                   # NOT runnable there until fixed, re-reviewed and vetted.
+                  # 2026-12-12 round-2 fixes APPLIED (blocking + 8 corrections; denycheck.py hardened to compare patch/minor/major
+                  # and refuse an unreadable policy). Awaiting a fresh plan-reviewer pass; still draft, not vetted.
                   # RE-PLANNED 2026-12-12 (operator decision): back to draft for a fresh plan-reviewer pass. The 2026-11-03
                   # ready-for-go review (2419784a) no longer covers this text: new window, new hard etcd gate (section 2(0)),
                   # helm CLI now v4.3.2, conflicts_with re-derived. HUMAN-GATED: needs a fresh operator GO for 12-20 (§1.00).
@@ -206,8 +213,8 @@ window record and defer. Do not relax the threshold to make the window run.
 | negative control: same query on non-existent metric `apiserver_request_totalx` | `null` | fails closed |
 | negative control: `rules?rule_name[]=NoSuchRuleXyz` | empty output | fails closed |
 
-**Every premise re-verified live 2026-12-12** (`plan-premises.py flux-oci-chart-sources` before the
-edit: 12/12 PASS; values read directly):
+**Every premise re-verified live 2026-12-12** (`plan-premises.py flux-oci-chart-sources`: 13/13 PASS
+(reviewer re-run 2026-12-12; re-run again after the round-2 fixes, 13 premises PASS); values read directly):
 
 | premise | live 2026-12-12 |
 |---|---|
@@ -239,7 +246,10 @@ Other live facts that changed since 2026-11-03:
   digest `sha256:08cd4fd5…` (unchanged since 11-03), old-render `checksum/config` = the live `2bd4ff4b…`,
   `rollpred.py` prints the two predicted `WILL ROLL: DaemonSet/falco …checksum/config` / `…checksum/rules`
   lines; **paperless-ngx** tarballs byte-identical (`f9f43cda…`), renders 2 objects / 240 lines,
-  `render.diff` empty, `ROLL-PREDICTION: none`. The other four releases were not re-rendered today; the
+  `render.diff` empty, `ROLL-PREDICTION: none`. The reviewer re-rendered all six 2026-12-12 with helm 4.3.2:
+  deployed vs OCI tarballs are byte-identical for falco, gpu, npu and paperless-ngx; operator and NFD are
+  repackages with identical renders. rollpred: falco 2 `WILL ROLL` (`checksum/config`, `checksum/rules`); NFD
+  worker + master `WILL ROLL` plus the prune-Job hook line; operator, gpu, npu and paperless-ngx none. The
   window's Step 4 renders every release anyway. All six OCI charts resolve at the live pins
   (`helm show chart oci://… --version <pin>` printed the version for each).
 - **Census:** HelmCharts 119 (was 109); source-controller `/data` 37.1 MB, `find /data/helmchart -type f` = 238;
@@ -298,9 +308,9 @@ export NS=security REL=falco CHART=falco OCINAME=falco REPO=falcosecurity OCI_PA
 0. **etcd gate first (§2(0), operator decision 2026-12-12).** Before the operator GO is acted on and before any edit: both §2(0) lines must print PASS (`PASS lease5xx`: lease 5xx over 6h below 500, AND `PASS alert-inactive`: `EtcdLeaseRenewalErrorsHigh` `inactive`). Either fails -> Stage 3 does not start; record both values in the window record and defer to the next sun-attended slot the operator names. Re-read the same two values before each of the six commits; a FAIL between releases stops the slice there (the releases already moved stay moved: each is independently abandonable; do not revert a green release because etcd degraded after it).
 1. **Step 0 (the safe-update apply) runs first in every window, including this one.** Re-run §2's pre-checks AFTER it: Step 0 can bump a chart this plan is about to migrate.
 2. **Re-read the live `VER` of every release** (§3.2 reads it from the HelmRelease; never type one) and re-derive each digest from the registry at execution time. The pins in §7 are 2026-11-03 figures.
-3. **Step 0b (G3 non-regression) is the gate that replaced "D1 open means NO-GO".** Stage 3 proceeds for a release iff Step 0b prints `G3-NON-REGRESSION` for it **AND, in the same shell immediately before that probe, the two §3.2 Step 0b controls passed**: `gh api rate_limit` core.remaining >= 200, and the known-bad control (`HTTP_DEP=cilium OCI_DEP=ghcr.io/k8s-gateway/charts/k8s-gateway VER=1.20.4`) printed `G3-REGRESSION`. Without them the probe is blind: at quota 0 (2026-12-12 13:42Z) the known-bad control itself printed `G3-NON-REGRESSION`. Measured 2026-11-03: falco, the three Intel releases and paperless-ngx are unresolved before AND after; node-feature-discovery resolves before and after. D1 remains an open *policy* question (should G3 refuse on an unresolved lookup?) but is not a prerequisite of Stage 3. **D2 does not apply**: all four registries are upstream-native (`ghcr.io/intel`, `ghcr.io/gabe565`, `ghcr.io/falcosecurity`, `registry.k8s.io/nfd`). **D3 (§1.0) is for stages 5-6**; Stage 3's acceptance is the GO text above.
+3. **Step 0b (G3 non-regression) is the gate that replaced "D1 open means NO-GO".** Stage 3 proceeds for a release iff Step 0b prints `G3-NON-REGRESSION` for it **AND, in the same shell immediately before that probe, the two §3.2 Step 0b controls passed**: `gh api rate_limit` core.remaining >= 200, and the known-bad control (`HTTP_DEP=cilium OCI_DEP=ghcr.io/k8s-gateway/charts/k8s-gateway VER=1.20.4`) printed `G3-REGRESSION`. Without them the probe is blind: at quota 0 (2026-12-12 13:42Z) the known-bad control itself printed `G3-NON-REGRESSION`. Measured 2026-11-03: falco, the three Intel releases and paperless-ngx are unresolved before AND after; node-feature-discovery resolves before and after. D1 remains an open *policy* question (should G3 refuse on an unresolved lookup?) but is not a prerequisite of Stage 3. **D2 does not apply**: all four registries are upstream-native (`ghcr.io/intel`, `ghcr.io/gabe565`, `ghcr.io/falcosecurity`, `registry.k8s.io/nfd`). **Deny rules (corrected 2026-12-12):** the three Intel releases ARE deny-listed — `runbooks/auto-update-policy.yaml` deny[0] `match: "*intel-device-plugin*"`, lane plan, tied to `intel-fleet-0.37.3` (order-sensitive 0.37.3 bump; a batch merge reproduces the 2026-12-01 i915-allocatable outage); falco, node-feature-discovery and paperless-ngx have no deny rule. Each release's §3.2 Step 6 `denycheck.py` gate must print `DENY-MATCH-SAME` (the rule deciding the new OCI dep name equals the one deciding the old chart name) or that release does not commit. **D3 (§1.0) is for stages 5-6**; Stage 3's acceptance is the GO text above.
 4. **`helm-drift-detection` is windowed `sat-attended:2026-12-19`, the eve of this slot (P1: adds `spec.driftDetection` to every HelmRelease; was 11-28, not yet run on 2026-12-12: falco's `spec.driftDetection` reads empty).** If it ran, rebase the six edits onto it, re-run Step 1 (`collect.sh`) and take the baseline AFTER that commit; a baseline from before it makes Assertion 2's `gen` comparison meaningless. If its P2/P3 have run, also confirm `kubectl get helmrelease falco -n security -o jsonpath='{.spec.driftDetection}'` before the falco commit and say so in the commit. If its 12-19 run ended in a revert or left any HelmRelease not Ready, §2(1) fails and Stage 3 does not start.
-5. **No `kube-prometheus-stack` bump may share the 12-20 slot** — the etcd gate (§2(0)) reads Prometheus, so the instrument must not move under it. `kube-prometheus-stack-94.5.0` (draft, unwindowed on 2026-12-12) is in `conflicts_with`.
+5. **No `kube-prometheus-stack` bump may share the 12-20 slot** — the etcd gate (§2(0)) reads Prometheus, so the instrument must not move under it. `kube-prometheus-stack-94.5.0` is in `conflicts_with` (superseded 2026-12-12, target drifted; whatever kps plan replaces it must not share the slot either — re-check `maintenance-plan.py --open` at window start).
 6. Install the tools once per window: run the §8 heredocs into `$T`.
 
 **Dry-run record (2026-11-03, read-only).** Tarballs: `falco`, `paperless-ngx` and `intel-device-plugin-{gpu,npu}` byte-identical to the deployed HTTP artifacts; `intel-device-plugin-operator` and `node-feature-discovery` are repackages (different tar bytes) whose renders are nevertheless identical apart from the predicted build-metadata effects. All six `helm pull` digests equal the registries' `docker-content-digest`.
@@ -552,11 +562,19 @@ them auto-mergeable. **Stage 0 fixes the tooling first** — the
 `docs/sops/audit-script-correctness.md` standard: a check that cannot measure
 must not report a pass.
 
-Status after `97c3e913`: the derivation half is fixed — a generic
+Status after `97c3e913` (CORRECTED 2026-12-12, round-2 review): the fix reached
+`check-all-versions.py`'s **chart** path, not G3's resolver. There a generic
 `charts` / `charts-mirror` / `helm-charts` / `helm` path segment is no longer
-used as a GitHub repo name (it produced the provably nonexistent
-`k8s-gateway/charts`), and k8s-gateway's real repo — `k8s_gateway`, with an
+used as a GitHub repo name, and k8s-gateway's real repo — `k8s_gateway`, with an
 underscore, verified against the GitHub API — is pinned in the mapping table.
+**G3's `auto-update.py` `_owner_repo` still derives `<org>/charts` for OCI chart
+paths:** a dep containing `/` goes through `checker.get_release_notes_project`
+(the image resolver), never the chart mapping. Measured live 2026-12-12:
+`_owner_repo(ghcr.io/k8s-gateway/charts/k8s-gateway)` = `('k8s-gateway', 'charts')`,
+`_owner_repo(ghcr.io/falcosecurity/charts/falco)` = `('falcosecurity', 'charts')`.
+Stage 3 is unaffected because Step 0b compares G3 before and after the move per
+release (reviewer-measured 2026-12-12 at GitHub quota 2561: the known-bad control
+printed `G3-REGRESSION`, exit 1; falco and NFD printed `G3-NON-REGRESSION`).
 **The FAIL-OPEN itself is NOT fixed:** `auto-update.py`'s G3 still treats an
 unresolved release-note lookup as "no breaking changes", and a derived
 owner/repo remains a heuristic that can 404 silently (a mirror namespace does
@@ -576,7 +594,8 @@ three.
 **(e) Do not weaken a deny rule.** `runbooks/auto-update-policy.yaml` gained
 `*k8s-gateway*` today (`6ec81e05`, reason text corrected in `0c77bbb0`). Globs
 still match after migration because the chart name appears in the OCI path —
-verify that per component (§3.2 step 6) rather than assuming it.
+verify that per component (§3.2 step 6, `$T/denycheck.py`, auto-update.py's own matcher) rather than assuming it.
+Stage 3 is not deny-free: the three Intel releases sit under deny[0] `*intel-device-plugin*` (lane plan).
 
 ## 2. Pre-checks (run at the start of EVERY stage, not once for the plan)
 
@@ -625,7 +644,7 @@ kubectl get pvc -A -o json | python3 -c "import sys,json;p=json.load(sys.stdin)[
 # (5) Silence + marker for the component being migrated (SOP application-update
 #     §Step 1). The roll in §1.4 WILL fire pod/not-ready alerts; silence them
 #     deliberately rather than explaining them afterwards.
-runbooks/update-marker.sh add <component> <ns> 2 "chart source -> OCIRepository"
+runbooks/update-marker.sh add "$REL" "$NS" 2 "chart source -> OCIRepository"   # usage: add <app> <namespace> <hours> [note]
 
 # (5b) Tooling is the pinned one, and Flux is the version this plan was measured on.
 helm version --short            # expect v4.3.2+g8346aaa (mise pin since before 2026-12-12; was v3.22.1). Use plain `helm`,
@@ -641,7 +660,8 @@ kubectl get fluxinstance flux -n flux-system -o jsonpath='{.spec.distribution.ve
 #   - source-controller restarted within the last hour (cold cache: a migration
 #     on a cold cache cannot be distinguished from one that broke the cache)
 #   - a Talos roll, Longhorn upgrade or Cilium change is in the same window
-#   - the component's deny rule in auto-update-policy.yaml would stop matching
+#   - the component's deny rule in auto-update-policy.yaml would stop matching: decided by the §3.2 Step 6
+#     gate `python3 "$T/denycheck.py" "$CHART" "$OCI_PATH"` (must print DENY-MATCH-SAME), never by a grep of the file
 ```
 
 ## 3. Steps
@@ -835,6 +855,13 @@ test "$(grep -c '^kind:' "$S/render-old.yaml")" = "$(grep -c '^kind:' "$S/render
 diff -u "$S/render-old.yaml" "$S/render-new.yaml" | tee "$S/render.diff"
 ```
 
+**This diff can fail (demonstrated 2026-12-12, helm v4.3.2, paperless-ngx 0.24.1, live values).** The identical
+render + `diff -u` pipeline, run on the OCI chart against a copy whose `Chart.yaml` version carries the build-metadata
+suffix (`0.24.1+4a8b2cbe3967`, the pinned digest's first 12 hex), produced a NON-empty `render.diff`: 2 hunks,
+`helm.sh/chart: paperless-ngx-0.24.1` -> `paperless-ngx-0.24.1_4a8b2cbe3967`. So a one-token rendered change is
+detected. The same day the reviewer's old-vs-new renders diffed to 0 lines for all six releases (falco 10 kinds,
+NFD 19, operator 18, gpu 1, npu 1, paperless-ngx 2).
+
 (2026-11-03 dry run, falco 9.2.2: deployed and OCI tarballs byte-identical, both renders 736 lines, `render.diff` empty. The known-bad: with `helm` missing from PATH both renders are 0 lines and the `^kind:` assertion aborts. `helm` on PATH works in agent shells; `mise exec -- helm` failed in one sandboxed shell here, which is environment-specific: just require `helm version --short` to print the pinned version — v4.3.2 since the mise pin moved; re-dry-run 2026-12-12 with 4.3.2: falco renders 744 lines both sides (helm 3.22.1 printed 736), `render.diff` empty, rollpred unchanged.)
 
 **Gate:** `render.diff` must be **empty**, or contain only differences you can
@@ -924,7 +951,18 @@ python3 "$T/srcrefs.py" "$REPO"                                   # after the LA
 
 ```bash
 task kubeconform
-grep -n "$CHART\|$REL" runbooks/auto-update-policy.yaml    # deny globs must still match the new dep name (none of the stage 3 set has a deny rule today: they stay auto-updatable, which is why Step 0b matters)
+# DENY-RULE GATE (replaces a literal `grep "$CHART\|$REL" auto-update-policy.yaml`, which printed nothing for all six
+# whether or not the rule still matched: the policy holds the GLOB `*intel-device-plugin*`, never the chart name).
+# The three Intel releases ARE deny-listed: auto-update-policy.yaml deny[0] `match: "*intel-device-plugin*"`, lane plan,
+# holding the order-sensitive 0.37.3 bump for intel-fleet-0.37.3 (the 2026-12-01 i915-allocatable outage). falco,
+# node-feature-discovery and paperless-ngx have NO deny rule (they stay auto-updatable, which is why Step 0b matters).
+# The move renames the Renovate dep from "$CHART" to "$OCI_PATH"; the rule that matches must not change. Uses
+# auto-update.py's OWN matcher ($T/denycheck.py, §8). Run from the repo root.
+python3 "$T/denycheck.py" "$CHART" "$OCI_PATH" | tee "$S/deny.txt"
+test "$(grep -c '^DENY-MATCH-SAME$' "$S/deny.txt")" = 1 || { echo "ABORT: deny rule would change or policy unreadable: $(tail -1 "$S/deny.txt")"; exit 1; }
+#   expected 2026-12-12: Intel x3 print ('*intel-device-plugin*' x3) on both sides; falco/NFD/paperless (None, None, None) both sides.
+#   known-bad: python3 "$T/denycheck.py" intel-device-plugins-operator ghcr.io/intel/helm-charts/idp-operator
+#   -> DENY-MATCH-CHANGED, exit 1, gate count 0 (measured 2026-12-12).
 git add -N $APPDIR/ocirepository.yaml          # --only cannot name an untracked file without intent-to-add
 # The exact --only list per release is the table in §1.00. Shape (Intel operator/gpu, which do NOT delete the repo):
 #   git commit --only $APPDIR/ocirepository.yaml $APPDIR/kustomization.yaml $APPDIR/helmrelease.yaml -F "$S/msg.txt"
@@ -1215,8 +1253,16 @@ start** — each would delete a component from the update pipeline.
 kubectl -n $NS wait --for=condition=Ready ocirepository/$OCINAME --timeout=5m          # must print "... condition met"; a timeout = STOP, inspect `describe`, revert if the registry path is wrong
 REV=$(kubectl -n $NS get ocirepository $OCINAME -o jsonpath='{.status.artifact.revision}')
 test "$REV" = "$(cat "$S/digest.txt")" && echo REVISION-IS-PINNED-DIGEST      # must print it; known-bad: compare to "$VER@$(cat "$S/digest.txt")" -> never equal
-kubectl -n $NS get ocirepository $OCINAME -o jsonpath='{.status.artifact.lastUpdateTime}{"\n"}'
-git log -1 --format=%cI HEAD                                                   # lastUpdateTime must be later
+# Freshness gate, printed verdict (was an eyeball compare of a UTC 'Z' time against a local +01:00 offset).
+# The commit time is read PATH-SCOPED from the file this release's commit created, not from HEAD: in the shared
+# worktree another session can commit after ours, and HEAD's newer time would false-fail a fresh artifact.
+python3 -c "import sys,datetime as d;a=d.datetime.fromisoformat(sys.argv[1].replace('Z','+00:00'));c=d.datetime.fromisoformat(sys.argv[2]);print('ARTIFACT-AFTER-COMMIT' if a>c else 'STALE-ARTIFACT');sys.exit(0 if a>c else 1)" \
+  "$(kubectl -n $NS get ocirepository $OCINAME -o jsonpath='{.status.artifact.lastUpdateTime}')" \
+  "$(git log -1 --format=%cI -- $APPDIR/ocirepository.yaml)"                  # must print ARTIFACT-AFTER-COMMIT
+# Measured 2026-12-12 on the live network/k8s-gateway OCIRepository (lastUpdateTime 2026-10-25T18:50:15Z):
+#   vs its own source commit (2026-09-11T23:00:57+02:00) -> ARTIFACT-AFTER-COMMIT, exit 0;
+#   known-bad, vs a later commit (HEAD, 2026-12-12) -> STALE-ARTIFACT, exit 1;
+#   known-bad, empty lastUpdateTime or empty commit time -> ValueError traceback, exit 1, no ARTIFACT-AFTER-COMMIT line.
 ```
 
 > **CONTENTS ASSERTION 2 (workload change equals the PREDICTED change, nothing else):**
@@ -1258,7 +1304,7 @@ kubectl -n $NS get events --field-selector type=Warning --sort-by=.lastTimestamp
 | `plex`, `jellyfin` | Library item **counts** match the pre-roll baseline (counts only — never titles, in any committed artifact). |
 | `intel` (operator, gpu, npu) | **No restart**: `bash "$T/nodesnap.sh" | diff - "$S/nodes-before.txt"` is empty (12 rows: per node `intel.feature.node.kubernetes.io/gpu` and `/npu` labels plus `gpu.intel.com/i915` and `npu.intel.com/accel` capacity; 2026-11-03 baseline: all `true`, `i915=5`, `accel=1` on all 3 nodes) **and** the DaemonSet pods are unchanged (`intel-gpu-plugin-intel-gpu-plugin` / `intel-npu-plugin-intel-npu-plugin` `VOL pod` lines identical; the operator's controller-manager pod identical). `nodesnap.sh` exits 1 unless it sees exactly 12 rows (an empty capacity map is the silent failure). |
 | `node-feature-discovery` | **Restarts (worker DaemonSet 3/3, master Deployment 1/1).** **Third workload, no roll:** `collect.sh` baselines THREE workloads through the `helm.toolkit.fluxcd.io/name=node-feature-discovery` label (verified live 2026-12-12): the worker DaemonSet, the master Deployment AND `deployment/node-feature-discovery-gc`. Expected for the gc Deployment: its `VOL` lines (gen, chartlabel, checksums, pod name + creationTimestamp) IDENTICAL before/after; rollpred re-run 2026-12-12 (0.20.1, digest `5c4df0919041…`) printed `WILL ROLL` only for `DaemonSet/node-feature-discovery-worker` and `Deployment/node-feature-discovery-master` (both `checksum/config`) plus the informational `HOOK/JOB-TEMPLATE-CHANGED … Job/node-feature-discovery-prune` line. A changed gc `VOL` line is unpredicted: STOP and revert (§5). `kubectl rollout status` can green-light the OLD generation: assert, copy-paste, the worker `kubectl get ds node-feature-discovery-worker -n kube-system -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}'` (live `5 5 3 3 3`) and the master `kubectl get deploy node-feature-discovery-master -n kube-system -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.readyReplicas} {.status.updatedReplicas} {.spec.replicas}'` (live `5 5 1 1 1`) — first two equal, remaining three equal the expected count; **then** `bash "$T/nodesnap.sh" | diff - "$S/nodes-before.txt"` must be EMPTY — the same 12 rows, with before/after values pasted into the commit/GO record. This is the gate that matters: the Intel device plugins are scheduled by the NFD-published `intel.feature…/gpu|npu` labels, so a label lost during the NFD roll would evict the plugin pods and drop `gpu.intel.com/i915` for the seven GPU consumers. If the snapshot differs, re-run it every 30 s for up to 5 minutes (labels are re-published after the master settles) and declare a regression only if the difference persists past that bounded poll; then STOP and revert (§5). |
-| `falcosecurity` | **Restarts (DaemonSet `falco`, 3 pods, `maxUnavailable: 1`, so a per-node detection gap while each pod restarts).** (1) readiness, copy-paste: `kubectl get ds falco -n security -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}'` — live baseline `34 34 3 3 3`; PASS = the first two numbers equal each other and the last three equal 3 (after the move the generation numbers rise by one, so compare, do not hard-code); every `falco` pod `2/2` Ready with a `creationTimestamp` after the commit. (2) **Sink read-back with a positive control from BEFORE the roll.** falco emits continuously (≈2-3 alerts per node per minute), so the real stream is the trigger: `CUT=$(python3 -c "import datetime;print((datetime.datetime.utcnow()-datetime.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%S'))")` then `kubectl exec -n security wazuh-manager-master-0 -- tail -n 20000 /var/ossec/logs/alerts/alerts.json | python3 "$T/falco_sink.py" "$CUT"` must print `FALCO-SINK-OK` (alerts from all 3 agents) **before the commit** — if it does not, the sink read is broken and the post-roll read proves nothing: ABORT. (3) After the DaemonSet settles, record `ROLLDONE=$(date -u +%Y-%m-%dT%H:%M:%S)` and repeat the same read with cutoff `$ROLLDONE`, polling for up to 10 minutes (Wazuh lags a few minutes): it must print `FALCO-SINK-OK` — all three nodes producing falco alerts AFTER the roll. **Known-bad** (run 2026-11-03): cutoff `2099-01-01T00:00:00` prints `FALCO-SINK-FAIL` and exits 1. **Do not run the sink read within ~15 minutes either side of 00:00 UTC:** `alerts.json` rotates at UTC midnight, so a read straddling it sees only the new file. Informational only, NOT a gate (the sink read is the gate): no `[error]` lines in the falco pod logs (`docs/sops/falco.md` Test 1). |
+| `falcosecurity` | **Restarts (DaemonSet `falco`, 3 pods, `maxUnavailable: 1`, so a per-node detection gap while each pod restarts).** **Second workload, no roll:** `collect.sh` baselines TWO workloads through the `helm.toolkit.fluxcd.io/name=falco` label (verified live 2026-12-12): `DaemonSet/falco` (chart label `falco-9.2.2`) AND `Deployment/falco-k8s-metacollector` (its own subchart label `k8s-metacollector-0.3.3`, gen 3). The build-metadata version changes only the parent chart's label, so the metacollector's pod template does not change (2026-12-12: falco 9.2.2 rendered twice, once with a `+<hex>` version suffix: `DaemonSet/falco` template changed, `Deployment/falco-k8s-metacollector` template identical). Expected: its `VOL` lines (gen, chartlabel, checksums, pod name + creationTimestamp) IDENTICAL before/after. A changed metacollector `VOL` line is unpredicted: STOP and revert (§5) — same shape as the NFD gc note. (1) readiness, copy-paste: `kubectl get ds falco -n security -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}'` — live baseline `34 34 3 3 3`; PASS = the first two numbers equal each other and the last three equal 3 (after the move the generation numbers rise by one, so compare, do not hard-code); every `falco` pod `2/2` Ready with a `creationTimestamp` after the commit. (2) **Sink read-back with a positive control from BEFORE the roll.** falco emits continuously (≈2-3 alerts per node per minute), so the real stream is the trigger: `CUT=$(python3 -c "import datetime;print((datetime.datetime.utcnow()-datetime.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%S'))")` then `kubectl exec -n security wazuh-manager-master-0 -- tail -n 20000 /var/ossec/logs/alerts/alerts.json | python3 "$T/falco_sink.py" "$CUT"` must print `FALCO-SINK-OK` (alerts from all 3 agents) **before the commit** — if it does not, the sink read is broken and the post-roll read proves nothing: ABORT. (3) After the DaemonSet settles, record `ROLLDONE=$(date -u +%Y-%m-%dT%H:%M:%S)` and repeat the same read with cutoff `$ROLLDONE`, polling for up to 10 minutes (Wazuh lags a few minutes): it must print `FALCO-SINK-OK` — all three nodes producing falco alerts AFTER the roll. **Known-bad** (run 2026-11-03): cutoff `2099-01-01T00:00:00` prints `FALCO-SINK-FAIL` and exits 1. **Do not run the sink read within ~15 minutes either side of 00:00 UTC:** `alerts.json` rotates at UTC midnight, so a read straddling it sees only the new file. Informational only, NOT a gate (the sink read is the gate): no `[error]` lines in the falco pod logs (`docs/sops/falco.md` Test 1). |
 | everything else | The app's own HTTPRoute returns its real content (non-empty, not an error page) on the path a user would use. |
 
 ### 4.3 Whole-plan assertion, at the end of every stage
@@ -1513,7 +1559,13 @@ Install once per window. `$T` is a fixed path (every agent Bash call is a new sh
 
 ```bash
 export T=/Users/mu/.claude/jobs/flux-oci/tools; mkdir -p "$T"
+python3 -c 'import yaml' || { echo 'ABORT: python3 lacks PyYAML (run inside the repo mise env so python3 is .venv)'; exit 1; }
 ```
+
+(rollpred.py, srcrefs.py and migrate.py's deletion check import `yaml`. Measured 2026-12-12: inside `mise env`
+`python3` is `.venv/bin/python3` and passes; known-bad `python3 -S -c 'import yaml'` (site-packages disabled) prints
+the ABORT line. `/usr/bin/python3` on this Mac also has PyYAML today, so the guard is for a PATH that resolves to an
+interpreter without it, which would otherwise surface as a traceback mid-step.)
 
 `rollpred.py` — the roll predictor (Step 4). Known-bad: falco prints two `WILL ROLL` lines; an empty render prints `ABORT: empty render` and exits 2; paperless-ngx / Intel print `ROLL-PREDICTION: none`. A tool that prints nothing at all is broken, not clean: the last line is mandatory.
 
@@ -1716,6 +1768,29 @@ print("falco alerts since", sys.argv[1], "per agent:", json.dumps(agents, sort_k
 if len(agents) < 3:
     print("FALCO-SINK-FAIL: fewer than 3 agents delivered a falco alert after the cutoff"); sys.exit(1)
 print("FALCO-SINK-OK")
+EOT
+```
+
+`denycheck.py` — the §3.2 Step 6 deny-rule gate (added 2026-12-12, round-2 review). Loads `runbooks/auto-update.py` and calls its own `load_policy()` + `policy_rule()` (the matcher the window's Step 0 uses), so a glob such as `*intel-device-plugin*` is evaluated exactly as the auto-updater evaluates it. It compares the deciding rule for the OLD dep (`$CHART`) and the NEW dep (`$OCI_PATH`) at **patch, minor AND major**: `policy_rule` returns `None` for a rule that matches but whose `max:` permits the update type, so a patch-only compare reads a `max: patch` rule as "no rule" on both sides. It refuses an unreadable policy, because `load_policy()` then returns the deny-all fail-safe with no `match` key, which reads `None == None` = SAME. Run from the repo root (a wrong cwd raises on the import, prints no `DENY-MATCH-SAME`, and the gate fails). Measured 2026-12-12: all six Stage 3 pairs print `DENY-MATCH-SAME`. **Known-bad, three:** (1) `intel-device-plugins-operator ghcr.io/intel/helm-charts/idp-operator` prints `DENY-MATCH-CHANGED`, exit 1; (2) `app-template ghcr.io/example/charts/renamed` (rule `*app-template*`, `max: patch`) prints `DENY-MATCH-CHANGED` (a patch-only compare printed `DENY-MATCH-SAME` for this pair); (3) with `au.POLICY_PATH` pointed at a missing file it prints `DENY-POLICY-UNREADABLE`, exit 2 (a version without that guard printed `DENY-MATCH-SAME` for the known-bad pair (1)).
+
+**`$T/denycheck.py`**
+
+```bash
+cat > "$T/denycheck.py" <<'EOT'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("au", "runbooks/auto-update.py")
+au = importlib.util.module_from_spec(spec); sys.modules["au"] = au; spec.loader.exec_module(au)
+pol = au.load_policy()
+if pol.get("_deny_all") or not pol.get("deny"):
+    print("DENY-POLICY-UNREADABLE"); sys.exit(2)
+old, new = sys.argv[1].lower(), sys.argv[2].lower()
+def verdict(dep):
+    return tuple((au.policy_rule(pol, dep, t) or {}).get("match") for t in ("patch", "minor", "major"))
+ro, rn = verdict(old), verdict(new)
+print("DENY old=%s -> %s | new=%s -> %s" % (old, ro, new, rn))
+if ro != rn:
+    print("DENY-MATCH-CHANGED"); sys.exit(1)
+print("DENY-MATCH-SAME")
 EOT
 ```
 

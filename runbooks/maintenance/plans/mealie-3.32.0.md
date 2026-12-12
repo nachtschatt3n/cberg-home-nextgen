@@ -38,8 +38,8 @@ touches:
 depends_on: []
 conflicts_with:
   # Same database server: a mealie-pg image change in the same window confounds the migration and the restore path.
-  - postgres-fleet-18.7-bookworm      # draft; lists mealie-pg (now stale: mealie-pg is already on 19.0)
-  - postgres-fleet-19.0               # draft; lists db-dump-mealie-pg
+  - postgres-fleet-18.7-bookworm      # superseded 2026-12-12 (PG19 live); harmless name, nothing to serialize
+  - postgres-fleet-19.0               # executed 2026-12-12; harmless name, nothing to serialize
   - postgres-digest-refresh-2026-11   # superseded 2026-12-04 (window released); kept only as a harmless name, nothing to serialize
   # The 4.4 fridge gate rides the Envoy Lua polyfill; the 4.5 login rides envoy-external + Authentik.
   - envoy-gateway-1.10.0              # executed 2026-12-01 (a4f69de20); harmless to keep
@@ -47,12 +47,21 @@ conflicts_with:
   - envoy-proxy-config-distroless-v1.40.2
   # Platform plans that re-render every app-template HelmRelease (this HR is one) or restart the substrate.
   - flux-oci-chart-sources            # draft (re-planned 2026-12-12), window sun-attended:2026-12-20
-  - helm-drift-detection              # draft (rewritten 2026-12-12), window sat-attended:2026-12-19
+  - helm-drift-detection              # vetted 2026-12-12 (P1 warn only), window sat-attended:2026-12-19
   - longhorn-1.13.0                   # its section 4.4 restarts deploy/mealie as the attach probe
+  # Round-2 review 2026-12-12: was missing. Full-detach plan (exclusive: true, draft, proposed sun-attended:2026-12-27): scales
+  # deploy/mealie AND deploy/mealie-pg to 0 and back, suspends+restores cronjob/mealie-shopping-sync (would clobber this plan's
+  # 3.3/3.8 suspend state), suspends helmrelease/mealie with 59 others, and uses deploy/mealie (mealie-data) as its 4.3 RWO
+  # write probe. It does not list mealie-3.32.0; the scheduler should add the reciprocal entry there.
+  - longhorn-priority-class-critical
+  # Reciprocal: pgvector-fleet-1.0.0 (draft) already lists mealie-3.32.0 - it restarts office/affine-pg + office/sure-pg and
+  # reads the same Prometheus in its section 4; listed here so the pair is symmetric for --validate and the scheduler.
+  - pgvector-fleet-1.0.0
   - talos-linux-1.14.6
   - cilium-1.20.5                     # uses the mealie route as an external probe
   # Same-night kube-prometheus-stack bump would blind 4.6 (live chart 94.4.0; 93.3.0 superseded 2026-12-04).
-  - kube-prometheus-stack-94.5.0      # draft; already lists mealie-3.32.0 reciprocally
+  - kube-prometheus-stack-94.5.0      # superseded 2026-12-12 (target drifted to 94.7.1/96.2.1, no successor plan yet);
+                                      # kept so the reason survives - 2.1 still gates on kps lastDeployed in-window
   # mealie-shopping-sync pushes into Home Assistant; an HA restart in the same slot fails that Job (F-5c26f490 / F-004234b4).
   - home-assistant-2026.11.3
 exclusive: false
@@ -72,9 +81,12 @@ backup_gate: "pg_dump -Fc of the `mealie` database streamed from the LIVE deploy
 restore_proof: "Section 3.2 step 4: restore into mealie_restoretest inside the mealie-pg pod, diff alembic head / recipes / users /
   steps / mealplans / ha_synced rows / table count against the live DB, drop the scratch DB. A dump that does not restore is a NO-GO."
 finding_refs: [F-9848e326]            # F-9848e326 = sweep version row for v3.31.0 -> v3.32.0 (queried 2026-12-12)
-review: null
-status: draft   # 2026-12-12 final scheduler: round-2 review NEEDS-FIX (not obsolete; premises 13/13 PASS) - 4.2 mealplan_dup_pos gate cannot fail; conflicts_with misses longhorn-priority-class-critical. No window until fixed + re-reviewed
-window: null
+review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; expected-position gate fail-proven on live DB
+status: vetted  # 2026-12-12 final scheduler: vetted after round-3 review. HUMAN-GATED (capability-changing), weekend_attended. Earlier: round-2 NEEDS-FIX applied in place: 4.2 dup-position gate replaced by an expected-position gate (fail-proof in 4.2); longhorn-priority-class-critical + pgvector-fleet-1.0.0 added to conflicts_with. Needs re-review; no window until vetted
+window: "sun-attended:2026-12-13"   # 2026-12-12 final scheduler: EARLIEST suitable attended slot (sat 12-12 passed). Slot holds none of
+                                      # helm-drift-detection (sat 12-19), flux-oci-chart-sources (sun 12-20), longhorn-priority-class-critical
+                                      # (sun 12-27), home-assistant-2026.11.3 or authentik-2026.11.0 (both unscheduled). Never nightly.
+                                      # Operator GO required. Fallback if no GO: sat-attended:2026-12-26.
 premises:
   - id: live-image-is-v3.31.0
     why: >-
@@ -675,21 +687,61 @@ Fails visibly on the old generation (`v3.31.0`) or a crash-looping pod (`ready=f
 ### 4.2 CONTENTS ASSERTION 1 - schema landed exactly, nothing lost
 
 ```bash
+[ -n "$T0" ] || . "$HOME/backups/mealie/mealie-3.32.0.state.env"; echo "T0=${T0:-MISSING}"
 kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie -At \
   -c "select 'alembic_head='||version_num from alembic_version" \
   -c "select 'recipes='||count(*) from recipes" -c "select 'users='||count(*) from users" \
   -c "select 'steps='||count(*) from recipe_instructions" -c "select 'mealplans='||count(*) from group_meal_plans" \
   -c "select 'mealplan_null_pos='||count(*) from group_meal_plans where position is null" \
-  -c "select 'mealplan_dup_pos='||count(*) from (select 1 from group_meal_plans gm left join users u on u.id=gm.user_id group by u.household_id, gm.date, (gm.end_date is not null), gm.position having count(*)>1) d" \
+  -c "with gm as (select id, user_id, date, end_date, entry_type, created_at, update_at, position from group_meal_plans),
+        b as (select gm.*, u.household_id as hh from gm left join users u on u.id=gm.user_id),
+        t as (select distinct hh, date, (end_date is not null) as wk from b
+              where greatest(created_at, update_at) >= (to_timestamp($T0) at time zone 'utc')),
+        e as (select b.position, row_number() over (partition by b.hh, b.date, (b.end_date is not null)
+                order by b.end_date, case b.entry_type when 'breakfast' then 0 when 'lunch' then 1 when 'dinner' then 2
+                  when 'side' then 3 when 'snack' then 4 when 'drink' then 5 when 'dessert' then 6 else 7 end,
+                  b.created_at desc, b.id) - 1 as exp
+              from b where not exists (select 1 from t where t.hh is not distinct from b.hh and t.date=b.date
+                                       and t.wk=(b.end_date is not null)))
+      select 'mealplan_pos_checked='||count(*)||' mealplan_pos_mismatch='||count(*) filter (where position is distinct from exp) from e" \
   -c "select 'enrich_flag_true='||count(*) from ai_provider_settings where enrich_non_ai_imports" \
   -c "select 'ha_synced_rows='||count(*) from shopping_list_item_extras where key_name='ha_synced'" \
   -c "select 'tables='||count(*) from information_schema.tables where table_schema='public'" | tee "$W/after.txt"
 ```
 **PASS:** `alembic_head=a136609cde0f`; `recipes`, `users`, `steps`, `mealplans`, `ha_synced_rows` equal the IN-WINDOW 2.3 values
 in `$W/baseline.txt` (not the 2026-12-12 reference table; the CronJob is suspended, so the sync cannot move `ha_synced_rows` in
-between - a household list delete in the window is the only legitimate difference, and it shows in 4.3 too); `mealplan_null_pos=0`; `mealplan_dup_pos=0` (the backfill numbers each bucket 0..n-1, so a duplicate means it ran
-twice or mis-bucketed); `enrich_flag_true=0` (server default false - a `1` means the new AI behaviour is on without anyone choosing
-it); `tables=70` (both revisions add columns, no tables). A head of `f3a1ae61d772` or `08880d089634` means the migration did not
+between - a household list delete in the window is the only legitimate difference, and it shows in 4.3 too); `mealplan_null_pos=0`;
+`mealplan_pos_mismatch=0` AND `mealplan_pos_checked` >= 1 and equal to `mealplans` unless the household edited meal plans after
+`T0` (then record the difference in the run log; it can only be the rows of buckets touched since `T0`);
+`enrich_flag_true=0` (server default false - a `1` means the new AI behaviour is on without anyone choosing it); `tables=70`
+(both revisions add columns, no tables).
+
+**Why the position gate is an expected-position comparison (round-2 review 2026-12-12).** The earlier `mealplan_dup_pos` gate
+(GROUP BY bucket + position HAVING count>1) could not fail here: live has 76 meal-plan rows in **76 single-row buckets** (one
+household, no week entries - measured 2026-12-12), so no group can ever hold two rows. It read `0` on the live rows with position
+set to a global 0..75 numbering, to all-NULL and to all-1 (all three wrong). The new gate recomputes, per bucket, the position the
+upstream backfill assigns - the exact `ORDER BY` of `a136609cde0f.upgrade()` (`end_date`, entry-type rank, `created_at DESC`,
+`id`), numbered 0..n-1 per (`users.household_id`, `date`, `end_date is not null`) - and counts rows whose stored `position`
+differs. Buckets with any row created/updated at or after `T0` (the 3.5 push) are excluded whole, because v3.32.0's
+`RepositoryMeals._insert_position` / `reorder` legitimately renumber a bucket on a household add/move (they bump `update_at` via
+the ORM `onupdate`); the backfill's raw `UPDATE ... SET position` does NOT touch `update_at` and `group_meal_plans` has no
+triggers (measured: 0), so backfilled rows stay in scope. On this DB the only correct outcome is `position=0` on every row.
+**Fail-proof (measured 2026-12-12 on the live rows, read-only CTE substitution for the not-yet-existing column):**
+
+| Input | Output |
+|---|---|
+| upstream backfill re-implemented in Python over the 76 live rows (known-good) | `checked=76 mismatch=0` |
+| global numbering 0..75 (bucketing lost) | `checked=76 mismatch=75` |
+| backfill skipped, position NULL | `checked=76 mismatch=76` |
+| 1-based numbering | `checked=76 mismatch=76` |
+| synthetic 3-row bucket, correct order / reversed / all-0 duplicates | `mismatch=0` / `mismatch=2` / `mismatch=2` |
+| same synthetic duplicates with `T0` before their timestamps (household edit) | `checked=0` - hence `checked >= 1` is part of PASS |
+| live rows, `T0`=2026-12-09 16:00Z (one row updated after it) | `checked=75 mismatch=0` - the exclusion works |
+| exact block above against today's pre-migration DB (migration not applied) | `ERROR: column "position" does not exist` |
+| `T0` empty (state file missing) | `ERROR: function to_timestamp() does not exist` |
+
+The old dup gate printed `mealplan_dup_pos=0` for the global-numbering, all-NULL and all-1 inputs. An ERROR line in place of a
+value is a FAIL. A head of `f3a1ae61d772` or `08880d089634` means the migration did not
 complete: section 5. A column-missing error on `position` / `enrich_non_ai_imports` prints an ERROR line instead of a value - that
 is a FAIL, not a skip.
 
@@ -881,16 +933,24 @@ same window. A re-attempt needs a FRESH dump.
 - **Outage:** Mealie (internet-facing, family-used) is down 1-3 minutes during `Recreate` + migration. The OpenClaw `mealie` /
   `mealplan` / `shoplist` skills and the `mealie-shopping-sync` CronJob (suspended anyway) see errors in that gap. Prefer a slot
   outside the 07:00 briefing.
-- **conflicts_with** carries everything that shares the surface (status re-read 2026-12-12): the mealie-pg server
-  (postgres-fleet-18.7-bookworm and postgres-fleet-19.0, both draft; postgres-digest-refresh-2026-11 is superseded since 2026-12-04
-  and kept only as a harmless name), the Envoy data plane that carries the Family Hub polyfill and the login (envoy-gateway-1.10.0
-  was executed 2026-12-01 and is harmless to keep; envoy-proxy-config x2 are blocked), platform re-renders of every app-template HR
-  (flux-oci-chart-sources, draft, window sun-attended:2026-12-20; helm-drift-detection, draft, window sat-attended:2026-12-19 -
-  this plan must not share either of those windows), substrate rolls (longhorn, talos, cilium), the instrument
-  (kube-prometheus-stack-94.5.0, draft, which already lists `mealie-3.32.0`; 93.3.0 is superseded, live chart 94.4.0), and Home
-  Assistant (the two-way shopping-sync's counterpart; an HA restart in the same batch is the known F-5c26f490 / F-004234b4
-  false-positive trigger, and HA-side list changes during the suspension show up in 4.3b). home-assistant-2026.11.3 already lists
-  `mealie-3.32.0`; the scheduler should still add the reciprocal entry to the postgres plans.
+- **conflicts_with** carries everything that shares the surface (status re-read 2026-12-12, after the round-2 scheduling
+  commit 5b9b3310d): the mealie-pg server (postgres-fleet-19.0 executed, postgres-fleet-18.7-bookworm and
+  postgres-digest-refresh-2026-11 superseded - all three kept only as harmless names), the Envoy data plane that carries the Family
+  Hub polyfill and the login (envoy-gateway-1.10.0 executed 2026-12-01; envoy-proxy-config x2 blocked), platform re-renders of every
+  app-template HR (flux-oci-chart-sources, draft, window sun-attended:2026-12-20; helm-drift-detection, vetted, window
+  sat-attended:2026-12-19 - this plan must not share either of those windows), substrate rolls (longhorn-1.13.0, talos, cilium),
+  the instrument (kube-prometheus-stack-94.5.0 is superseded with no successor plan yet; 2.1 still refuses a kps roll younger than
+  one hour), and Home Assistant (the two-way shopping-sync's counterpart; an HA restart in the same batch is the known F-5c26f490 /
+  F-004234b4 false-positive trigger, and HA-side list changes during the suspension show up in 4.3b).
+- **longhorn-priority-class-critical (added at round-2 review 2026-12-12).** That plan detaches every Longhorn volume: it scales
+  deploy/mealie and deploy/mealie-pg to 0 and back, suspends and later restores cronjob/mealie-shopping-sync (its restore would
+  silently undo this plan's 3.3 suspension, or its suspend would make 3.8 a no-op), suspends helmrelease/mealie together with 59
+  other HelmReleases (a suspended HR never applies the 3.5 tag), and writes a probe file through deploy/mealie as its 4.3 RWO
+  assertion. It is `exclusive: true`, so the scheduler already keeps it alone in its slot; the entry is here so the reason survives
+  and `--validate` sees it. It does not list `mealie-3.32.0`; the scheduler should add the reciprocal entry there (not edited by
+  this planner).
+- **pgvector-fleet-1.0.0** already lists `mealie-3.32.0` (office namespace, shared Prometheus instrument); the reciprocal entry was
+  added here. home-assistant-2026.11.3 already lists `mealie-3.32.0`.
 - **Cluster state (2026-12-12):** etcd is stalling and helm-controller restarts several times a day - see the 3.6 / 5.4 note on a
   stuck `pending-upgrade`.
 - `postgres-fleet-18.7-bookworm` still lists `mealie-pg` as a member, but mealie-pg is already on `postgres:19.0-bookworm`

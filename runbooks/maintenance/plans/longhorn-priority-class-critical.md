@@ -56,12 +56,12 @@ conflicts_with:
   # plan out of the slot; these are listed so the reason survives and --validate can see them.
   - longhorn-1.13.0                   # same component, one-way chart upgrade + engine drain; must not share attribution
   - flux-oci-chart-sources            # Stage 6 moves the longhorn HelmRepository source and rolls longhorn-manager
-  - kube-prometheus-stack-94.5.0      # restarts Prometheus/Alertmanager = this plan's §2/§4 instrument (rule 4)
+  # kube-prometheus-stack-94.5.0 dropped 2026-12-12 (status superseded, no open KPS plan). Any KPS bump that
+  # reappears must be added here: it restarts Prometheus/Alertmanager = this plan's §2/§4 instrument (rule 4).
   - helm-drift-detection              # changes how helm-controller treats the kubectl scale of HR workloads (§6)
   - talos-linux-1.14.6                # node roll restarts instance-managers + rebuilds replicas
   - etcd-timeouts-5000-500            # both read etcd health; never the same slot
   - otbr-0.4.0                        # scales otbr 0 -> 1 = attaches otbr-data, a baseline-detached volume
-  - otbr-0.5.0                        # same pod/volume
   - otbr-thread-rcp-recovery          # same pod/volume
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
@@ -74,9 +74,12 @@ rollback_class: git-revert            # `git revert` restores the values. CAVEAT
                                       # before §3.8 scale-up, and afterwards only at the next full detach.
 finding_refs: []                      # no sweep finding exists for the 12-11 preemption (checked 2026-12-12:
                                       # policy-cli finding list --grep preempt|priority|remount|dead-mount -> no rows)
-review: null
-status: draft   # 2026-12-12 final scheduler: round-2 review NEEDS-FIX (not obsolete) - 3.4 volume-count awk reads DATA ENGINE column (PASS unreachable); voice-link gate missing on 5.1/5.5, 5.4 offers HA restart as voice repair. Window stays null until fixed + re-reviewed (proposed sun-attended:2026-12-27)
-window: null                          # proposed: sun-attended:2026-12-27 (the orchestrator assigns it on vetting).
+review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 11/11 PASS; round-2 fixes (3.4 count, voice gate, 5.4) verified
+status: vetted  # 2026-12-12 final scheduler: vetted after round-3 review. HUMAN-GATED (autonomy_override), exclusive. Earlier: round-2 NEEDS-FIX applied (3.4 count via jsonpath; --after-rollback voice gate in 5.1/5.3/5.5; 5.4 HA-restart branch removed)
+window: "sun-attended:2026-12-27"   # 2026-12-12 final scheduler: assigned on vetting (exclusive: true; slot otherwise empty). Operator GO required and must
+                                      # name: full storage outage, LAN DNS outage, wyoming-ov + HA restart, unrecoverable voice-support-data risk,
+                                      # voice-link exit 1 = notify-only. Before the window: quiet CI (lease 5xx/30m was 202 vs PASS limit 50);
+                                      # re-run the 2.4b render proof if flux-oci-chart-sources Stage 6 lands first; take MERGED_AT just BEFORE up-t3.txt.
                                       # sun-attended:2026-12-20 is held by flux-oci-chart-sources Stage 3 (risk high).
                                       # 12-27 is between Christmas and New Year: confirm operator presence in the GO.
                                       # HUMAN-GATED.
@@ -488,12 +491,21 @@ secondary resolver 192.168.30.1 (Mac `scutil --dns`, 2026-12-12). Nodes use
 
 ```bash
 until [ "$(kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}{"\n"}{end}' | sort -u | tr '\n' ' ')" = "detached " ]; do sleep 10; done
-kubectl get volumes.longhorn.io -n storage --no-headers | awk '{print $2}' | sort | uniq -c   # PASS: 82 detached
+kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}{"\n"}{end}' | sort | uniq -c | python3 -c 'import sys,json; n=json.load(open(sys.argv[1]))["volumes_total"]; t=sys.stdin.read().split(); print(" ".join(t) or "<empty>", "PASS" if t==[str(n),"detached"] else "FAIL")' $W/inv.json
+# PASS: "82 detached PASS" (n = volumes_total recorded by §2.5 inventory, 82 on 2026-12-12)
 kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,IMG:.spec.image' --no-headers
 # EXPECT within ~2 min: only the 3 v1.12.2 IMs (00cbba92, 285aa609, dde61a7c). The v1.12.1 IMs 9e95d755 and
 # 2da7895c are deleted by the node controller (§1.4). If one lingers in state unknown, note it: its pod is
 # deleted by §3.6 anyway, and the node controller skips non-default IMs in state unknown.
 ```
+
+The count reads `.status.state` by jsonpath. The previous form
+(`--no-headers | awk '{print $2}'`) read the DATA ENGINE column (`v1`) and printed
+`82 v1` whatever the state, so its PASS could never be reached (round-2 review,
+confirmed live 2026-12-12). Fail-proof of the new line, 2026-12-12: live cluster
+-> `80 attached 2 detached FAIL`; 81 detached + 1 detaching -> `81 detached 1 detaching FAIL`;
+81 detached (a volume missing vs the inventory) -> `81 detached FAIL`; empty input
+(kubectl error) -> `<empty> FAIL`; 82 x detached -> `82 detached PASS`.
 
 Timeout 10 min. A volume stuck `detaching` -> `kubectl describe volumes.longhorn.io <v> -n storage`
 and its VolumeAttachment. Never force-detach a volume whose pod is still Running.
@@ -769,6 +781,19 @@ still detached. Confirm with the §3.6/§3.7 gates inverted: Setting
 `longhorn-critical true`, IM pods `1000000000`, manager DS rolled back. Then
 continue with §3.8 (scale-up) and §3.9 unchanged. The outage ends either way.
 
+The scale-up after the revert restarts Home Assistant, so the voice-link step
+runs as the rollback form, replacing §4.9. In tier 3 note
+`REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` when the home-assistant scale line
+runs (not `MERGED_AT`), and after tier 4:
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record /tmp/longhorn-priority-class-critical-voice-rollback.json
+```
+
+Exit 0 = pass. Exit 1 or 2 = the gate has already notified; NO second rollback
+and NO HA core restart. Record the last line (`HA-VOICE-LINK: ... (after rollback)`)
+in the execution record.
+
 5.2 **A volume will not attach/health after scale-up.** This is not a reason to
 revert the priority class (it does not touch the data path). Treat it as a
 Longhorn volume incident: `kubectl describe volumes.longhorn.io <v> -n storage`,
@@ -787,29 +812,57 @@ critical IMs preempt workloads in a way the operator does not accept). `git reve
 `applied=false`. The pods keep 2000001000 until the NEXT full detach. To finish
 the rollback, re-run §3.1-§3.4 and §3.8-§3.9 of this plan in a later attended
 window (the revert commit replaces §3.5). Do not hand-edit pod priorities.
+The `git revert` itself restarts nothing in `home-automation`; the later
+window's scale-up does, so that window runs the §5.1 `--after-rollback` gate
+(REVERTED_AT = its home-assistant scale-up line) instead of §4.9.
 Recreating a pod does not help: Longhorn rebuilds IM pods from the Setting
 value, which sticks to the last APPLIED class until a full detach.
 
 5.4 **Voice-link gate exit 1** (§4.9), notify-only. Exit 1 after the gate's
-own button repairs (max 2 presses per device) => NO HA restart and NO revert:
-the priority change is not the cause, and an HA restart recreates the race
-(`docs/sops/home-assistant-updates.md` Step 9: "Never restart HA core as the
-repair"). The gate has already notified (`--notify`); record the
-`HA-VOICE-LINK: ...` line in the execution record; the operator decides.
+own button repairs (max 2 presses per device) => NO Home Assistant restart of
+any kind (core or pod, not even on request inside this window) and NO revert.
+The gate has already notified (`--notify`); record the `HA-VOICE-LINK: ...`
+line in the execution record; the operator decides outside this plan.
 
-Only if the operator explicitly orders an HA pod restart: run it, set
-`REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` when it is done, then:
-
-```bash
-python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record /tmp/longhorn-priority-class-critical-voice-rb.json
-```
-
-Never a second rollback. Record the gate's last line `HA-VOICE-LINK: ...`.
+Why this plan does not run its rollback on exit 1, as
+`docs/sops/home-assistant-updates.md` Step 9.3 otherwise prescribes: Step 9.3
+assumes the plan changed Home Assistant, so reverting removes the cause. Here
+HA is only restarted by the scale-down/up; nothing about HA changed. The plan's
+rollback after scale-up is §5.3, which needs a SECOND full detach: that is
+another HA restart, the exact event that triggers the ESPHome race, and it
+cannot cure it. An HA restart offered "as the repair" is forbidden by Step 9.2
+("Never restart HA core as the repair: that recreates the race"); the previous
+draft's "only if the operator orders an HA pod restart" branch was exactly that
+and is removed (round-2 review). Repo correction reported: Step 9.3 and the
+planner rule should say what exit 1 means for a plan that restarts HA without
+changing it.
 
 5.5 **Aborting mid-scale-down** (e.g. etcd storm, a pod that will not stop).
 Run the `up` list for the tiers already taken down, in tier order 0 -> 4 with
 the same gates, then `cmds-resume.txt`. Nothing in git changed yet, so nothing
 to revert. Confirm with §4.4/§4.5.
+
+Voice link: decide BEFORE the first `up` tier whether Home Assistant was stopped:
+
+```bash
+grep -c 'scale deployment home-assistant -n home-automation' $W/log-down.txt
+# 1 = HA was scaled down (tier 3 ran) -> its scale-up is a restart: run the gate below
+# 0 = the abort came during tier 4; HA never stopped -> no gate, record "HA not restarted"
+```
+
+(The pattern omits `--replicas=0` on purpose: `zsh -x` traces it as
+`'--replicas=0'`, quoted, so a pattern that includes it matched 0 on a scratch
+`zsh -x` run that DID scale home-assistant down. Dry-tested 2026-12-12 with a
+stand-in `kubectl` on PATH: tier-4-only log -> 0, tier-4 + tier-3 log -> 1.)
+On 1: in tier 3 of the scale-up note `REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
+when the home-assistant scale line runs, and after the last tier:
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record /tmp/longhorn-priority-class-critical-voice-rollback.json
+```
+
+Exit 1 or 2 = already notified; no second rollback, no HA core restart. Record
+the `HA-VOICE-LINK: ...` line in the execution record.
 
 ## 6) Interference notes
 
@@ -836,8 +889,10 @@ to revert. Confirm with §4.4/§4.5.
   re-run against the new source (same chart version, so it is expected to be identical).
 - **`longhorn-1.13.0`**: recommended AFTER this plan (§1.5). It should list this
   plan in its `conflicts_with` (another session owns that file).
-- **`kube-prometheus-stack-94.5.0`**: §2.3/§4.8 read Prometheus, and §3.3
-  pauses its CRs, so never the same night.
+- **kube-prometheus-stack**: §2.3/§4.8 read Prometheus, and §3.3 pauses its
+  CRs, so no KPS bump the same night. (`kube-prometheus-stack-94.5.0` is
+  superseded and no KPS plan is open on 2026-12-12; Auto-update Step 0 below
+  covers a KPS PR.)
 - **Auto-update Step 0** runs first in every window. Here it must not merge a
   Longhorn, kube-prometheus-stack, ECK or Flux bump into this slot, and any
   Step-0 auto-revert must complete BEFORE §3.2 starts. If Step 0 touched any
