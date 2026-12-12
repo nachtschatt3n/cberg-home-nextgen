@@ -237,6 +237,38 @@ def ha_gate_compare(path, settle=600):
     return rc == 0, (out + err).strip()[-1500:]
 
 
+HA_VOICE_GATE = SCRIPT_DIR / "lib" / "ha-voice-link-gate.py"
+HA_VOICE_CFG = SCRIPT_DIR / "ha-voice-link.yaml"
+
+
+def voice_gate_applies(dep):
+    """True when merging/reverting this dep restarts Home Assistant, so the
+    mandatory voice-link step (owner decision 2026-12-12) must follow. Read from
+    ha-voice-link.yaml `restart_triggers.images`, independent of the deny rules:
+    a rule order change must not be able to drop the step. An unreadable config
+    answers True for anything naming home-assistant (fail toward the check)."""
+    try:
+        cfg = yaml.safe_load(HA_VOICE_CFG.read_text()) or {}
+        pats = ((cfg.get("restart_triggers") or {}).get("images")) or []
+    except Exception:  # noqa: BLE001
+        pats = []
+    if not pats:
+        return "home-assistant/home-assistant" in str(dep)
+    return any(fnmatch.fnmatch(str(dep), p) for p in pats)
+
+
+def ha_voice_gate(not_before, after_rollback=False):
+    """(rc, detail) of the voice-link step: wait 6.5 min after the HA start the
+    merge/revert caused, check the four satellites, press only a listed restart
+    button of a device without a link (max 2), re-check. rc 0 PASS/REPAIRED,
+    1 FAIL (=> revert), 2 UNKNOWN (=> notified, never a blind revert). The gate
+    notifies the operator itself (--notify)."""
+    cmd = [sys.executable, str(HA_VOICE_GATE), "run", "--apply", "--notify",
+           "--not-before", not_before] + (["--after-rollback"] if after_rollback else [])
+    rc, out, err = run(cmd, timeout=3600)
+    return rc, (out + err).strip()[-1500:]
+
+
 def digest_class(policy, dep):
     """('stateless'|'stateful'|'unclassified', why) for a same-tag digest bump.
     Stateful wins over stateless; anything unlisted is unclassified (=> PLAN)."""
@@ -2512,6 +2544,10 @@ def main(argv=None):
 
     merged, all_apps = [], set()
     churn_attributed = False
+    # VOICE-LINK STEP (owner decision 2026-12-12): every HA restart this batch
+    # causes is followed by runbooks/lib/ha-voice-link-gate.py. Only a start at
+    # or after this moment counts, so the gate waits for the rollout's start.
+    merge_started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     try:
         for c in plan:
             sha, err = merge_pr(c["number"])
@@ -2557,6 +2593,17 @@ def main(argv=None):
                 ok = False
                 problems = list(problems) + ["HA integration gate FAILED after the bump: " + detail_h[-600:]]
                 result["health"]["ok"], result["health"]["problems"] = False, problems
+        voice_merged = [c for c in merged if voice_gate_applies(c.get("dep", ""))]
+        if ok and voice_merged:
+            rc_v, detail_v = ha_voice_gate(merge_started_at)
+            result["ha_voice_link"] = {"rc": rc_v, "detail": detail_v}
+            if rc_v == 1:      # a satellite has no link after 2 presses: roll back
+                ok = False
+                problems = list(problems) + ["HA voice-link gate FAILED after the bump: " + detail_v[-600:]]
+                result["health"]["ok"], result["health"]["problems"] = False, problems
+            elif rc_v != 0:    # UNKNOWN: the gate notified; never a blind revert
+                log("  !! HA voice-link step could not verify (UNKNOWN) -- operator notified, "
+                    "not reverting: " + (detail_v.splitlines()[-1] if detail_v else "no output"))
     except Exception as e:  # noqa: BLE001 -- FAIL CLOSED on any post-merge exception
         if not merged:
             raise
@@ -2624,10 +2671,26 @@ def _revert_and_alert(merged, all_apps, problems, result, args, churn_attributed
         result["autonomy_records"] = record_autonomy(merged, outcome)
     except Exception as e:  # noqa: BLE001
         log(f"  !! autonomy records failed: {e}")
+    revert_started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     try:
         reconcile(all_apps)  # push cluster back to reverted state
     except Exception as e:  # noqa: BLE001
         log(f"  !! reconcile after revert failed: {e}")
+    # VOICE-LINK STEP after the rollback (owner decision 2026-12-12): reverting an
+    # HA bump restarts HA again and can hit the same ESPHome startup race, so the
+    # check + repair runs once more and ALWAYS notifies. Never a second rollback.
+    # (Also when the HA merge could NOT be reverted: its own start was never
+    # checked if the health gate failed first; the gate then finds no new start,
+    # notes it, and checks the current one.)
+    if any(voice_gate_applies(c.get("dep", "")) for c in merged):
+        try:
+            rc_v, detail_v = ha_voice_gate(revert_started_at, after_rollback=True)
+            result["ha_voice_link_after_rollback"] = {"rc": rc_v, "detail": detail_v}
+            if rc_v != 0:
+                problems = list(problems) + ["HA voice-link after the rollback: " + detail_v[-300:]]
+        except Exception as e:  # noqa: BLE001 -- the fail-closed path must not abort
+            log(f"  !! HA voice-link step after the rollback failed to run: {e}")
+            result["ha_voice_link_after_rollback"] = {"rc": None, "detail": f"{type(e).__name__}: {e}"}
     if failed:
         title = (f"Auto-update gate FAILED and {len(failed)} merge(s) could NOT be reverted "
                  f"({len(reverted)} reverted)")

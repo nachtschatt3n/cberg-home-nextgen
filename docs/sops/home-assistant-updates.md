@@ -4,8 +4,8 @@
 > or Talos rolling reboot that recreates the HA pod. Institutionalizes the
 > 2026-08-02 certifi/EBUSY incident, the recurring HmIP cloud-session wedge, and
 > the custom-code regression surface that core version bumps can silently break.
-> Version: `2026.12.06`
-> Last Updated: `2026-12-06`
+> Version: `2026.12.12`
+> Last Updated: `2026-12-12`
 > Owner: `sre`
 
 ---
@@ -41,6 +41,7 @@ pod, plus the extra regression list for **core version bumps**.
 | 6. Z2M `unavailable` triage | Z2M logs + database `lastSeen` | Misreading a sleeping battery device as dead (July 2026 valve lesson) |
 | 7. Marketplace (HACS replacement, 2026.11.0+) | exactly 1 `marketplace` config entry, 0 `hacs`, 21 dashboard resources under `/local/community` serving JS | Half-finished HACS takeover, dashboard cards 404 after the `/hacsfiles` to `/local/community` rewrite |
 | 8. Temporary library patches (removal canary) | init `certifi-patch` log line `fcm padding patch self-test: APPLIED`, HA log `LOCAL PATCH ACTIVE` / `LOCAL PATCH SKIPPED` | A local patch silently outliving the upstream fix, or no longer applying after an image bump |
+| 9. Voice link (MANDATORY, enforced) | `runbooks/lib/ha-voice-link-gate.py run --apply` 6.5 min after the start; the four custom-firmware satellites in `runbooks/ha-voice-link.yaml` | ESPHome startup race (core issue #192815, fix PR #192812 unmerged): satellite looks `idle` but refuses every wake |
 
 ---
 
@@ -55,7 +56,8 @@ pattern is specified in `docs/sops/home-assistant-certifi-ca-trust.md`.
 ## 4) Operational Instructions
 
 Run top-to-bottom after ANY HA pod recreation. Step 5 applies only to core
-version bumps.
+version bumps. Step 9 (voice link) is MANDATORY after every Home Assistant start
+and is enforced in code for plans and the auto-update lane.
 
 ### Step 1 — boot requirements install (ALWAYS)
 
@@ -274,6 +276,71 @@ mise exec -- kubectl -n home-automation logs "$POD" -c app | grep -E 'LOCAL PATC
 - Removal is safe at any time: the import in `sitecustomize.py` swallows a
   missing module, so a half-removed patch degrades to stock behaviour.
 
+### Step 9 — voice link (ALWAYS, MANDATORY; owner decision 2026-12-12)
+
+Home Assistant may be updated unattended, but every HA update plan, and every
+other planned action that restarts HA core or its pod (a node reboot included),
+carries this step. A known ESPHome startup race (home-assistant/core issue
+#192815, fix PR #192812 unmerged) leaves a voice satellite looking `idle` while
+the device refuses every wake. **Entity state is not proof.** The failure only
+shows about 5 minutes after the devices list their entities, so nothing is
+judged earlier than 6.5 minutes after the start.
+
+The gate `runbooks/lib/ha-voice-link-gate.py` does the whole step; the devices
+and their restart buttons are in `runbooks/ha-voice-link.yaml` (entity ids
+only). It is a dry run unless `--apply` is given.
+
+1. **CHECK** each satellite, strongest proof first: (a) the Mac-side voice-link
+   check (`<key>=ok(yes)` / `no-link(...)`, outside this repo, path in the
+   config; run for a fresh reading, else its launchd log); (b) the HA log since
+   that start, ANSI stripped: `has already been setup` for
+   `esphome.assist_satellite` or `without awaiting async_forward_entry_setups`
+   for an esphome entry names the affected config entry. A (b) hit means no
+   link, whatever (a) says.
+2. **REPAIR** only the affected device: press its `button.<prefix>_restart`
+   (restarts the device's daemon, 5-10 s, also briefly interrupts its Bluetooth
+   proxy). Owner-authorized for this step only, and the gate refuses any other
+   entity. Wait, re-check with POSITIVE proof (a) only (the old log lines stay in
+   the log, so the log cannot prove a repair). At most 2 presses per device.
+   **Never restart HA core as the repair: that recreates the race.**
+3. **ROLL BACK** when a device still has no link (exit 1): run the plan's normal
+   rollback, then run the gate again with `--after-rollback` (the rollback is
+   itself a restart and can trigger the same race; there is no second
+   rollback). The owner is notified in every case through the plans' alert
+   channel (`--notify`: OpenClaw home-operation issue, Telegram fallback).
+   **Exit 2 (UNKNOWN: Mac check unavailable and the log unreadable, or a repair
+   that could not be proven) => notify, do NOT roll back blindly.**
+4. **RECORD** the last stdout line (`HA-VOICE-LINK: <OUTCOME> ...`) in the
+   plan's execution record (`autonomy-record.py record --notes`), and keep the
+   `--record` JSON with the run notes.
+
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+# after the restart (MERGED_AT = when the change was pushed; the gate waits for
+# the rollout's start, then 6.5 minutes)
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify \
+  --not-before "$MERGED_AT" --record /tmp/<plan_id>-voice.json
+# exit 0 PASS/REPAIRED -> continue · 1 FAIL -> rollback, then:
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback \
+  --not-before "$REVERTED_AT" --record /tmp/<plan_id>-voice-rollback.json
+# exit 2 UNKNOWN -> already notified; no rollback on an unknown
+```
+
+**What enforces it.**
+- Plans: `maintenance-plan.py --validate` reports an ERROR for every live plan
+  that restarts HA (component `home-assistant`, a touched HA workload resource,
+  `restarts: [home-assistant]`, or `needs_reboot: true`) unless it declares
+  `post_apply_gates: [ha-voice-link]` AND its body runs the gate with `--apply`
+  after the restart AND with `--after-rollback` in the rollback. Such a plan is
+  also never SD-10/SD-11 pre-approved, so it cannot run without an operator GO.
+  A plan WITH the step keeps its normal class (HA updates stay in the plan lane).
+- Step 0 auto-update (PR lane): `auto-update.py` runs the gate after every merged
+  HA bump (bound to the image via `restart_triggers.images`, not to the deny-rule
+  order); a FAIL reverts the batch, and after any revert that touched HA it runs
+  the gate again with `--after-rollback`.
+- Tests: `runbooks/tests/test-ha-voice-link-gate.py`,
+  `runbooks/tests/test-ha-voice-link-plan-rule.py`.
+
 ---
 
 ## 5) Examples
@@ -384,7 +451,8 @@ mise exec -- flux get helmreleases -n home-automation home-assistant
 
 ```bash
 # Post-update checks use a long-lived HA token from env (.env / SOPS) — never
-# commit it, never echo it. Nothing in this checklist writes to the cluster.
+# commit it, never echo it. Nothing in this checklist writes to the cluster. The
+# only actuation is Step 9's restart-button press, limited to the listed buttons.
 grep -rE "Bearer [A-Za-z0-9._-]{20,}" docs/sops/home-assistant-updates.md && echo "LEAK" || echo "OK: no tokens in SOP"
 ```
 
@@ -421,6 +489,11 @@ which is encrypted and needs its key, or the Longhorn backup of
 ---
 
 ## Version History
+
+- `2026.12.12`: Added Step 9 and Overview row 9, the mandatory voice-link step
+  after every HA start (ESPHome startup race, core issue #192815), with the gate
+  `runbooks/lib/ha-voice-link-gate.py` and its enforcement in plan validation,
+  pre-approval and the auto-update lane.
 
 - `2026.12.06`: Added Step 8 and Overview row 8, the removal canary for
   temporary library patches. First entry: `fcm_padding_patch.py` (firebase-messaging

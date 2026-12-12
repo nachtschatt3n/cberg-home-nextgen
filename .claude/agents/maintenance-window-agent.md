@@ -552,6 +552,23 @@ For each approved plan, in order:
    pod is down). If the rollback did NOT restore cluster-wide health, STOP the
    sequence (never start the next plan on a degraded cluster). If it did, the
    retry cap below decides what happens next.
+3a. **HA voice-link step — every plan that restarts Home Assistant (owner
+   decision 2026-12-12).** Such a plan declares `post_apply_gates:
+   [ha-voice-link]` (validation refuses it otherwise, and without it it is
+   never pre-approved). Run its gate exactly as written, with `--apply`: it
+   waits until 6.5 minutes after the HA start, checks the four voice
+   satellites and presses ONLY a listed satellite restart button (max 2 per
+   device). That press is the one actuation the owner authorized for this
+   step; never restart HA core as a repair (it recreates the race).
+   Exit 0 (PASS/REPAIRED) => continue. Exit 1 (FAIL) => this is a verification
+   failure: run the Rollback, then the gate again with `--after-rollback` (the
+   rollback restarts HA too; never a second rollback). Exit 2 (UNKNOWN) => the
+   gate notified the operator; do NOT roll back on an unknown, report it.
+   Put the gate's last stdout line (`HA-VOICE-LINK: <OUTCOME> ...`) into the
+   `autonomy-record.py record --notes` of that plan and the close-out summary.
+   Step 0's auto-update lane runs the same gate itself for merged HA bumps
+   (`ha_voice_link` / `ha_voice_link_after_rollback` in its JSON): copy that
+   line into the morning report.
 3b. **Retry cap — two aborts per plan per window, then it is `blocked`
    (2026-09-14).** An abort is a pre-check STOP (item 1) or a verification
    failure with a confirmed rollback (item 3). A premise failure in item 0 is
@@ -728,8 +745,11 @@ BEFORE the `window_runs` finalize (2026-09-14):**
   --plan-id <id> --kind <frontmatter kind> \
   --class <the class maintenance-plan.py --json derived for it> \
   --slot <bare-window-id> --run-date <YYYY-MM-DD> [--supervised] \
-  --outcome <green|blocked|reverted|aborted> --notes "<landing commit sha>"
+  --outcome <green|blocked|reverted|aborted> --notes "<landing commit sha>[; HA-VOICE-LINK: ...]"
 ```
+
+A plan that restarted Home Assistant (Step 4 item 3a) appends the voice-link
+gate's last line to `--notes`; that line is its voice-step record.
 
 "Executed" means every plan Step 4 ATTEMPTED — green ones and the ones that
 aborted, rolled back or hit the retry cap alike (`--outcome` carries the

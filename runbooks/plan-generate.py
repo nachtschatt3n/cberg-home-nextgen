@@ -302,7 +302,10 @@ def generate(inp, template, root=REPO_ROOT, today=None):
     mp = _load("mp_gen", "maintenance-plan.py")
     meta = yaml.safe_load(text.split("---", 2)[1])
     cfg = mp.load_windows()
-    errs = [e for e in mp.validate_plans(cfg, [{**meta, "_path": f"{PLANS_REL}/{pid}.md"}])
+    # `_body` so body-level invariants (the HA voice-link step) see this text,
+    # not a file that does not exist yet
+    errs = [e for e in mp.validate_plans(cfg, [{**meta, "_path": f"{PLANS_REL}/{pid}.md",
+                                                "_body": text.split("---", 2)[2]}])
             if "names no existing plan" not in e]
     if errs:
         raise Refuse("generated plan fails maintenance-plan validation: " + "; ".join(errs[:3]))

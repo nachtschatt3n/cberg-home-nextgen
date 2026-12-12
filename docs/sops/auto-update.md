@@ -1,7 +1,7 @@
 # SOP: auto-update — SAFE Renovate PRs auto-applied at Step 0 of each maintenance window (sweep is read-only)
 
-> Version: `2026.12.08`
-> Last Updated: `2026-12-08`
+> Version: `2026.12.12`
+> Last Updated: `2026-12-12`
 
 ## 1) Description
 
@@ -337,6 +337,17 @@ config-entry states and per-integration entity availability before/after a bump 
 its docstring; tolerates entities already unavailable before and BLE trackers awaiting
 adverts; reloads a failed entry once via the non-restarting endpoint; exits 1 with a
 table on regression, 2 when it cannot read HA). Test: `test-ha-integration-gate.py`.
+
+**Home Assistant voice link (owner decision 2026-12-12)**: after the integration gate
+passes for a merged HA bump, `auto-update.py` runs `runbooks/lib/ha-voice-link-gate.py
+run --apply --notify --not-before <merge time>` (6.5 min after the HA start: check the
+four voice satellites, press only a listed satellite restart button, max 2 per device,
+re-check with positive proof). Exit 1 reverts the batch; exit 2 (unknown) only notifies.
+After ANY revert of a batch that contained an HA bump the gate runs again with
+`--after-rollback` (the revert restarts HA too). The step is bound to the image via
+`runbooks/ha-voice-link.yaml` `restart_triggers.images`, not to the deny-rule order.
+Results: `ha_voice_link`, `ha_voice_link_after_rollback` in the JSON. SOP:
+`docs/sops/home-assistant-updates.md` Step 9. Test: `test-ha-voice-link-gate.py`.
 
 ## 3) Blueprints
 
@@ -803,6 +814,7 @@ git revert --no-edit <merge-sha> && git push origin main
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.12 | 2026-12-12 | **HA voice-link step in the PR lane.** A merged HA bump is followed by `lib/ha-voice-link-gate.py` (FAIL reverts the batch, UNKNOWN notifies only), and every revert of a batch with an HA bump re-runs it with `--after-rollback`. `test-update-risk-lanes.py` tolerates a dated temporary hold above the permanent HA rule and asserts the permanent rule with such holds stripped. |
 | 2026.12.08 | 2026-12-08 | **Churn vs regression in the health gate (plan 6.1/6.2, approval A8).** One restart of an untouched, listed control-plane container may clear under a six-condition evidence rule (list `runbooks/auto-update-churn-components.yaml`); at most one per run, window re-arms once; unreadable evidence reverts. Churn-attributed reverts write `reverted-churn` (no earned-autonomy reset). Insert-only `autonomy-record.py component-void`. Review hardening: the log line must be the exit cause, the list must be committed and clean, the clearing reading still fails on a confirmed hard signal, attribution judges every problem. Test `test-auto-update-churn-gate.py`. |
 | 2026.11.28 | 2026-11-28 | **Gate false positives fixed (F-08d5bc72).** `settle_budget_s` per-component settle window (openclaw 1200s) and exclusion of Job workloads already failing pre-apply. Policy `2026.11.28`. Per-item revert deliberately not implemented. |
 | 2026.11.25 | 2026-11-25 | **Risk model rebuilt (operator goal: most updates nightly, only cluster core attended).** New §2b: outcome lanes AUTO / AUTO-BACKUP-GATED / PLAN / WEEKEND-ATTENDED (+WAIT), graded breaking-change evidence instead of a heading match, `data_protection` catalogue for migrations, `breaking_ack` (dated, evidenced), `digest_bumps` classification, fail-closed on unreadable notes in the PR lane (the authentik fail-open), prerelease admission gate in the PR lane. `parse_pr` reads `!` majors, capitalised `Update`, `docker tag to`, grouped and versionless titles (14 previously unparseable PRs). Holds retired with evidence: `*valkey*`, `*opentelemetry-kube-stack*`; `*authentik*` reason rewritten to the one remaining hazard; Longhorn 1.12.2 breaking item acked (V2 data engine unused, measured). Core rules carry `lane: weekend-attended`. New `lib/ha-integration-gate.py`. Policy `2026.11.25`. |

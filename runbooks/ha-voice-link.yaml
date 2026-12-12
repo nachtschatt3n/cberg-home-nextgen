@@ -1,0 +1,76 @@
+# ha-voice-link — the voice-link step every Home Assistant restart must pass.
+#
+# Read by runbooks/lib/ha-voice-link-gate.py (the gate), auto-update.py (Step 0
+# PR lane) and maintenance-plan.py (plan validation + pre-approval).
+#
+# WHY (owner decision 2026-12-12): Home Assistant may be updated unattended, but
+# every update plan, and every other planned action that restarts Home Assistant
+# core or its pod, carries this step. A known ESPHome startup race
+# (home-assistant/core issue #192815, fix PR #192812 unmerged) can leave a voice
+# satellite looking `idle` while the device refuses every wake. Entity state is
+# NOT proof. The failure shows about 5 minutes after the devices list their
+# entities, so nothing is judged earlier than `min_after_start_s`.
+#
+# The ONLY actuation the gate may perform is pressing one of the restart buttons
+# below (restarts that device's daemon, 5-10 s, also briefly interrupts its
+# Bluetooth proxy). Owner-authorized for this step only. Never a core restart:
+# that recreates the race.
+#
+# Changes here are code-reviewed; bump `version`.
+version: "2026.12.12"
+
+# The voice satellites that run the custom Echo firmware. `key` is the device
+# name the Mac-side voice-link check prints (`<key>=ok(yes)`); `restart_button`
+# is the only entity the gate may press for that device.
+satellites:
+  - key: living
+    restart_button: button.show_techo5_restart
+  - key: dining
+    restart_button: button.show_kiosk_restart
+  - key: kitchen
+    restart_button: button.show_kitchen_restart
+  - key: bedroom
+    restart_button: button.master_bedroom_techodot_restart
+
+# Proof (a): the Mac-side check, kept OUTSIDE this repo. Paths are expanded with
+# `~`; when the script is absent the gate falls back to its log, and when both
+# are absent to proof (b), the Home Assistant log.
+mac_check:
+  script: "~/.local/share/techo5-wake/voice_link_check.py"
+  python: /usr/bin/python3
+  log: "~/Library/Logs/techo5-wake/voice-link.log"
+  timeout_s: 600
+  # log mode only: how long to wait for a launchd line stamped late enough
+  # (the check runs every 10 minutes)
+  log_wait_s: 720
+
+# Proof (b): the Home Assistant container log since the last start (read-only
+# `kubectl logs`). Each hit names the affected config entry.
+ha_log:
+  namespace: home-automation
+  workload: deploy/home-assistant
+  container: app
+  since: 72h                  # must reach back past the start; the container log ends at a pod restart
+  patterns:
+    - "esphome.assist_satellite has already been setup"
+    - "without awaiting async_forward_entry_setups"
+
+min_after_start_s: 390        # 6.5 minutes after the Home Assistant start
+start_wait_s: 900             # with --not-before: how long to wait for the rollout's start
+repair:
+  max_attempts: 2             # per device
+  settle_s: 90                # wait after a press before the positive re-check
+
+# What counts as "restarts Home Assistant" for plans and Step 0. A plan matching
+# any of these must declare `post_apply_gates: [ha-voice-link]` and run the gate
+# (maintenance-plan.py validates it and withholds pre-approval otherwise).
+restart_triggers:
+  components: [home-assistant]
+  images: ["*home-assistant/home-assistant*"]
+  resources:
+    - deployment/home-assistant
+    - helmrelease/home-assistant
+    - statefulset/home-assistant
+    - pod/home-assistant
+  restarts_token: home-assistant   # plan frontmatter `restarts: [home-assistant]`
+  needs_reboot: true                # a node reboot evicts the Home Assistant pod

@@ -857,6 +857,7 @@ def validate_plans(cfg, plans=None) -> list[str]:
     # that exist, and "all invariants hold" must never be printed over a file
     # nobody could read.
     errs = [f"UNREADABLE plan file — {e}" for e in PLAN_LOAD_ERRORS]
+    voice_triggers = load_voice_triggers()
     # The on-demand id sharing a scheduled window's id would make every ref to
     # that id ambiguous (weekday-checked or not? cron-driven or not?).
     if od and od["id"] in win:
@@ -951,6 +952,14 @@ def validate_plans(cfg, plans=None) -> list[str]:
                                 f"(capability_change: true|false, rollback_class: "
                                 f"git-revert|backup-restore|one-way); an absent fact "
                                 f"silently derives HUMAN-GATED and blocks SD-10")
+        # HA voice-link step (owner decision 2026-12-12): every live plan that
+        # restarts Home Assistant must carry it (see voice_step_missing()).
+        for _f in ("post_apply_gates", "restarts"):
+            if pl.get(_f) is not None and not isinstance(pl.get(_f), list):
+                errs.append(f"{pid}: {_f} must be a list, got {pl.get(_f)!r}")
+        if st not in TERMINAL_PLAN_STATUSES:
+            for m in voice_step_missing(pl, voice_triggers):
+                errs.append(f"{pid}: {m} (docs/sops/home-assistant-updates.md, voice-link step)")
         ao = pl.get("autonomy_override")
         if ao is not None and ao != "human-gated":
             errs.append(f"{pid}: autonomy_override may only RESTRICT (only legal value: human-gated)")
@@ -1679,6 +1688,93 @@ def forbidden_shared(spec) -> set[str]:
             | set(SHARED_INFRA_FLOOR))
 
 
+# ---------------------------------------------------------------------------
+# HA VOICE-LINK STEP (owner decision 2026-12-12). Home Assistant may be updated
+# by an unattended plan, but EVERY plan that restarts Home Assistant core or its
+# pod carries the voice-link step (runbooks/lib/ha-voice-link-gate.py: check 6.5
+# min after the start, press only a listed satellite restart button, roll back
+# on a persistent failure, run again after the rollback, record the result).
+# Enforced twice: validate_plans() reports a plan without it as an ERROR, and
+# preapproval()/sd11_eligibility() withhold pre-approval, so such a plan can
+# never run without an operator GO. The plan lane itself stays open: a plan
+# WITH the step is judged like any other. Triggers: runbooks/ha-voice-link.yaml.
+# ---------------------------------------------------------------------------
+
+HA_VOICE_CFG_PATH = SCRIPT_DIR / "ha-voice-link.yaml"
+VOICE_GATE_ID = "ha-voice-link"
+VOICE_GATE_SCRIPT = "runbooks/lib/ha-voice-link-gate.py"
+# Used when the config cannot be read: fail toward requiring the step.
+_VOICE_TRIGGER_DEFAULTS = {
+    "components": ["home-assistant"],
+    "resources": ["deployment/home-assistant", "helmrelease/home-assistant",
+                  "statefulset/home-assistant", "pod/home-assistant"],
+    "restarts_token": "home-assistant",
+    "needs_reboot": True,
+}
+
+
+def load_voice_triggers(path=HA_VOICE_CFG_PATH) -> dict:
+    try:
+        t = (yaml.safe_load(Path(path).read_text()) or {}).get("restart_triggers")
+        return t if isinstance(t, dict) and t else dict(_VOICE_TRIGGER_DEFAULTS)
+    except Exception:
+        return dict(_VOICE_TRIGGER_DEFAULTS)
+
+
+def restarts_home_assistant(plan: dict, triggers: dict | None = None) -> str | None:
+    """Why this plan restarts Home Assistant core or its pod, else None. Pure."""
+    t = triggers if triggers is not None else load_voice_triggers()
+    comp = str(plan.get("component") or "").strip().lower()
+    if comp and comp in {str(c).lower() for c in (t.get("components") or [])}:
+        return f"component {comp}"
+    want = {str(r).lower() for r in (t.get("resources") or [])}
+    for r in ((plan.get("touches") or {}).get("resources") or []):
+        # entries may carry a namespace prefix or a trailing comment-free suffix
+        s = str(r).strip().lower()
+        if s in want or any(s.endswith("/" + w) for w in want):
+            return f"touches {s}"
+    tok = str(t.get("restarts_token") or "home-assistant").lower()
+    if tok in {str(x).strip().lower() for x in (plan.get("restarts") or [])}:
+        return f"declares restarts: [{tok}]"
+    if t.get("needs_reboot") and plan.get("needs_reboot") is True:
+        return "needs_reboot: a node reboot evicts the Home Assistant pod"
+    return None
+
+
+def plan_body(plan: dict) -> str:
+    """The plan's markdown body (after the frontmatter). `_body` wins (tests,
+    plan-generate); else read from `_path`; unreadable => '' (=> step missing)."""
+    if plan.get("_body") is not None:
+        return str(plan["_body"])
+    p = plan.get("_path")
+    if not p:
+        return ""
+    try:
+        text = (REPO_ROOT / p).read_text() if not Path(p).is_absolute() else Path(p).read_text()
+        return text.split("---", 2)[2] if text.startswith("---") else text
+    except Exception:
+        return ""
+
+
+def voice_step_missing(plan: dict, triggers: dict | None = None) -> list[str]:
+    """Every missing part of the mandatory voice-link step ([] = complete, or
+    the plan does not restart Home Assistant)."""
+    why = restarts_home_assistant(plan, triggers)
+    if not why:
+        return []
+    miss = []
+    gates = plan.get("post_apply_gates") or []
+    if not isinstance(gates, list) or VOICE_GATE_ID not in [str(g) for g in gates]:
+        miss.append(f"frontmatter `post_apply_gates: [{VOICE_GATE_ID}]`")
+    body = plan_body(plan)
+    runs = [ln for ln in body.splitlines() if VOICE_GATE_SCRIPT in ln and " run" in ln]
+    if not any("--apply" in ln and "--after-rollback" not in ln for ln in runs):
+        miss.append(f"a `{VOICE_GATE_SCRIPT} run --apply` step after the restart")
+    if not any("--after-rollback" in ln for ln in runs):
+        miss.append(f"a `{VOICE_GATE_SCRIPT} run --apply --after-rollback` step in the rollback")
+    return [f"restarts Home Assistant ({why}) but lacks the voice-link step: {m}" for m in miss]
+
+
 def execution_class(plan: dict, policy: dict | None) -> tuple[str, str]:
     """(class, reason). HUMAN-GATED unless the policy affirmatively says
     otherwise — absence of facts is absence of pre-approval."""
@@ -1817,6 +1913,7 @@ def preapproval(plan: dict, policy: dict | None, klass: str,
         missing.append("capability_change not declared false")
     if str(plan.get("autonomy_override") or "").strip() == "human-gated":
         missing.append("autonomy_override: human-gated")
+    missing.extend(voice_step_missing(plan))
     _rt = str(plan.get("risk") or "").split()
     risk = _rt[0].strip().lower() if _rt else None
     if risk != str(spec.get("require_risk") or "low").lower():
@@ -1909,6 +2006,8 @@ def sd11_eligibility(plan: dict, policy: dict | None, today: date | None = None,
     missing = []
     if str(plan.get("autonomy_override") or "").strip() == "human-gated":
         missing.append("autonomy_override: human-gated (plan restricts itself)")
+    # HA voice-link step (2026-12-12): no unattended HA restart without it
+    missing.extend(voice_step_missing(plan))
     cc = plan.get("capability_change")
     if cc is True:
         missing.append("capability_change: true (feature change/loss needs a GO)")

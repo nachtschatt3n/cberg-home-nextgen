@@ -102,7 +102,17 @@ the reason it was dispatched. Everything else you establish yourself.
     with `SWEEP_PG_DSN` up); `security_ref` present when a security finding
     drives it, and NO CVE detail in the file; frontmatter parses (quote values
     containing `: `); `status: draft`, `window: null`.
-11. **List repo corrections outside the plan file** the review implies — a
+11. **HA voice-link step (owner decision 2026-12-12).** A plan that restarts
+    Home Assistant core or its pod (HA bump, HA workload change,
+    `restarts: [home-assistant]`, `needs_reboot: true`) must declare
+    `post_apply_gates: [ha-voice-link]`, run
+    `runbooks/lib/ha-voice-link-gate.py run --apply` after the restart with the
+    6.5-minute wait left to the gate (`--not-before`), route exit 1 to the
+    Rollback and exit 2 to notify-only, run the gate again with
+    `--after-rollback` in the Rollback, and record its result. A plan that
+    restarts HA core as a voice "repair" is blocking.
+    `maintenance-plan.py --validate` must show no voice-link error for it.
+12. **List repo corrections outside the plan file** the review implies — a
     deny-rule reason that prescribes a wrong remedy, a SOP command naming a
     deleted object, a stale finding action, a missing test — each as
     `file + what + why`, only when you verified the `why` yourself.

@@ -157,7 +157,23 @@ pass the review, not to finish the file:
    prescribed the exact flag that would reproduce the outage it described.
    When you find a rule or SOP wrong, say so in the report as a repo
    correction; do not silently plan around it.
-9. **Shared worktree commits:** after `git commit --only <file>` run
+9. **Every plan that restarts Home Assistant carries the voice-link step
+   (owner decision 2026-12-12, standing rule).** That is an HA image/chart
+   bump, a change to the HA workload, a plan with `restarts: [home-assistant]`
+   (declare it when your steps restart HA core or its pod any other way) and a
+   `needs_reboot: true` plan (a node reboot evicts the HA pod). Declare
+   `post_apply_gates: [ha-voice-link]`; in Verification run
+   `python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before "$MERGED_AT" --record /tmp/<plan_id>-voice.json`
+   (it waits 6.5 min after the start, presses only a listed satellite restart
+   button, max 2 per device); exit 1 => the Rollback; exit 2 => notified, NO
+   rollback on an unknown. In Rollback, after the revert has rolled, run the
+   same gate with `--after-rollback --not-before "$REVERTED_AT"` (the rollback
+   is itself a restart; never a second rollback), and record the gate's last
+   line (`HA-VOICE-LINK: ...`) in the execution record. Never restart HA core
+   as a repair. `maintenance-plan.py --validate` refuses an HA-restarting plan
+   without all three parts, and such a plan is never pre-approved. Full step:
+   `docs/sops/home-assistant-updates.md` Step 9.
+10. **Shared worktree commits:** after `git commit --only <file>` run
    `git log -1 --format=%s` and confirm the subject is YOURS before pushing —
    two sessions committing in the same second can swap message files; amend
    before push if it is not.

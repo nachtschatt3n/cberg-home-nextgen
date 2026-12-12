@@ -144,13 +144,41 @@ matches = [r["match"] for r in POL["deny"]]
 check("valkey interim hold retired (GA 9.1.3/9.1.4/9.2.0 published, digest != rc1)", "*valkey*" not in matches)
 check("otel-kube-stack hold retired (gate arg live, 0 NetworkPolicy rendered)", "*opentelemetry-kube-stack*" not in matches)
 check("otel collector config hold KEPT", "otel/opentelemetry-collector-contrib" in matches)
-ha = next(r for r in POL["deny"] if "home-assistant" in r["match"])
+# A DATED TEMPORARY HOLD may sit above the permanent HA rule (first match wins),
+# e.g. d6781bfde: `reason: "hold since YYYY-MM-DD; review YYYY-MM-DD; ..."` and
+# no other key. The permanent rule is then asserted with only such holds
+# stripped (POL_PERM), so its checks are exactly as strict as without a hold,
+# and the hold itself is asserted to be dated, above the permanent rule and
+# actually blocking. Anything else above the permanent rule still fails.
+import re as _re
+_HOLD_RE = _re.compile(r"\bhold since (\d{4}-\d{2}-\d{2}); review (\d{4}-\d{2}-\d{2})\b")
+def _temporary_hold(rule):
+    m = _HOLD_RE.search(str(rule.get("reason", "")))
+    if not m or set(rule) - {"match", "reason"}:
+        return False
+    try:
+        return dt.date.fromisoformat(m.group(2)) >= dt.date.fromisoformat(m.group(1))
+    except ValueError:
+        return False
+POL_PERM = {**POL, "deny": [r for r in POL["deny"] if not _temporary_hold(r)]}
+HA_DEP = "ghcr.io/home-assistant/home-assistant"
+_ha_idx = [i for i, r in enumerate(POL["deny"]) if au._match_anywhere(HA_DEP, r.get("match", ""))]
+_ha_holds = [i for i in _ha_idx if _temporary_hold(POL["deny"][i])]
+_ha_perm = [i for i in _ha_idx if i not in _ha_holds]
+check("HA: exactly one permanent rule (everything else matching HA is a dated temporary hold)",
+      len(_ha_perm) == 1, [POL["deny"][i] for i in _ha_perm])
+if _ha_holds:
+    check("HA temporary hold sits ABOVE the permanent rule (first match wins)",
+          bool(_ha_perm) and max(_ha_holds) < _ha_perm[0], (_ha_holds, _ha_perm))
+    check("HA temporary hold blocks patches while it is in place",
+          au.policy_block(POL, HA_DEP, "patch") is not None)
+ha = POL["deny"][_ha_perm[0]] if _ha_perm else {}
 check("HA: patches allowed ONLY behind the integration gate (max patch + post_apply_gate)",
       ha.get("max") == "patch" and ha.get("post_apply_gate") == "ha-integration", ha)
-check("HA: a minor is still blocked (PLAN)", au.policy_block(POL, "ghcr.io/home-assistant/home-assistant", "minor") is not None)
-check("HA: a patch is not blocked by the rule", au.policy_block(POL, "ghcr.io/home-assistant/home-assistant", "patch") is None)
+check("HA: a minor is still blocked (PLAN)", au.policy_block(POL_PERM, HA_DEP, "minor") is not None)
+check("HA: a patch is not blocked by the rule", au.policy_block(POL_PERM, HA_DEP, "patch") is None)
 check("rule_gate reads the gate even for an allowed type",
-      au.rule_gate(POL, "ghcr.io/home-assistant/home-assistant", "patch") == "ha-integration")
+      au.rule_gate(POL_PERM, HA_DEP, "patch") == "ha-integration")
 import inspect
 _main_src = inspect.getsource(au.main)
 check("apply path snapshots BEFORE merging and compares AFTER (wired, not just documented)",
@@ -166,10 +194,20 @@ cov._direct_bump_breaking_gate = lambda item: (False, "clean (release notes chec
 cov._direct_bump_structural_gate = lambda item: (False, "clean (diff checked: stub)")
 cov._g3_range_gate = lambda item: ("n/a", "")
 cov.prerelease_target_hold = lambda item: None
-lane, why, _ = cov.assign_lane(dict(_it), POL, {}, [])
+lane, why, _ = cov.assign_lane(dict(_it), POL_PERM, {}, [])
 check("direct-bump HA patch WITHOUT a PR => PLAN (no post-apply hook there)", lane == "PLAN" and "post-apply" in why, (lane, why))
-lane, why, _ = cov.assign_lane(dict(_it), POL, {"home-assistant": [cov._pr_record(583, "ghcr.io/home-assistant/home-assistant")]}, [])
+lane, why, _ = cov.assign_lane(dict(_it), POL_PERM, {"home-assistant": [cov._pr_record(583, "ghcr.io/home-assistant/home-assistant")]}, [])
 check("HA patch WITH a Renovate PR => AUTO via the gated PR path", lane == "AUTO", (lane, why))
+if _ha_holds:
+    # coverage's Renovate-PR exit precedes the deny rules by design (auto-update.py
+    # applies them itself, asserted above via policy_block); the direct bump must hold
+    lane, why, _ = cov.assign_lane(dict(_it), POL, {}, [])
+    check("...while the temporary hold is in place a direct HA bump is PLAN", lane == "PLAN", (lane, why))
+check("apply path runs the HA voice-link step after a merged HA bump and after its revert",
+      "ha_voice_gate(merge_started_at)" in _main_src
+      and "after_rollback=True" in inspect.getsource(au._revert_and_alert))
+check("voice step is bound to the image (restart_triggers), not to the deny-rule order",
+      au.voice_gate_applies(HA_DEP) and not au.voice_gate_applies("ghcr.io/acme/app"))
 for core in ("*cilium*", "*gateway-helm*", "*coredns*", "*longhorn*", "*external-dns*", "siderolabs/*", "*talos*", "*flux-operator*"):
     r = next(x for x in POL["deny"] if x["match"] == core)
     check(f"core rule {core} is weekend-attended", r.get("lane") == "weekend-attended", r)
