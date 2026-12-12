@@ -68,7 +68,7 @@ finding_refs: [F-6c40830f, F-c637a09a, F-2e326f86, F-3fcdca7b]   # F-6c40830f = 
 security_ref: F-6c40830f                # detail lives in the DB only (docs/sops/vulnerability-disclosure.md). Coverage reports security_driven: false for this group; 8.12.1 is a patch with one TLS fix, not a security release.
 status: awaiting-go   # 2026-12-08 nightly (cron, unattended): premises PASS 5/5, HUMAN-GATED (autonomy_override) and no recorded GO -> go_no_go ingested (home-operation, window nightly), deferred. WAS vetted.
 review: ready-for-go@2026-12-05
-window: "nightly:2026-12-09"   # slotted 2026-12-08 with the go_no_go (an awaiting-go plan with no window silently never runs); runs only if the operator GO is recorded by then, else re-deferred. WAS null:                            # nightly (03:30 unattended) is acceptable: SD-11 accepts the Nextcloud sign-out; the drain gates simply WAIT if a queue is busy
+window: "nightly:2026-12-13"   # re-slotted 2026-12-12 nightly (cron, unattended): premises PASS 5/5, still no recorded GO -> go_no_go refreshed, deferred one night. Runs only if the operator GO is recorded by then. WAS nightly:2026-12-09 (missed: no GO).
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/verification-contents-not-shape.md
