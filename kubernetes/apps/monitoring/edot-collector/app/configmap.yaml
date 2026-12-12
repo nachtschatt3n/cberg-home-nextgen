@@ -425,6 +425,19 @@ data:
               - 'log.attributes["log_source"] == "talos-kernel" and IsString(log.body) and IsMatch(log.body, "(?i)(mce:|machine check|hardware error|uncorrected|cpu[0-9]+: machine check|thermal throttl|critical temperature)")'
             attributes:
               - key: net.peer.ip
+          # Counts kmsg lines that mean a mounted filesystem lost its block device
+          # (Longhorn engine/iSCSI gone, ext4 shut down, writes lost). Added
+          # 2026-12-12 after the 12-11 15:40Z incident: the kubelet preempted a
+          # Longhorn instance-manager on nuc14-01, 10 pods kept running on dead
+          # ext4 mounts for ~16 h while Longhorn reported every volume healthy,
+          # and these exact lines were in Elasticsearch the whole time. Every
+          # pattern below had 0 hits on all nodes 2026-11-28..12-11 15:30Z.
+          talos_kernel_storage_errors:
+            description: Talos kmsg filesystem/block I/O failure lines (ext4 shutdown, JBD2/Buffer I/O errors, lost writes)
+            conditions:
+              - 'log.attributes["log_source"] == "talos-kernel" and IsString(log.body) and IsMatch(log.body, "(?i)(EXT4-fs error|EXT4-fs \\(sd[a-z]+\\): shut down requested|JBD2: I/O error|Aborting journal|Buffer I/O error|device offline error|failed to convert unwritten extents|I/O error, dev sd)")'
+            attributes:
+              - key: net.peer.ip
           # Counts EVERY kmsg line per node, so we can tell a node has gone
           # SILENT. Added 2026-08-08 after nuc14-03 stopped shipping kmsg on
           # 08-04 and nobody noticed for 4 days — the UDP sender wedges when the

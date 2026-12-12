@@ -3,8 +3,8 @@
 > Standard Operating Procedures for Longhorn distributed storage management.
 > Reference: `docs/infrastructure.md` for storage overview, `docs/integration.md` for storage class selection.
 > Description: Operating Longhorn storage classes, volumes, backups, and lifecycle workflows.
-> Version: `2026.11.17`
-> Last Updated: `2026-11-17`
+> Version: `2026.12.12`
+> Last Updated: `2026-12-12`
 > Owner: `Platform`
 
 ---
@@ -450,6 +450,51 @@ kubectl scale deployment {name} -n {namespace} --replicas=0
 # Re-attach by scaling back up
 kubectl scale deployment {name} -n {namespace} --replicas=1
 ```
+
+### Dead mount after an instance-manager loss (`remountRequestedAt`, alert `NodeKernelFilesystemIOError`)
+
+If an instance-manager pod dies, every engine it hosted dies with it. Longhorn
+restarts those engines in another instance-manager, sets
+`status.remountRequestedAt` and reports the volume `attached/healthy`. **The pods
+do not restart**, because `auto-delete-pod-when-volume-detached-unexpectedly` is
+`false` here. They keep running on an ext4 mount that has shut down (`shutdown`
+appears in `/proc/mounts`; reads return `Input/output error`).
+
+Incident 2026-12-11 15:40Z: the kubelet preempted the instance-manager on
+nuc14-01 to admit control-plane static pods. A CI runner had been scheduled into
+the CPU they released during a Talos etcd health-fail cycle. 10 pods stayed on
+dead mounts for about 16 h. Three of them crash-looped. The others showed Running
+and silently failed every write, including mosquitto persistence and the
+wazuh-indexer.
+
+Find affected volumes: a remount request newer than the start time of its pod.
+
+```bash
+kubectl -n storage get volumes.longhorn.io -o json | python3 -c "
+import sys,json
+for v in json.load(sys.stdin)['items']:
+    s=v['status']; r=s.get('remountRequestedAt')
+    if r: print(v['metadata']['name'], s.get('currentNodeID'), r,
+              [w.get('podName') for w in (s.get('kubernetesStatus',{}).get('workloadsStatus') or [])])"
+# then compare with: kubectl -n <ns> get pod <pod> -o jsonpath='{.status.startTime}'
+# confirm: kubectl -n <ns> exec <pod> -- grep <mountpath> /proc/mounts   # "shutdown" in options
+```
+
+Fix, one workload at a time. First take a snapshot (a `Snapshot` CR with
+`spec.createSnapshot: true`). Then:
+
+1. `kubectl -n <ns> scale <deploy|sts>/<name> --replicas=0`
+2. Wait until `volumes.longhorn.io/<vol>` shows `state=detached`.
+3. Scale back to the original replica count.
+
+Deleting the pod alone can reuse the stale staging mount. Verify afterwards: the
+mount has no `shutdown` flag, and `find <mount> -maxdepth 2` returns no `I/O error`.
+
+RWX (share-manager/NFS) volumes recover by themselves. Kernel lines saying
+`failed to convert unwritten extents ... potential data loss` name a device and
+inodes. Locate the files with `find <mount> -xdev -inum <n>` in each candidate
+pod. Inode numbers repeat across filesystems, so use the mtimes to tell the
+candidates apart.
 
 ### RWO Multi-Attach on Rollout — see dedicated SOP
 

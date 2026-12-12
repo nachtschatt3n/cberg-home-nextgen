@@ -120,6 +120,34 @@ spec:
               Investigate in Kibana: attributes.log_source:talos-kernel AND
               attributes.net.peer.ip:"{{ $labels.net_peer_ip }}". Runbook:
               docs/troubleshooting/node-reboot-observability.md
+        - alert: NodeKernelFilesystemIOError
+          # 2026-12-12: kmsg lines meaning a mounted filesystem lost its block
+          # device, counted by the edot count/hwerrors connector
+          # (talos_kernel_storage_errors). On 12-11 the kubelet preempted a
+          # Longhorn instance-manager; 10 pods ran on shut-down ext4 mounts for
+          # ~16 h while Longhorn showed every volume healthy. The series only
+          # exists after the first match, so the second branch fires when it
+          # first APPEARS (increase() needs two samples). Absence is guarded by
+          # TalosKmsgPipelineDown below (the kmsg_lines metric, same connector).
+          expr: >-
+            (increase(talos_kernel_storage_errors_total[1h]) > 0)
+            or (talos_kernel_storage_errors_total unless talos_kernel_storage_errors_total offset 1h)
+          for: 0m
+          labels:
+            severity: critical
+            category: node-hardware
+            component: kernel-storage
+          annotations:
+            summary: "Filesystem I/O failure in the kernel log of node {{ $labels.net_peer_ip }}"
+            description: >-
+              Node {{ $labels.net_peer_ip }} logged ext4/JBD2/block I/O failure lines in the
+              last hour. Pods on that node may be running on a dead (shut-down) mount while
+              Longhorn still reports the volume healthy. Check Longhorn volumes with
+              status.remountRequestedAt newer than their pod's start time, and kubelet
+              Preempting events for instance-manager pods. Kibana:
+              attributes.log_source:talos-kernel AND attributes.net.peer.ip:"{{ $labels.net_peer_ip }}"
+              AND body.text:*EXT4-fs*. Fix: scale the workload to 0, wait for the volume to
+              detach, scale back (docs/sops/longhorn.md).
         # REMOVED 2026-08-09: TalosKmsgNodeSilent fired continuously and falsely.
         # The rule assumed talos_kernel_kmsg_lines_total behaves as a monotonic
         # counter, but the OTel count-connector/prometheus-exporter pair reports a
