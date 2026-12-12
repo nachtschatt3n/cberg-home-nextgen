@@ -1,0 +1,575 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: home-assistant-health-dashboard
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Home
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  home-assistant-health.json: |
+    {
+      "uid": "home-assistant-health",
+      "title": "Home Assistant health",
+      "tags": [
+        "home",
+        "observability"
+      ],
+      "schemaVersion": 39,
+      "timezone": "browser",
+      "version": 1,
+      "refresh": "15m",
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
+      "templating": {
+        "list": [
+          {
+            "name": "ha_logger",
+            "label": "HA logger glob",
+            "description": "Enter a logger or a prefix followed by an asterisk to filter errors and warnings.",
+            "type": "textbox",
+            "query": "*",
+            "current": {
+              "text": "*",
+              "value": "*"
+            },
+            "options": [],
+            "skipUrlSync": true
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "title": "Core availability",
+          "description": "Kubernetes reports readiness of the main container. The Assist exporter independently checks the HA pipeline API. One means healthy.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Container ready",
+              "expr": "max(kube_pod_container_status_ready{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\",container=\"app\"})"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "HA API poll succeeded",
+              "expr": "max(ha_assist_pipeline_poll_ok)"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "title": "Core container restarts",
+          "description": "Estimated restarts of the main HA container over the preceding 24 hours.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Restarts in 24h",
+              "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\",container=\"app\"}[24h]))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 3,
+          "title": "Core CPU",
+          "description": "CPU used by the main HA container, averaged over five minutes.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Cores",
+              "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\",container=\"app\"}[5m]))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "cores",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 4,
+          "title": "Core memory",
+          "description": "Working set of the main HA container.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Working set",
+              "expr": "sum(container_memory_working_set_bytes{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\",container=\"app\"})"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 5,
+          "title": "Errors per hour by logger",
+          "description": "Counts HA log headers. Named groups include child loggers. Filter by logger to inspect a component. An automation run can emit several error entries.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"home-assistant\" AND body.text:*ERROR\\ \\(*\\)\\ \\[${ha_logger:raw}\\]*",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "Automation",
+                        "query": "body.text:*\\)\\ \\[homeassistant.components.automation*"
+                      },
+                      {
+                        "label": "Recorder",
+                        "query": "body.text:*\\)\\ \\[homeassistant.components.recorder*"
+                      },
+                      {
+                        "label": "Conversation",
+                        "query": "body.text:*\\)\\ \\[custom_components.custom_conversation*"
+                      },
+                      {
+                        "label": "WebSocket client",
+                        "query": "body.text:*\\)\\ \\[websocket*"
+                      },
+                      {
+                        "label": "Zigbee stack",
+                        "query": "body.text:*\\)\\ \\[zigpy*"
+                      },
+                      {
+                        "label": "Other loggers",
+                        "query": "*:* AND NOT (body.text:*\\)\\ \\[homeassistant.components.automation* OR body.text:*\\)\\ \\[homeassistant.components.recorder* OR body.text:*\\)\\ \\[custom_components.custom_conversation* OR body.text:*\\)\\ \\[websocket* OR body.text:*\\)\\ \\[zigpy*)"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 6,
+          "title": "Warnings per hour by logger",
+          "description": "Counts HA log headers. Named groups include child loggers. Filter by logger to inspect a component. An automation run can emit several error entries.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"home-assistant\" AND body.text:*WARNING\\ \\(*\\)\\ \\[${ha_logger:raw}\\]*",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "ESPHome",
+                        "query": "body.text:*\\)\\ \\[homeassistant.components.esphome*"
+                      },
+                      {
+                        "label": "Recorder",
+                        "query": "body.text:*\\)\\ \\[homeassistant.components.recorder*"
+                      },
+                      {
+                        "label": "Sensor",
+                        "query": "body.text:*\\)\\ \\[homeassistant.components.sensor*"
+                      },
+                      {
+                        "label": "Langfuse",
+                        "query": "body.text:*\\)\\ \\[langfuse*"
+                      },
+                      {
+                        "label": "LiteLLM",
+                        "query": "body.text:*\\)\\ \\[LiteLLM*"
+                      },
+                      {
+                        "label": "Integration loader",
+                        "query": "body.text:*\\)\\ \\[homeassistant.loader*"
+                      },
+                      {
+                        "label": "Other loggers",
+                        "query": "*:* AND NOT (body.text:*\\)\\ \\[homeassistant.components.esphome* OR body.text:*\\)\\ \\[homeassistant.components.recorder* OR body.text:*\\)\\ \\[homeassistant.components.sensor* OR body.text:*\\)\\ \\[langfuse* OR body.text:*\\)\\ \\[LiteLLM* OR body.text:*\\)\\ \\[homeassistant.loader*)"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 7,
+          "title": "Core initialization time",
+          "description": "Each count is one completed HA startup in the indicated duration band. The panel covers seven days so infrequent restarts remain visible.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"home-assistant\" AND body.text:*homeassistant.bootstrap*Home\\ Assistant\\ initialized\\ in*",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "Under 10 s",
+                        "query": "body.text:/.*Home Assistant initialized in [0-9](\\.[0-9]+)?s.*/"
+                      },
+                      {
+                        "label": "10 to <30 s",
+                        "query": "body.text:/.*Home Assistant initialized in [12][0-9](\\.[0-9]+)?s.*/"
+                      },
+                      {
+                        "label": "30 to <60 s",
+                        "query": "body.text:/.*Home Assistant initialized in [3-5][0-9](\\.[0-9]+)?s.*/"
+                      },
+                      {
+                        "label": "60 s or more",
+                        "query": "body.text:/.*Home Assistant initialized in ([6-9][0-9]|[0-9]{3,})(\\.[0-9]+)?s.*/"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "timeFrom": "7d"
+        },
+        {
+          "id": 8,
+          "title": "Pod startup time",
+          "description": "Elapsed time from pod start until Kubernetes first reported readiness. The core initialization panel measures the application startup separately.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Pod startup",
+              "expr": "max(kube_pod_status_ready_time{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\"} - kube_pod_start_time{namespace=\"home-automation\",pod=~\"home-assistant-[a-z0-9]+-[a-z0-9]+\"})"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    }

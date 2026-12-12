@@ -7,3 +7,5 @@ resources:
   - ./httproute.yaml
   - ./datasource-elasticsearch-otel-logs.yaml
   - ./dashboards/voice-assistants.yaml
+  - ./dashboards/voice-pipeline.yaml
+  - ./dashboards/home-assistant-health.yaml

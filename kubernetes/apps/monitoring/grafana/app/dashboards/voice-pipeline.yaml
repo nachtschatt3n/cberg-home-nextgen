@@ -1,0 +1,681 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-pipeline-dashboard
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Home
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  voice-pipeline.json: |
+    {
+      "uid": "voice-pipeline",
+      "title": "Voice pipeline",
+      "tags": [
+        "home",
+        "observability"
+      ],
+      "schemaVersion": 39,
+      "timezone": "browser",
+      "version": 1,
+      "refresh": "15m",
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
+      "templating": {
+        "list": [
+          {
+            "name": "device",
+            "label": "Satellite (metrics)",
+            "description": "Filters satellite-labelled Assist metrics and SSH probes. The wake-check filter uses the HA entity suffix recorded in Voice Support logs.",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "definition": "label_values(ha_assist_pipeline_runs_total, device)",
+            "query": {
+              "query": "label_values(ha_assist_pipeline_runs_total, device)",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            },
+            "refresh": 1,
+            "includeAll": true,
+            "multi": true,
+            "allValue": ".*",
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "options": []
+          },
+          {
+            "name": "wake_entity",
+            "label": "Wake-check satellite",
+            "description": "Use the entity suffix after assist_satellite. The wildcard includes all satellites. Applies to wake checks and reasons.",
+            "type": "textbox",
+            "query": "*",
+            "current": {
+              "text": "*",
+              "value": "*"
+            },
+            "options": [],
+            "skipUrlSync": true
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "title": "Completed turns per hour",
+          "description": "Assist runs observed by the exporter, grouped by satellite and final outcome. The other group collects unmapped runs.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · {{result}}",
+              "expr": "sum by (device, result) (increase(ha_assist_pipeline_runs_total{device=~\"${device:regex}\"}[1h]))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "title": "Local and non-local intent share by satellite",
+          "description": "Share of completed intent stages by the processed_locally flag. The exporter counts a false or absent flag as non-local. A gap means there were no intent completions.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · local={{processed_locally}}",
+              "expr": "100 * sum by (device, processed_locally) (increase(ha_assist_pipeline_intents_total{device=~\"${device:regex}\"}[1h])) / on (device) group_left sum by (device) (increase(ha_assist_pipeline_intents_total{device=~\"${device:regex}\"}[1h]))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 3,
+          "title": "Wake checks per hour",
+          "description": "Voice Support verdicts. Use the wake-check satellite filter to inspect one satellite.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"voice-support\" AND body.text:*\\:\\ assist_satellite.${wake_entity:raw}\\:\\ *\\:\\ * AND (body.text:*\\:\\ accepted\\ \\(* OR body.text:*\\:\\ rejected\\ \\(* OR body.text:*\\:\\ not\\ checked\\ \\(*)",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "accepted",
+                        "query": "body.text:*\\:\\ accepted\\ \\(*"
+                      },
+                      {
+                        "label": "rejected",
+                        "query": "body.text:*\\:\\ rejected\\ \\(*"
+                      },
+                      {
+                        "label": "not checked",
+                        "query": "body.text:*\\:\\ not\\ checked\\ \\(*"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 4,
+          "title": "Wake-check reasons",
+          "description": "Review reasons for accepted, rejected and skipped checks. A plain acceptance carries only timing. New reason codes fall into Other reason.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"voice-support\" AND body.text:*\\:\\ assist_satellite.${wake_entity:raw}\\:\\ *\\:\\ * AND (body.text:*\\:\\ accepted\\ \\(* OR body.text:*\\:\\ rejected\\ \\(* OR body.text:*\\:\\ not\\ checked\\ \\(*)",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "Accepted with timing only",
+                        "query": "body.text:/.*: accepted \\([0-9]+ ms\\).*/"
+                      },
+                      {
+                        "label": "Accepted after prefix review",
+                        "query": "body.text:*\\:\\ accepted\\ \\(overturned_prefix*"
+                      },
+                      {
+                        "label": "Accepted after last-segment review",
+                        "query": "body.text:*\\:\\ accepted\\ \\(overturned_last*"
+                      },
+                      {
+                        "label": "Confusable",
+                        "query": "body.text:*\\:\\ rejected\\ \\(confusable*"
+                      },
+                      {
+                        "label": "Prefix",
+                        "query": "body.text:*\\:\\ rejected\\ \\(prefix*"
+                      },
+                      {
+                        "label": "Last segment",
+                        "query": "body.text:*\\:\\ rejected\\ \\(last*"
+                      },
+                      {
+                        "label": "No wake audio",
+                        "query": "body.text:*\\:\\ not\\ checked\\ \\(no\\ wake\\ word\\ audio*"
+                      },
+                      {
+                        "label": "Other reason",
+                        "query": "*:* AND NOT (body.text:/.*: accepted \\([0-9]+ ms\\).*/ OR body.text:*\\:\\ accepted\\ \\(overturned_prefix* OR body.text:*\\:\\ accepted\\ \\(overturned_last* OR body.text:*\\:\\ rejected\\ \\(confusable* OR body.text:*\\:\\ rejected\\ \\(prefix* OR body.text:*\\:\\ rejected\\ \\(last* OR body.text:*\\:\\ not\\ checked\\ \\(no\\ wake\\ word\\ audio*)"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 5,
+          "title": "Stage duration by satellite · p50",
+          "description": "Rolling hour. STT starts at the end of speech. Intent includes local and delegated handling. TTS ends at the Assist tts-end event. Run spans the Assist timeline.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · {{stage}}",
+              "expr": "histogram_quantile(0.5, sum by (device, stage, le) (rate(ha_assist_pipeline_stage_seconds_bucket{device=~\"${device:regex}\",stage=~\"stt|intent|tts|run\"}[1h])))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 6,
+          "title": "Stage duration by satellite · p90",
+          "description": "Rolling hour. STT starts at the end of speech. Intent includes local and delegated handling. TTS ends at the Assist tts-end event. Run spans the Assist timeline.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · {{stage}}",
+              "expr": "histogram_quantile(0.9, sum by (device, stage, le) (rate(ha_assist_pipeline_stage_seconds_bucket{device=~\"${device:regex}\",stage=~\"stt|intent|tts|run\"}[1h])))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 7,
+          "title": "HA completion calls per hour",
+          "description": "Successful LiteLLM calls and errors reported by the custom conversation integration. HA logs these calls without a satellite label. A retry can generate another call.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "elasticsearch-otel-logs"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "elasticsearch-otel-logs"
+              },
+              "timeField": "@timestamp",
+              "query": "resource.attributes.k8s.namespace.name:\"home-automation\" AND resource.attributes.k8s.deployment.name:\"home-assistant\"",
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "bucketAggs": [
+                {
+                  "id": "2",
+                  "type": "filters",
+                  "settings": {
+                    "filters": [
+                      {
+                        "label": "HTTP 200",
+                        "query": "body.text:*litellm.acompletion*200\\ OK*"
+                      },
+                      {
+                        "label": "Generation error",
+                        "query": "body.text:*ERROR\\ \\(*\\)\\ \\[custom_components.custom_conversation\\]*Unexpected\\ error\\ generating\\ completion*"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "3",
+                  "type": "date_histogram",
+                  "field": "@timestamp",
+                  "settings": {
+                    "interval": "1h",
+                    "min_doc_count": "0"
+                  }
+                }
+              ]
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 65,
+                "lineWidth": 0
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 8,
+          "title": "Assist errors per hour",
+          "description": "Errors from the Assist timeline, attributed to the satellite that started the run.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · {{code}}",
+              "expr": "sum by (device, code) (increase(ha_assist_pipeline_errors_total{device=~\"${device:regex}\"}[1h]))"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 9,
+          "title": "Satellite reachability",
+          "description": "SSH is the network probe. The Assist series combines a successful state read with a known active satellite state. One means available.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 32,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · SSH",
+              "expr": "max by (device) (probe_success{device=~\"${device:regex}\",probe_component=\"techo5\"})"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{device}} · Assist state",
+              "expr": "max by (device) (ha_assist_satellite_state{device=~\"${device:regex}\",state=~\"idle|listening|processing|responding\"}) * on (device) max by (device) (ha_assist_satellite_poll_ok{device=~\"${device:regex}\"})"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 10,
+          "title": "STT bridge and TTS probe latency",
+          "description": "Whisper measures time after audio stops across bridge requests. The Phonon synthetic check measures time to first audio by language.",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 32,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Whisper after stop · p90",
+              "expr": "histogram_quantile(0.9, sum by (le) (rate(ov_whisper_after_stop_seconds_bucket{job=\"wyoming-ov-metrics\"}[1h])))"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "Phonon first audio · {{lang}}",
+              "expr": "max by (lang) (phonon_canary_ttfa_seconds{job=\"phonon-tts-canary\"})"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    }
