@@ -1074,6 +1074,38 @@ spec:
                 else console.log('voice-lang patch: ' + patched + ' file(s) patched, ' + already + ' already patched');
                 VOICELANG
 
+                # PAGE-CACHE PROBE 15 min -> 6 h (2026-12-13, operator-approved voice latency
+                # work). The gateway's idle task "database:page-cache" (server-runtime-services,
+                # Linux only, repeatDelayMs 9e5) warms the OS page cache for EVERY session DB
+                # (state + 13 agent DBs) and blocks the main thread ~5 s per run. A voice turn
+                # arriving inside that window waits: 2026-12-13 00:26 hand-over test lost
+                # ~6 s (0.85 s ingress + 5.4 s before the first model call) while the probe
+                # walked main/vita/jerry/household/voice DBs. No config knob exists, so the
+                # interval is patched: same work, 24x fewer collision windows.
+                # Fail-safe: unique-needle check, idempotent marker, node --check with restore;
+                # never fails the boot. Rollback: delete this block (npm reinstall restores).
+                node - /home/node/.openclaw/lib/node_modules/openclaw/dist <<'PAGECACHE' || echo "WARN: page-cache patch errored; booting unpatched"
+                const fs = require('fs'), path = require('path'), cp = require('child_process');
+                const dir = process.argv[2];
+                const MARK = '/*oc-pagecache-6h*/';
+                const RE = /(id: "database:page-cache",\s*repeatDelayMs: )9e5,/;
+                let patched = 0, already = 0;
+                try {
+                  for (const f of fs.readdirSync(dir).filter((n) => /^server-runtime-services-.*\.mjs$/.test(n))) {
+                    const p = path.join(dir, f);
+                    const src = fs.readFileSync(p, 'utf8');
+                    if (src.includes(MARK)) { already++; continue; }
+                    const hits = src.match(new RegExp(RE.source, 'g')) || [];
+                    if (hits.length !== 1) continue;
+                    fs.writeFileSync(p, src.replace(RE, (m, head) => head + '216e5 ' + MARK + ','));
+                    try { cp.execFileSync(process.execPath, ['--check', p], { stdio: 'ignore' }); patched++; }
+                    catch (e) { fs.writeFileSync(p, src); console.log('WARN: page-cache patch broke ' + f + ', restored original'); }
+                  }
+                } catch (e) { console.log('WARN: page-cache patch failed: ' + e.message); }
+                if (patched + already === 0) console.log('WARN: page-cache patch target not found in ' + dir + ' (upstream changed?) - probe stays at 15 min');
+                else console.log('page-cache patch: ' + patched + ' file(s) patched, ' + already + ' already patched');
+                PAGECACHE
+
                 export PIP_ROOT_USER_ACTION=ignore
                 install_pip obsidian-cli
                 # himalaya was installed for the early IMAP-direct mail
