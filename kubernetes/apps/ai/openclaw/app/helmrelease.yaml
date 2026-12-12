@@ -56,7 +56,7 @@ spec:
         pod:
           annotations:
             secret.reloader.stakater.com/reload: openclaw-secret,anthropic-api-key,openclaw-household-secret
-            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills,openclaw-browser-view,openclaw-heartbeat-local
+            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills,openclaw-browser-view,openclaw-heartbeat-local,openclaw-voice-warmup
           securityContext:
             fsGroup: 1000
             fsGroupChangePolicy: OnRootMismatch
@@ -1222,6 +1222,16 @@ spec:
                   chown -R 1000:1000 /home/node/.openclaw/local-plugins
                   echo "heartbeat-local plugin staged at $HL_DIR"
                 fi
+                # voice-warmup (2026-12-12, operator requirement): one silent turn per
+                # voice agent after gateway start and every config/plugin reload.
+                VW_DIR=/home/node/.openclaw/local-plugins/voice-warmup
+                if [ -f /etc/openclaw-voice-warmup/index.js ]; then
+                  rm -rf "$VW_DIR" && mkdir -p "$VW_DIR"
+                  cp -L /etc/openclaw-voice-warmup/index.js /etc/openclaw-voice-warmup/package.json \
+                        /etc/openclaw-voice-warmup/openclaw.plugin.json "$VW_DIR/"
+                  chown -R 1000:1000 /home/node/.openclaw/local-plugins
+                  echo "voice-warmup plugin staged at $VW_DIR"
+                fi
 
                 node - <<'NODE'
                   const fs = require('fs');
@@ -2208,7 +2218,26 @@ spec:
                     const hlPaths = new Set(cfg.plugins.load.paths || []);
                     hlPaths.add(hlDir);
                     cfg.plugins.load.paths = [...hlPaths];
-                    cfg.plugins.entries['heartbeat-local'] = { enabled: true, config: {} };
+                    // allowConversationAccess is REQUIRED: without it the typed hook
+                    // before_model_resolve is blocked for non-bundled plugins (verified
+                    // live 2026-12-12: typedHooks [] + diagnostic), i.e. no pinning.
+                    cfg.plugins.entries['heartbeat-local'] = { enabled: true, hooks: { allowConversationAccess: true }, config: {} };
+                  }
+
+                  // voice-warmup: after gateway start and every config/plugin reload,
+                  // one silent synthetic turn per voice agent over the same HTTP path
+                  // HA uses, so the first real voice turn never pays the ~15 s
+                  // request-path plugin-registry build or a cold prompt cache.
+                  const vwDir = '/home/node/.openclaw/local-plugins/voice-warmup';
+                  if (fs.existsSync(vwDir + '/openclaw.plugin.json')) {
+                    cfg.plugins.load = cfg.plugins.load || {};
+                    const vwPaths = new Set(cfg.plugins.load.paths || []);
+                    vwPaths.add(vwDir);
+                    cfg.plugins.load.paths = [...vwPaths];
+                    cfg.plugins.entries['voice-warmup'] = {
+                      enabled: true,
+                      config: { agents: ['voice-mathias', 'voice-andrea', 'household', 'voice'], startDelayMs: 20000 },
+                    };
                   }
 
                   // Token budget: route the DAILY memory-dreaming turn to the free
@@ -3313,6 +3342,15 @@ spec:
 
       # browser-view plugin source (kubernetes/apps/ai/openclaw/app/browser-view/),
       # staged into ~/.openclaw/local-plugins at boot.
+      voice-warmup:
+        type: configMap
+        name: openclaw-voice-warmup
+        advancedMounts:
+          openclaw:
+            app:
+              - path: /etc/openclaw-voice-warmup
+                readOnly: true
+
       heartbeat-local:
         type: configMap
         name: openclaw-heartbeat-local

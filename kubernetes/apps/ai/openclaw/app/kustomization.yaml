@@ -28,6 +28,12 @@ configMapGenerator:
       - heartbeat-local/index.js
       - heartbeat-local/package.json
       - heartbeat-local/openclaw.plugin.json
+  # Local plugin: silent voice-agent warm-up after start/reload (voice-warmup/).
+  - name: openclaw-voice-warmup
+    files:
+      - voice-warmup/index.js
+      - voice-warmup/package.json
+      - voice-warmup/openclaw.plugin.json
 generatorOptions:
   disableNameSuffixHash: true
   annotations:
