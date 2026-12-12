@@ -1703,6 +1703,22 @@ spec:
                   // voice-stream patch); the fallbacks stay on the buffered `anthropic/*`.
                   const famVoiceModel = { primary: 'anthropic-voice/claude-haiku-5-5',
                     fallbacks: ['anthropic/claude-sonnet-5-5', 'ollama/gemma4:26b-mlx'] };
+                  // Voice-twin tool ALLOW list (2026-12-12, owner-approved): default-closed
+                  // like household, so new plugin tools (camofox_*, browser_live_view,
+                  // computer, canvas, workboard, file-transfer, codex_*) never reach HA voice.
+                  // Unlike household the twins keep exec/process/fs: their HA, calendar,
+                  // shopping-list, meal and music skills are exec wrappers (ha, gcal,
+                  // shoplist, mealie, music, voice-handoff), measured over 21 days of turns.
+                  // tool_search/tool_describe/dispatch_action are force-added by the runner.
+                  const famVoiceTwinAllow = ['read', 'write', 'edit', 'apply_patch', 'ls',
+                    'exec', 'process', 'view_image', 'message', 'openclaw', 'cron',
+                    'heartbeat_respond', 'web_search', 'web_fetch', 'tool_search', 'tool_describe',
+                    'session_status', 'sessions_send', 'sessions_spawn', 'sessions_yield', 'subagents',
+                    'skills_read', 'memory_search', 'memory_get', 'intent', 'wiki_search', 'wiki_get',
+                    'splitfairy__*', 'splitfairy__list_trips', 'splitfairy__get_trip',
+                    'splitfairy__create_trip', 'splitfairy__update_trip', 'splitfairy__delete_trip',
+                    'splitfairy__save_item', 'splitfairy__delete_item', 'splitfairy__add_expense',
+                    'splitfairy__get_balances', 'splitfairy__invite_member'];
                   const famManaged = [
                     { id: 'juno-andrea', name: 'Juno (Andrea)',
                       identity: { name: 'Juno' },
@@ -1754,14 +1770,14 @@ spec:
                       // voice-handoff (2026-11-18): the twin may sessions_send ONLY to its
                       // person's full agent (default visibility "all" + agentToAgent on would
                       // otherwise let it reach every agent). Deny lists are unioned in below.
-                      tools: { agentToAgent: { send: ['main'] } },
+                      tools: { allow: famVoiceTwinAllow.slice(), agentToAgent: { send: ['main'] } },
                       subagents: { allowAgents: ['vita-mathias', 'jerry-mathias', 'vita-margaret', 'vita-cora'],
                                    requireAgentId: true } },
                     { id: 'voice-andrea', name: 'Juno Voice (Andrea)', identity: { name: 'Juno' },
                       workspace: '/home/node/clawd-juno-andrea',
                       agentDir: '/home/node/.openclaw/agents/voice-andrea/agent',
                       model: famVoiceModel, thinkingDefault: 'off',
-                      tools: { agentToAgent: { send: ['juno-andrea'] } },
+                      tools: { allow: famVoiceTwinAllow.slice(), agentToAgent: { send: ['juno-andrea'] } },
                       subagents: { allowAgents: ['vita-andrea', 'jerry-andrea', 'vita-margaret', 'vita-cora'],
                                    requireAgentId: true } },
                     { id: 'household', name: 'Haushalt', identity: { name: 'Haushalt' },
@@ -1811,11 +1827,14 @@ spec:
                   // Simulated against 2026.11.1 before rollout: the 10 pre-existing agents
                   // resolve to 3600000 ms exactly as before. Any agent added later
                   // (`openclaw agents add`) gets a heartbeat only after the next boot.
-                  const famHbOff = new Set(['voice-mathias', 'voice-andrea']);
+                  // 2026-12-12 (owner-approved): household and the default `voice` agent
+                  // also off. Both are HA-voice-only agents (household's hourly heartbeat
+                  // was ~150 local model turns/day).
+                  const famHbOff = new Set(['voice-mathias', 'voice-andrea', 'household', 'voice']);
                   cfg.agents.list.forEach((a) => {
                     if (!a || !a.id) return;
                     if (famHbOff.has(a.id)) a.heartbeat = { every: '0m' };
-                    else if (a.id === 'household' || !a.heartbeat) a.heartbeat = {};
+                    else if (!a.heartbeat) a.heartbeat = {};
                   });
                   // Bindings: managed peers first, unmanaged preserved, fallback last.
                   const famBindings = [];
