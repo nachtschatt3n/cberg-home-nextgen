@@ -45,6 +45,12 @@ from lib.findings_writer import (  # noqa: E402
 from lib.decommissioned_apps import (  # noqa: E402
     find_disabled_app_dirs, is_disabled, skip_line,
 )
+# Shared cross-process GitHub read cache. Imported by its bare name (lib/ on
+# the path) so auto-update.py / coverage.py, which load this file, share ONE
+# module instance — one memo, one rate floor, one NOT_FOUND sentinel.
+if str(SCRIPT_DIR / "lib") not in sys.path:
+    sys.path.append(str(SCRIPT_DIR / "lib"))
+import github_cache  # noqa: E402
 
 # Self-activate mise toolchain so kubectl/talosctl/flux/sops + KUBECONFIG/etc are
 # set regardless of how the script is invoked (cron, sub-agent, fresh shell).
@@ -678,6 +684,11 @@ class VersionChecker:
         self.unresolved_rendered_images: List[Dict] = []
         self.results: List[Dict] = []
         self.github_cache: Dict[str, Any] = {}  # Cache for GitHub API responses
+        # "owner/repo:tag" whose LAST fetch_release_notes() returned None
+        # because a read was UNKNOWABLE (network, rate limit, rate floor), as
+        # opposed to "no release under any spelling". See
+        # release_notes_unknowable().
+        self._notes_unknowable: set = set()
         self.github_token = github_token or os.environ.get('GITHUB_TOKEN')
         self.github_headers = {
             'Accept': 'application/vnd.github.v3+json',
@@ -2943,65 +2954,79 @@ class VersionChecker:
         return result
     
     def fetch_release_notes(self, repo_owner: str, repo_name: str, tag: str) -> Optional[Dict[str, Any]]:
-        """Fetch release notes using GitHub CLI (gh) or fallback to API.
-        
+        """Release notes for `tag` (as given, then without / with a `v`).
+
         Returns:
             Dict with 'body' (release notes), 'prerelease' (bool), 'published_at' (str)
+
+        Every read goes through runbooks/lib/github_cache.py (persistent
+        cross-process cache, release-by-tag fresh 1 h then ETag-revalidated,
+        rate floor, single-flight). The cache already falls back from `gh` to a
+        direct request with GITHUB_TOKEN/GH_TOKEN when gh gives no HTTP answer,
+        so the old second pass over the same tags (`_fetch_release_notes_api`)
+        is only taken when a variant was UNKNOWABLE in a process where the
+        cache runs in legacy pass-through mode (hermetic tests).
         """
         cache_key = f"{repo_owner}/{repo_name}:{tag}"
         if cache_key in self.github_cache:
             return self.github_cache[cache_key]
-        
-        # Try using gh CLI first (authenticated, no rate limits)
-        try:
-            # Try with the tag as-is
-            result = self._fetch_release_notes_gh(repo_owner, repo_name, tag)
-            if result:
-                self.github_cache[cache_key] = result
-                return result
-            
-            # Try with 'v' prefix variations
-            clean_tag = tag.lstrip('vV')
-            if tag != clean_tag:
-                result = self._fetch_release_notes_gh(repo_owner, repo_name, clean_tag)
-                if result:
-                    self.github_cache[cache_key] = result
-                    return result
-            
-            alt_tag = f"v{clean_tag}" if not tag.startswith('v') else clean_tag
-            if alt_tag != tag:
-                result = self._fetch_release_notes_gh(repo_owner, repo_name, alt_tag)
-                if result:
-                    self.github_cache[cache_key] = result
-                    return result
-        except Exception:
-            pass
-        
-        # Fallback to API if gh is not available or fails
-        return self._fetch_release_notes_api(repo_owner, repo_name, tag)
-    
-    def _fetch_release_notes_gh(self, repo_owner: str, repo_name: str, tag: str) -> Optional[Dict[str, Any]]:
-        """Fetch release notes using GitHub CLI."""
-        try:
-            # Use gh api to get release by tag
-            cmd = ['gh', 'api', '-X', 'GET', f'repos/{repo_owner}/{repo_name}/releases/tags/{tag}']
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-            
-            if result.returncode == 0:
-                data = json.loads(result.stdout)
-                return {
+        unknowable = self.__dict__.setdefault('_notes_unknowable', set())
+        unknowable.discard(cache_key)
+
+        clean_tag = tag.lstrip('vV')
+        variants = [tag]
+        if tag != clean_tag:
+            variants.append(clean_tag)
+        alt_tag = f"v{clean_tag}" if not tag.startswith('v') else clean_tag
+        if alt_tag not in variants:
+            variants.append(alt_tag)
+        all_not_found = True
+        for t in variants:
+            data = github_cache.get_json(
+                f'repos/{repo_owner}/{repo_name}/releases/tags/{t}', 10)
+            if isinstance(data, dict):
+                result = {
                     'body': data.get('body', ''),
                     'prerelease': data.get('prerelease', False),
                     'published_at': data.get('published_at', '')
                 }
-        except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
-            # gh not available or invalid response
-            pass
-        except Exception:
-            pass
-        
+                self.github_cache[cache_key] = result
+                return result
+            if data is not github_cache.NOT_FOUND:
+                all_not_found = False
+        if all_not_found:
+            # Definitive: no release under any spelling. Not memoised here
+            # (the cache memoises the 404s), and never retried anonymously.
+            return None
+        if github_cache._patched():
+            result = self._fetch_release_notes_api(repo_owner, repo_name, tag)
+            if result:
+                return result
+        # UNKNOWABLE, not "no release": a caller scanning a RANGE of releases
+        # must not read this hole as a clean release (release_notes_unknowable).
+        unknowable.add(cache_key)
         return None
-    
+
+    def release_notes_unknowable(self, repo_owner: str, repo_name: str, tag: str) -> bool:
+        """True when the last fetch_release_notes() for this tag returned None
+        because a read was UNKNOWABLE (network error, rate limit, the shared
+        rate floor) rather than a definitive "no release under any spelling".
+        fetch_release_notes() keeps its Optional[dict] shape for its many
+        callers; a gate that must fail closed asks this (auto-update.py
+        breaking_signal: one unknowable release in cur..new => range unread)."""
+        return f"{repo_owner}/{repo_name}:{tag}" in self.__dict__.get('_notes_unknowable', ())
+
+    def _fetch_release_notes_gh(self, repo_owner: str, repo_name: str, tag: str) -> Optional[Dict[str, Any]]:
+        """One release-by-tag read through the shared cache (kept for callers)."""
+        data = github_cache.get_json(f'repos/{repo_owner}/{repo_name}/releases/tags/{tag}', 10)
+        if isinstance(data, dict):
+            return {
+                'body': data.get('body', ''),
+                'prerelease': data.get('prerelease', False),
+                'published_at': data.get('published_at', '')
+            }
+        return None
+
     def _fetch_release_notes_api(self, repo_owner: str, repo_name: str, tag: str) -> Optional[Dict[str, Any]]:
         """Fallback: Fetch release notes from GitHub API (for when gh is not available)."""
         cache_key = f"{repo_owner}/{repo_name}:{tag}"
@@ -3789,17 +3814,14 @@ class VersionChecker:
         """Fetch the latest kvmd release tag from GitHub. Returns numeric form
         ("4.168") with any leading "v" stripped. Returns None if unreachable."""
         try:
-            req = urllib.request.Request(
-                "https://api.github.com/repos/pikvm/kvmd/releases/latest",
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "cberg-version-check"},
-            )
-            token = self._github_api_token()
-            if token:
-                req.add_header("Authorization", f"Bearer {token}")
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode())
-                tag = (data.get("tag_name") or "").lstrip("v")
-                return tag or None
+            self._github_api_token()   # keeps the no-credential degradation record
+            data = github_cache.get_json("repos/pikvm/kvmd/releases/latest", 15)
+            if not isinstance(data, dict):
+                raise RuntimeError("GitHub releases/latest unreadable "
+                                   + ("(404)" if data is github_cache.NOT_FOUND
+                                      else "(unknowable: network, rate limit or floor)"))
+            tag = (data.get("tag_name") or "").lstrip("v")
+            return tag or None
         except Exception as e:
             self.degraded.record('pikvm', 'GitHub releases API',
                                  f"{type(e).__name__}: {e}")
@@ -3928,16 +3950,13 @@ class VersionChecker:
     def _get_latest_talos_release(self) -> Optional[str]:
         """Fetch the latest stable Talos release tag from GitHub."""
         try:
-            req = urllib.request.Request(
-                "https://api.github.com/repos/siderolabs/talos/releases/latest",
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "cberg-version-check"},
-            )
-            token = self._github_api_token()
-            if token:
-                req.add_header("Authorization", f"Bearer {token}")
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode())
-                return data.get("tag_name")
+            self._github_api_token()   # keeps the no-credential degradation record
+            data = github_cache.get_json("repos/siderolabs/talos/releases/latest", 15)
+            if not isinstance(data, dict):
+                raise RuntimeError("GitHub releases/latest unreadable "
+                                   + ("(404)" if data is github_cache.NOT_FOUND
+                                      else "(unknowable: network, rate limit or floor)"))
+            return data.get("tag_name")
         except Exception as e:
             self.degraded.record('talos', 'GitHub releases API',
                                  f"{type(e).__name__}: {e}")

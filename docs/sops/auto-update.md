@@ -379,6 +379,54 @@ After ANY revert of a batch that contained an HA bump the gate runs again with
 Results: `ha_voice_link`, `ha_voice_link_after_rollback` in the JSON. SOP:
 `docs/sops/home-assistant-updates.md` Step 9. Test: `test-ha-voice-link-gate.py`.
 
+## 2c) GitHub API budget — shared read cache (2026-12-12)
+
+Every GitHub read made by `auto-update.py`, `coverage.py` and
+`check-all-versions.py` (and so by `maintenance-plan.py`, which runs the first
+two) goes through **`runbooks/lib/github_cache.py`**. Before it, one
+`auto-update.py --json` run spent 174–224 REST calls plus ~53 `gh pr view`
+calls, nothing survived the process, and parallel agents drained the ONE
+shared 5000/h token to zero (2026-11-30, 2026-12-12) — which turns every
+fail-closed gate into a HOLD.
+
+| | |
+|---|---|
+| Location | `~/Library/Caches/cberg-github/` (dir `0700`, files `0600`); `CBERG_GH_CACHE_DIR` overrides, `CBERG_GH_CACHE=off` disables the disk layer |
+| Contents | request path, HTTP status, ETag, response body; `rate.json` (numbers only). **Never a token or a request header.** |
+| IMMUTABLE — trees/contents at a version tag or sha, compare tag…tag | fresh **7 days** |
+| RELEASE — `releases/tags/<tag>` (notes can be edited after publication, e.g. a late BREAKING note) | fresh **1 h**, then ETag revalidation (a `304` is free, so an edit is seen within the hour at ~zero quota) |
+| MUTABLE — release lists, repo probes, branch refs, `releases/latest` | fresh **30 min**, then ETag revalidation (a `304` does not count against the primary limit) |
+| Definitive `404` | cached **≤ 1 h** (30 min for MUTABLE) — a release can appear later. **Persisted to disk only for release reads** (notes by tag, release lists, `releases/latest`), where G3 fails closed on it. A 404 from compare / git trees / contents / the repo probe is memoised for the run only: G3s reads those as PERMANENT, and permanent is the branch earned autonomy may land on, so another session's cached 404 must never stand in for a tag published since |
+| UNKNOWABLE (network, 403/429 rate limit, 5xx) | **never cached**; returns None, so the gates still fail closed. G3 carries it through a RANGE: one unknowable release in cur..new makes the whole range unread (`breaking_signal` → `resolved=False`; coverage.py's range walk → `unreadable` across a minor, `n/a` within a patch line), never "checked, clean" |
+| Rate floor | below `CBERG_GH_RATE_FLOOR` (default **300**) remaining, reads return UNKNOWABLE **without calling GitHub** until the recorded reset; `Retry-After` / `X-RateLimit-Reset` / ≥ 60 s doubling back-off after a rate-limit answer |
+| Single-flight | per-key `fcntl` lock: N parallel processes asking for the same path make ONE request |
+| PR reads | ONE GraphQL query per run returns files + commits for every open PR (cached ≤ 5 min, used only while the PR's `headRefOid` equals the run's live `gh pr list`, so a new push is never answered from a stale read; > 100 files/commits falls back to `gh pr view`). `gh pr list`, `ci_state()`, `affected_apps()` (apply-time health scope), `gh pr merge` and the post-merge `--json mergeCommit` stay **live** |
+
+Transport: `gh api -i` (status + headers parsed; the token stays inside `gh`),
+falling back to a direct request with `GITHUB_TOKEN`/`GH_TOKEN` only when `gh`
+produced no HTTP answer. A rate-limit ANSWER is not retried with another
+transport. Only `gh` answers write `rate.json`: a fallback answer is anonymous
+(no env token is set in these sessions) or a different token, and its 60/h
+bucket would otherwise floor-block every process on the Mac for up to an hour.
+An unusable cache dir (root process, root-owned dir) prints ONE stderr warning
+with the `chown` fix instead of silently running uncached.
+
+Inspect / clear (safe at any time — the next run re-fetches):
+
+```bash
+.venv/bin/python3 runbooks/lib/github_cache.py            # dir, entry count, recorded rate state
+.venv/bin/python3 runbooks/lib/github_cache.py --clear    # or: rm -rf ~/Library/Caches/cberg-github
+CBERG_GH_CACHE=off .venv/bin/python3 runbooks/auto-update.py --json   # one uncached run
+```
+
+Tests: `runbooks/tests/test-github-cache.py` (TTL classes, 304, 404, never-cache
+UNKNOWABLE, floor, back-off, single-flight across processes, modes, no token
+on disk, headRefOid invalidation) and `runbooks/tests/test-github-api-budget.py`
+(drives the real scripts against a fake `gh`; fails on the pre-cache code)
+and `runbooks/tests/test-g3-unknowable-range.py` (a floor-blocked skipped
+release must never read as clean, in both lanes).
+`run-all.sh` gives every suite its own empty cache dir.
+
 ## 3) Blueprints
 
 N/A (plain Python runbook + git-tracked policy YAML; no Authentik/Homepage/
@@ -779,6 +827,8 @@ If failed:
 | Batch reverted but every problem line is a Flux `dependency ... revision` / `ReconciliationFailed` and pods are fine | Pre-2026-10-23 single-reading gate, or a failure that genuinely persisted 10 min | Check `git log` for concurrent pushes; if the objects are Ready now, the revert was false: re-run next window, and correct the `component_autonomy` rows (`reverted` rows reset earned autonomy for 90 days). Tune `AUTO_UPDATE_SETTLE_TIMEOUT` only with evidence. |
 | Batch reverted repeatedly | a bump genuinely breaks the app | add it to the deny-list until fixed upstream |
 | A version-only patch bump held with `gate=parse` | Title matches neither the spanned nor the bare shape (grouped PR, hand-authored `bump image to sha-…`, major rendered `to v2`) | Expected — it is genuinely unattributable. Do NOT widen the regex to make one PR pass; route it through a maintenance-window plan. |
+| Many PRs suddenly held with "unreadable"/"unknowable" notes or `structural-unverified` WAIT, no network fault | The shared GitHub token is below the rate floor (or backing off after a 403/429): `github_cache` returns UNKNOWABLE without calling GitHub, and every G3/G3s read fails closed | `.venv/bin/python3 runbooks/lib/github_cache.py` shows `rate`; `gh api rate_limit`. Wait for the reset — do NOT lower `CBERG_GH_RATE_FLOOR` to force a run, and do not clear the cache (that only spends more calls). Find the consumer draining the token. |
+| A just-published upstream release is not seen | MUTABLE reads (release lists) are fresh for 30 min, a definitive 404 for ≤ 1 h | Expected; the next run after the TTL sees it. For an urgent re-read: `runbooks/lib/github_cache.py --clear` |
 
 ## 8) Diagnose Examples
 
@@ -844,6 +894,8 @@ git revert --no-edit <merge-sha> && git push origin main
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.12 | 2026-12-12 | **GitHub API budget — review fixes (§2c).** (1) An UNKNOWABLE release-notes read is a hole in the G3 range: `fetch_release_notes` records it (`release_notes_unknowable()`), `breaking_signal` returns `resolved=False`, coverage.py's range walk returns `unreadable`/`n/a` instead of `clean` — previously one cached tag plus one floor-blocked tag read as "checked, clean". (2) Anonymous/foreign urllib answers never write `rate.json` (and a limit < 1000 bucket is ignored). (3) compare/trees/contents/repo-probe 404s are not persisted. (4) Root / foreign-owned cache dir warns on stderr. Test `test-g3-unknowable-range.py`; `test-github-cache.py` extended. |
+| 2026.12.12 | 2026-12-12 | **GitHub API budget (§2c).** New `runbooks/lib/github_cache.py`: persistent cross-process cache (immutable 7 d, release notes 1 h, mutable 30 min — both ETag-revalidated, 404 ≤ 1 h, UNKNOWABLE never cached), rate floor 300, Retry-After/back-off, per-key single-flight, in-run memo; PR files/commits from ONE GraphQL read keyed by `headRefOid`. `_gh_api_json` keeps its signature and tri-state. No verdict change (measured against the pre-change run). Tests `test-github-cache.py`, `test-github-api-budget.py`. |
 | 2026.12.12 | 2026-12-12 | **G3s fails CLOSED on an unreadable diff (F-d614133c).** The PR lane let `structural_signal()` → `resolved=False` fall through to G4 and merge as `safe`; at a 0/5000 GitHub rate limit three migration-bearing PRs were rated safe. `structural_signal()` returns a 4th field `transient` (from the seam's None-vs-404, not message text; `_tree_blobs`/`_file_lines` now return `_NOT_FOUND` for definitive gaps). Transient → `structural-unverified`/WAIT (retried next window, not liftable by earned autonomy); permanent → earned autonomy or `structural-unverified`/PLAN, G3's rule. Direct-bump lane unchanged. §2 G3s item added; stale G3 "skipped when notes unreadable" text corrected. Test `test-auto-update-structural-fail-closed.py` (fails 10/14 on the pre-fix code); `test-structural-signal.py` expectation updated. |
 | 2026.12.12 | 2026-12-12 | **HA voice-link step in the PR lane.** A merged HA bump is followed by `lib/ha-voice-link-gate.py` (FAIL reverts the batch, UNKNOWN notifies only), and every revert of a batch with an HA bump re-runs it with `--after-rollback`. `test-update-risk-lanes.py` tolerates a dated temporary hold above the permanent HA rule and asserts the permanent rule with such holds stripped. |
 | 2026.12.08 | 2026-12-08 | **Churn vs regression in the health gate (plan 6.1/6.2, approval A8).** One restart of an untouched, listed control-plane container may clear under a six-condition evidence rule (list `runbooks/auto-update-churn-components.yaml`); at most one per run, window re-arms once; unreadable evidence reverts. Churn-attributed reverts write `reverted-churn` (no earned-autonomy reset). Insert-only `autonomy-record.py component-void`. Review hardening: the log line must be the exit cause, the list must be committed and clean, the clearing reading still fails on a confirmed hard signal, attribution judges every problem. Test `test-auto-update-churn-gate.py`. |

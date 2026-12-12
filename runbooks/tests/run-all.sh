@@ -18,8 +18,14 @@ export _MISE_ACTIVATED=1          # tests import the scripts directly
 QUIET="${1:-}"
 
 pass=0; fail=0; failed=()
+# Every suite gets its OWN empty GitHub cache dir (runbooks/lib/github_cache.py):
+# a test must never read the operator's real cache, never write a fake payload
+# into it, and never inherit another suite's rate-limit back-off.
+GH_CACHE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/cberg-gh-cache-tests.XXXXXX")
+trap 'rm -rf "$GH_CACHE_ROOT"' EXIT
 for t in runbooks/tests/test-*.py runbooks/tests/test-*.sh; do
     [ -e "$t" ] || continue
+    export CBERG_GH_CACHE_DIR="$GH_CACHE_ROOT/$(basename "$t")"
     case "$t" in
         *.py) out=$(python3 "$t" 2>&1); rc=$? ;;
         *.sh) out=$(bash     "$t" 2>&1); rc=$? ;;

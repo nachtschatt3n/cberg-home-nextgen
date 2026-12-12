@@ -98,6 +98,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent.resolve() / "lib"))
 import fast_lane  # noqa: E402  (shared with coverage.py — ONE definition of both fast lanes)
 import update_risk  # noqa: E402  (graded risk model — breaking evidence, protection, lanes)
+import github_cache  # noqa: E402  (shared cross-process GitHub read cache + rate floor)
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
 REPO_ROOT = SCRIPT_DIR.parent
@@ -293,7 +294,14 @@ def digest_class(policy, dep):
 
 # ── PR discovery + parse ─────────────────────────────────────────────────────
 def pr_files(number):
-    """Paths a PR changes, or None when unknowable."""
+    """Paths a PR changes, or None when unknowable.
+
+    Served from the run's ONE batched read of every open PR (github_cache.
+    pr_bundle) when that read carries the head this run listed; otherwise the
+    live per-PR call, exactly as before."""
+    b = github_cache.pr_bundle(number)
+    if b is not None:
+        return [f["path"] for f in b["files"]]
     rc, out, _ = run(["gh", "pr", "view", str(number), "--json", "files"], timeout=45)
     if rc != 0:
         return None
@@ -327,12 +335,16 @@ def path_block(policy, files):
 def list_renovate_prs():
     rc, out, err = run([
         "gh", "pr", "list", "--author", "app/renovate", "--state", "open",
-        "--json", "number,title,labels,isDraft,mergeable,mergeStateStatus,url,headRefName",
+        "--json", "number,title,labels,isDraft,mergeable,mergeStateStatus,url,headRefName,headRefOid",
         "--limit", "100",
     ], timeout=45)
     if rc != 0:
         raise RuntimeError(f"gh pr list failed: {err.strip()}")
-    return json.loads(out or "[]")
+    prs = json.loads(out or "[]")
+    # The LIVE list is the invalidation source for the batched per-PR read: a
+    # PR is answered from the batch only while its headRefOid matches this.
+    github_cache.note_pr_heads(prs)
+    return prs
 
 
 # Renovate emits two title shapes in this repo, both of which must be
@@ -520,41 +532,21 @@ def _gh_api_json(path: str, timeout: int = 15):
     """Parsed JSON for a GitHub REST `path` (`repos/o/r/...`), `_NOT_FOUND`
     for a definitive HTTP 404, or None when UNKNOWABLE.
 
-    `gh api` first (authenticated, no anonymous rate limit), then a direct
-    request with GITHUB_TOKEN/GH_TOKEN when set. A 404 from `gh` is returned
-    as `_NOT_FOUND` WITHOUT the direct retry: the retry used to run anonymously
-    against the same missing URL, spending the 60/hour bucket on an answer
-    already known. ONE seam for every GitHub read in this file (releases,
-    compare, trees, contents), so a test fakes all of them in one place and
-    no lane can disagree with another about what GitHub said.
+    ONE seam for every GitHub read in this file (releases, compare, trees,
+    contents), so a test fakes all of them in one place and no lane can
+    disagree with another about what GitHub said. Since 2026-12-12 it routes
+    through runbooks/lib/github_cache.py: a persistent cross-process cache
+    (immutable reads 7 d, release notes 1 h, mutable reads 30 min + ETag
+    revalidation), a rate floor, single-flight locking and in-run memoisation.
+    The tri-state is unchanged: the cache stores ONLY bodies and definitive
+    404s, and returns None (never a cached guess) for anything UNKNOWABLE —
+    network error, rate limit, 5xx, or the rate floor reached (F-d614133c).
+    Transport is still `gh api` first, then a direct request with
+    GITHUB_TOKEN/GH_TOKEN when gh produced no HTTP answer at all.
     """
-    data = None
-    try:
-        p = subprocess.run(["gh", "api", "-X", "GET", path],
-                           capture_output=True, text=True, timeout=timeout)
-        if p.returncode == 0:
-            data = json.loads(p.stdout)
-        elif "HTTP 404" in (p.stderr or ""):
-            return _NOT_FOUND
-    except Exception:
-        data = None
-    if data is None:
-        try:
-            import urllib.error
-            import urllib.request
-            hdrs = {"User-Agent": "cberg-auto-update",
-                    "Accept": "application/vnd.github+json"}
-            tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-            if tok:
-                hdrs["Authorization"] = f"Bearer {tok}"
-            req = urllib.request.Request(f"https://api.github.com/{path}", headers=hdrs)
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    data = json.loads(r.read())
-            except urllib.error.HTTPError as e:
-                return _NOT_FOUND if e.code == 404 else None
-        except Exception:
-            return None
+    data = github_cache.get_json(path, timeout)
+    if data is github_cache.NOT_FOUND:
+        return _NOT_FOUND
     return data
 
 
@@ -624,6 +616,10 @@ def release_tags_between(checker, dep, cur_tag, new_tag, timeout: int = 15):
 
 # items the graded reader looked at and CLEARED, keyed (dep, target) — evidence for the reason line
 CLEARED: dict = {}
+# (dep, new_tag) whose breaking_signal() read hit an UNKNOWABLE release-notes
+# fetch (rate limit, network, the shared rate floor). coverage.py's range walk
+# reads this to tell "skipped release unreadable" from "skipped release clean".
+G3_UNKNOWABLE: set = set()
 
 
 def breaking_signal(checker, dep, new_tag, cur_tag=None, utype=None, corpus=None, policy=None):
@@ -663,10 +659,22 @@ def breaking_signal(checker, dep, new_tag, cur_tag=None, utype=None, corpus=None
             resolved_range = False
         else:
             tags = between + [rel_tag]
-    found, any_resolved = [], False
+    found, any_resolved, unknowable = [], False, []
     for tag in tags:
         try:
             notes = checker.fetch_release_notes(owner, repo, tag)
+        except Exception:
+            unknowable.append(tag)
+            continue
+        try:
+            if notes is None and _notes_unknowable(checker, owner, repo, tag):
+                # 2026-12-12: an UNKNOWABLE read (rate limit, network, the
+                # shared rate floor) is a hole in the range, not a release
+                # without notes. Skipping it let one readable tag declare the
+                # whole cur..new range "checked, clean" -- and with a shared
+                # cache, mixed cached/floor-blocked ranges are the normal case.
+                unknowable.append(tag)
+                continue
             if not notes or not notes.get("body"):
                 continue
             any_resolved = True
@@ -681,7 +689,19 @@ def breaking_signal(checker, dep, new_tag, cur_tag=None, utype=None, corpus=None
                 found.append(d if tag == rel_tag else f"[skipped release {tag}] {d}")
         except Exception:
             continue
-    return found, bool(any_resolved and resolved_range)
+    if unknowable:
+        G3_UNKNOWABLE.add((str(dep), str(new_tag)))
+    return found, bool(any_resolved and resolved_range and not unknowable)
+
+
+def _notes_unknowable(checker, owner, repo, tag) -> bool:
+    """check-all-versions.py's release_notes_unknowable(); False for a checker
+    without it (test fakes), which keeps their documented behaviour."""
+    try:
+        fn = getattr(checker, "release_notes_unknowable", None)
+        return bool(fn(owner, repo, tag)) if fn else False
+    except Exception:
+        return True
 
 
 def _cav_module():
@@ -1159,13 +1179,16 @@ def security_waived(pr, policy):
 
 
 def newest_commit_age_hours(number):
-    """Hours since the PR's newest commit, or None when unknowable."""
-    rc, out, _ = run(["gh", "pr", "view", str(number),
-                      "--json", "commits"], timeout=45)
-    if rc != 0:
-        return None
+    """Hours since the PR's newest commit, or None when unknowable.
+    Commits come from the batched PR read when its head matches (see pr_files)."""
+    b = github_cache.pr_bundle(number)
+    if b is None:
+        rc, out, _ = run(["gh", "pr", "view", str(number),
+                          "--json", "commits"], timeout=45)
+        if rc != 0:
+            return None
     try:
-        commits = json.loads(out or "{}").get("commits", [])
+        commits = b["commits"] if b is not None else json.loads(out or "{}").get("commits", [])
         newest = max(c.get("committedDate") or c.get("authoredDate") or ""
                      for c in commits)
         if not newest:

@@ -2017,12 +2017,27 @@ def _g3_range_gate(item):
         # Nothing was leapfrogged: the target-tag read already covered the hop,
         # and saying so in the AUTO reason would imply a gate that did work.
         return "n/a", ""
+    unknown = []
     for tag in between:
         is_breaking, note = breaking_change_signal(dep, tag, utype=item.get("type"),
                                                    component=item.get("component"))
         if is_breaking:
             return "breaking", (f"release {tag} is SKIPPED by this hop "
                                 f"({cur} → {tgt}) and {note}")
+        # 2026-12-12: an UNKNOWABLE notes read (rate limit, network, the shared
+        # GitHub cache's rate floor) is a HOLE in the range, not a clean
+        # release. Counting it as read let one cached tag call a range clean.
+        # Same asymmetry as an unreadable release list above.
+        try:
+            if (str(dep), str(tag)) in _auto_update_module().G3_UNKNOWABLE:
+                unknown.append(tag)
+        except Exception:
+            unknown.append(tag)
+    if unknown:
+        why = (f"{len(unknown)} of {len(between)} skipped release(s) unreadable "
+               f"right now ({', '.join(unknown[:3])})")
+        return (("unreadable", f"{why} for {dep}")
+                if holdable and _crosses_minor(cur, tgt) else ("n/a", why))
     return "clean", f"{len(between)} skipped release(s) read and clean"
 
 
