@@ -22,6 +22,11 @@
 #   production.cloudfront.docker.com                  Docker Hub pulls (blob CDN
 #                                                     redirects to either; the
 #                                                     buildx builder image)
+#   mcr.microsoft.com, *.data.mcr.microsoft.com      MCR (pull): the Playwright base
+#                                                     of the CI dependency image;
+#                                                     blobs redirect to regional
+#                                                     <region>.data.mcr hosts
+#                                                     (owner 2026-12-12)
 # The build job installs Node 24 and the GitHub CLI; nodejs.org is allowed.
 # No LAN or in-cluster destination is allowed.
 apiVersion: cilium.io/v2
@@ -81,6 +86,8 @@ spec:
               - matchName: production.cloudflare.docker.com
               - matchName: production.cloudfront.docker.com
               - matchPattern: "*.docker.io"
+              - matchName: mcr.microsoft.com
+              - matchPattern: "*.data.mcr.microsoft.com"
     - toFQDNs:
         - matchName: github.com
         - matchName: api.github.com
@@ -117,6 +124,8 @@ spec:
         - matchName: production.cloudflare.docker.com
         - matchName: production.cloudfront.docker.com
         - matchPattern: "*.docker.io"
+        - matchName: mcr.microsoft.com
+        - matchPattern: "*.data.mcr.microsoft.com"
       toPorts:
         - ports:
             - port: "443"
