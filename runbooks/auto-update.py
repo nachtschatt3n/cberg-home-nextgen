@@ -20,8 +20,12 @@ Gates (all must pass) — see runbooks/auto-update-policy.yaml:
                 it holds when upstream writes "breaking" and passes when
                 upstream does not; this companion reads the compare API for
                 files ADDED under a migrations directory and for a bumped
-                SCHEMA_VERSION-style constant. Same asymmetry as G3: a
-                positive signal holds, an unreadable diff is reported.
+                SCHEMA_VERSION-style constant. A positive signal holds; an
+                unreadable diff FAILS CLOSED (F-d614133c): a transient gap
+                (rate limit, unreachable) holds as `structural-unverified`
+                in lane WAIT and is re-checked next window; a permanent one
+                (no source repo, no git tags) lands only with earned
+                autonomy, else PLAN — G3's rule for unreadable notes.
   G5 age      : the TARGET RELEASE is at least `minimum_release_age_hours`
                 old (policy; operator set 48h). Supply-chain cooldown:
                 poisoned releases are usually yanked within days, so an
@@ -788,13 +792,18 @@ def _in_context(path, ctx):
 # constant signal, bounded by _TREE_FETCH_CAP; anything beyond that bound is
 # reported as an incomplete scan, never as clean.
 #
-# Same asymmetry as G3, stated once: a POSITIVE signal holds. An unreadable
-# diff is returned as `resolved=False` with the reason and does NOT hold on
-# its own — the PR lane already relies on CI + policy for the unverified case
-# and says so in its verdict; the direct-bump lane in coverage.py mirrors this
-# gate with the same hold-or-annotate contract. Lower-case constants
-# (`schema_version = 2`) are a known gap of the constant rule; the path rule
-# does not depend on naming.
+# A POSITIVE signal holds. An unreadable diff is returned as `resolved=False`
+# with the reason and a `transient` flag. Until 2026-12-12 the PR lane did NOT
+# hold on it — it relied on CI + policy and annotated the verdict — and at a
+# 0/5000 GitHub rate limit that let migration-bearing PRs through as `safe`
+# (F-d614133c). The PR lane now FAILS CLOSED: transient => hold (lane WAIT,
+# retried next window); permanent => earned autonomy or PLAN, the same rule G3
+# applies to unreadable notes. The direct-bump lane in coverage.py still
+# consults G3s only when the notes were read (or the component earned
+# autonomy) and annotates an unread diff — its own operator decision of
+# 2026-09-22 that a GitHub outage must not freeze that lane. Lower-case
+# constants (`schema_version = 2`) are a known gap of the constant rule; the
+# path rule does not depend on naming.
 _STRUCTURAL_PATH_RE = re.compile(
     r"(?:^|/)(?:migrations?|migrate|alembic/versions|db/migrate|prisma/migrations|"
     r"database/migrations|schema/migrations|flyway|liquibase)/.+$"
@@ -889,37 +898,64 @@ def _scan_structural_files(files):
 
 
 def _tree_blobs(owner, repo, ref, timeout: int = 40):
-    """{path: blob sha} for a ref's full tree, or None (missing/unknowable/
-    truncated — a truncated tree cannot prove a path absent)."""
+    """{path: blob sha} for a ref's full tree; `_NOT_FOUND` when the tree can
+    NEVER be read this way (definitive 404, or GitHub truncated the recursive
+    tree — a truncated tree cannot prove a path absent, and re-asking returns
+    the same truncation); None when UNKNOWABLE (rate limit, network, API
+    error — a later run may succeed). F-d614133c: the two used to be one None,
+    so the caller could not tell "retry next window" from "never readable"."""
     data = _gh_api_json(f"repos/{owner}/{repo}/git/trees/{ref}?recursive=1", timeout)
-    if data is _NOT_FOUND or not isinstance(data, dict) or data.get("truncated"):
+    if data is _NOT_FOUND:
+        return _NOT_FOUND
+    if not isinstance(data, dict):
         return None
+    if data.get("truncated"):
+        return _NOT_FOUND
     return {str(e.get("path")): e.get("sha") for e in (data.get("tree") or [])
             if isinstance(e, dict) and e.get("type") == "blob" and e.get("path")}
 
 
 def _file_lines(owner, repo, path, ref, timeout: int = 20):
-    """Text lines of `path` at `ref`, or None."""
+    """Text lines of `path` at `ref`; `_NOT_FOUND` when the contents API can
+    never serve it as text (404, or a non-base64 answer such as a file over
+    the API's size limit); None when UNKNOWABLE (see _tree_blobs)."""
     import base64
     import urllib.parse
     data = _gh_api_json(
         f"repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}", timeout)
-    if not isinstance(data, dict) or data.get("encoding") != "base64":
+    if data is _NOT_FOUND:
+        return _NOT_FOUND
+    if not isinstance(data, dict):
         return None
+    if data.get("encoding") != "base64":
+        return _NOT_FOUND
     try:
         return base64.b64decode(data.get("content") or "").decode("utf-8", "replace").splitlines()
     except Exception:
-        return None
+        return _NOT_FOUND
 
 
 def structural_signal(checker, dep, new_tag, cur_tag=None):
-    """(signals, resolved, note) — migration/schema changes in the DIFF
-    cur_tag..new_tag of `dep`'s source repository.
+    """(signals, resolved, note, transient) — migration/schema changes in the
+    DIFF cur_tag..new_tag of `dep`'s source repository.
 
     `signals` non-empty means HOLD. `resolved` True means the whole scan
     completed (a clean verdict is meaningful); False means the diff could not
-    be read completely and `note` says why — callers annotate, they do not
-    hold on it (see the block comment above). Cached per (dep, cur, new).
+    be read completely and `note` says why. `transient` (meaningful only when
+    `resolved` is False) separates the two kinds of "could not read":
+
+      True   UNKNOWABLE right now — GitHub unreachable, rate-limited, an API
+             error, a scan exception. The same call may succeed next window.
+      False  PERMANENT for this hop — no base version, no source repository
+             mapped, repository 404, no git tag for either side, a truncated
+             tree, more schema-named files than the fetch cap. Re-running
+             returns the same answer.
+
+    The flag is decided from the RETURN VALUES of the GitHub seam (None vs
+    `_NOT_FOUND`), never from the note's wording. classify() fails CLOSED on
+    both (F-d614133c; see the block comment above). Cached per (dep, cur, new)
+    for the life of the process only, so a transient gap is retried by the
+    next window's run.
     """
     key = (str(dep), str(cur_tag), str(new_tag))
     if key in _STRUCTURAL_CACHE:
@@ -927,17 +963,17 @@ def structural_signal(checker, dep, new_tag, cur_tag=None):
     try:
         out = _structural_signal_uncached(checker, dep, new_tag, cur_tag)
     except Exception as e:  # a gate failure is reported, never read as clean
-        out = ([], False, f"structural scan failed ({type(e).__name__})")
+        out = ([], False, f"structural scan failed ({type(e).__name__})", True)
     _STRUCTURAL_CACHE[key] = out
     return out
 
 
 def _structural_signal_uncached(checker, dep, new_tag, cur_tag):
     if not cur_tag or str(cur_tag) in ("", "?"):
-        return [], False, "current version unknown — no base ref for the compare"
+        return [], False, "current version unknown — no base ref for the compare", False
     owner_repo = _owner_repo(checker, dep)
     if not owner_repo:
-        return [], False, "no source repository resolved for the compare"
+        return [], False, "no source repository resolved for the compare", False
     owner, repo = owner_repo
     if github_releases(checker, dep) is None:
         # Tags-only repositories have no releases; a MISSING repository has no
@@ -945,9 +981,10 @@ def _structural_signal_uncached(checker, dep, new_tag, cur_tag):
         # fact one call settles.
         probe = _gh_api_json(f"repos/{owner}/{repo}", 15)
         if probe is _NOT_FOUND:
-            return [], False, f"source repository {owner}/{repo} not found on GitHub"
+            return [], False, f"source repository {owner}/{repo} not found on GitHub", False
         if probe is None:
-            return [], False, f"GitHub unreachable for {owner}/{repo} (compare not attempted)"
+            return [], False, (f"GitHub unreachable for {owner}/{repo} (compare not "
+                               f"attempted)"), True
     cmp = used = None
     pairs = _tag_pair_candidates(checker, dep, cur_tag, new_tag)
     for base, head in pairs:
@@ -955,12 +992,12 @@ def _structural_signal_uncached(checker, dep, new_tag, cur_tag):
         if r is _NOT_FOUND:
             continue
         if r is None:
-            return [], False, f"compare {base}...{head} unreadable for {owner}/{repo}"
+            return [], False, f"compare {base}...{head} unreadable for {owner}/{repo}", True
         cmp, used = r, (base, head)
         break
     if cmp is None:
         return [], False, (f"compare refs unresolved for {owner}/{repo} "
-                           f"(tried {len(pairs)} tag spelling(s))")
+                           f"(tried {len(pairs)} tag spelling(s))"), False
     # BUILD-CONTEXT SCOPE (2026-09-26). A monorepo ships several products from
     # one tree; only files inside the image's own build context can be in the
     # image. mqttx-web was held for a TypeORM migration under the Electron
@@ -974,41 +1011,51 @@ def _structural_signal_uncached(checker, dep, new_tag, cur_tag):
     if not cmp["truncated"]:
         return _dedupe(signals), True, (f"diff {span} read{scope}: {len(in_ctx)} of "
                                         f"{len(cmp['files'])} file(s), "
-                                        f"{cmp.get('commits')} commit(s)")
+                                        f"{cmp.get('commits')} commit(s)"), False
     # TRUNCATED: the 300 files seen are a prefix of the diff, not the diff.
     base_t, head_t = _tree_blobs(owner, repo, used[0]), _tree_blobs(owner, repo, used[1])
-    if base_t is None or head_t is None:
+    if base_t is None or head_t is None or base_t is _NOT_FOUND or head_t is _NOT_FOUND:
+        # Permanent when EITHER tree is unreadable for good: retrying the other
+        # one cannot complete the fallback. Otherwise (only None) transient.
+        permanent = base_t is _NOT_FOUND or head_t is _NOT_FOUND
         return _dedupe(signals), False, (
             f"diff {span} truncated at {_COMPARE_FILE_CAP} files and the trees could "
-            f"not be read — structural scan INCOMPLETE")
+            f"not be read — structural scan INCOMPLETE"), not permanent
     added = [p for p in head_t if p not in base_t and _in_context(p, ctx)]
     changed = [p for p, sha in head_t.items()
                if p in base_t and base_t[p] != sha and _in_context(p, ctx)]
     signals += [f"new migration file {p}" for p in added if _STRUCTURAL_PATH_RE.search(p)]
     cands = [p for p in added + changed
              if _SCHEMA_FILE_RE.search(p) and not _STRUCTURAL_EXCLUDE_RE.search(p)]
-    complete = len(cands) <= _TREE_FETCH_CAP
+    # Gaps by kind: over the fetch cap or a definitive non-text answer will
+    # recur on every run (permanent); an unknowable read may not (transient).
+    perm_gap = len(cands) > _TREE_FETCH_CAP
+    trans_gap = False
     fetched = 0
     for path in cands[:_TREE_FETCH_CAP]:
         head_lines = _file_lines(owner, repo, path, used[1])
-        if head_lines is None:
-            complete = False
+        if head_lines is None or head_lines is _NOT_FOUND:
+            perm_gap |= head_lines is _NOT_FOUND
+            trans_gap |= head_lines is None
             continue
         base_lines = _file_lines(owner, repo, path, used[0]) if path in base_t else []
-        if base_lines is None:
-            complete = False
+        if base_lines is None or base_lines is _NOT_FOUND:
+            perm_gap |= base_lines is _NOT_FOUND
+            trans_gap |= base_lines is None
             base_lines = []
         fetched += 1
         for ln in sorted(set(head_lines) - set(base_lines)):
             if _STRUCTURAL_CONST_RE.search("+" + ln):
                 signals.append(f"{path}: {ln.strip()[:80]}")
                 break
+    complete = not (perm_gap or trans_gap)
     note = (f"diff {span}{scope} truncated at {_COMPARE_FILE_CAP} files; trees diffed "
             f"({len(added)} added, {len(changed)} changed), {fetched}/{len(cands)} "
             f"schema-named file(s) read")
     if not complete:
         note += " — structural scan INCOMPLETE"
-    return _dedupe(signals), complete, note
+    # A retry cannot close a permanent gap, so permanent wins when both exist.
+    return _dedupe(signals), complete, note, (not complete) and not perm_gap
 
 
 def _dedupe(items):
@@ -1474,7 +1521,8 @@ def _classify(pr, policy, checker):
     r["breaking_checked"] = resolved
     cleared = CLEARED.get((parsed["dep"], parsed["new"])) or []
     # G3s structural — the DIFF, not the prose (F-ea1000ff)
-    s_sigs, s_resolved, s_note = structural_signal(checker, parsed["dep"], parsed["new"], cur_tag=cur_tag)
+    s_sigs, s_resolved, s_note, s_transient = structural_signal(
+        checker, parsed["dep"], parsed["new"], cur_tag=cur_tag)
     if s_sigs:
         names = {parsed["dep"].lower(), parsed["dep"].rsplit("/", 1)[-1].lower()} | _app_names(files)
         prot, pwhy = update_risk.protection_for(policy, names, REPO_ROOT)
@@ -1487,6 +1535,34 @@ def _classify(pr, policy, checker):
         return out
     r["structural_checked"] = s_resolved
     r["structural_note"] = s_note
+    if not s_resolved:
+        # FAIL CLOSED (F-d614133c, 2026-12-12). An unread diff used to fall
+        # through to G4 and merge as `safe` with only a "(diff not inspected)"
+        # suffix: at a 0/5000 GitHub rate limit three PRs that had been held
+        # for a migration minutes earlier were rated safe. Shaped like the
+        # breaking-unverified gate above, split by WHY the diff is unread:
+        #   * TRANSIENT (unreachable / rate limit / API error): hold, lane
+        #     WAIT. The gate re-runs every window, so the answer is one window
+        #     away — waiting is strictly cheaper than landing blind, and earned
+        #     autonomy does NOT override it (a track record says nothing about
+        #     whether THIS release ships a migration).
+        #   * PERMANENT (no source repo, repo 404, no git tags, truncated tree,
+        #     over the fetch cap): waiting cannot help, so it is G3's rule — a
+        #     component with EARNED autonomy may land; anything else is PLAN.
+        #     This is also how G3 already treats a missing source repository
+        #     (breaking_signal -> resolved=False -> earned-or-PLAN).
+        r["structural_unresolved"] = "transient" if s_transient else "permanent"
+        if s_transient:
+            return {**r, "verdict": "hold", "gate": "structural-unverified", "lane": "WAIT",
+                    "reason": (f"diff not readable for migrations/schema right now ({s_note}) — "
+                               f"TRANSIENT (GitHub unreachable/rate-limited/API error); held, "
+                               f"re-checked next window, never AUTO blind")}
+        ok, why = fast_lane.earned(policy, fast_lane.keys_for(None, [parsed["dep"]]))
+        if not ok:
+            return {**r, "verdict": "hold", "gate": "structural-unverified", "lane": "PLAN",
+                    "reason": (f"diff can never be read for this hop ({s_note}) — an unverified "
+                               f"bump is never AUTO (earned autonomy: {why})")}
+        earned_note += f" (diff unreadable — EARNED autonomy: {why})"
     # G4 ci
     ok, detail = ci_state(pr["number"])
     if not ok:

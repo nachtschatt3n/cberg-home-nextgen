@@ -108,7 +108,7 @@ check("entry without a restore_proof is refused", e is None, why)
 au.pr_files = lambda n: ["kubernetes/apps/kube-system/authentik/app/helmrelease.yaml"]
 au.ci_state = lambda n: (True, "green")
 au.age_gate = lambda *a, **k: None
-au.structural_signal = lambda *a, **k: ([], True, "clean")
+au.structural_signal = lambda *a, **k: ([], True, "clean", False)
 au.fast_lane.earned = lambda policy, keys: (False, "no track record")
 PR = {"number": 1, "title": "fix(container): update goauthentik/server ( 2026.8.5 → 2026.8.6 )",
       "labels": [{"name": "type/patch"}], "isDraft": False}
@@ -124,7 +124,7 @@ au.breaking_signal = lambda *a, **k: (["Breaking Changes: x [listed breaking ite
 c = au.classify(PR, NOPOL, object())
 check("listed breaking item => PLAN", c["verdict"] == "hold" and c["gate"] == "breaking", c)
 au.breaking_signal = lambda *a, **k: ([], True)
-au.structural_signal = lambda *a, **k: (["new migration file x"], True, "")
+au.structural_signal = lambda *a, **k: (["new migration file x"], True, "", False)
 c = au.classify({**PR, "title": "fix(container): update teslamate/teslamate ( 4.4.0 → 4.4.1 )"}, NOPOL, object())
 POL2 = {"deny": [], "data_protection": POL["data_protection"]}
 c = au.classify({**PR, "title": "fix(container): update teslamate/teslamate ( 4.4.0 → 4.4.1 )"}, POL2, object())
@@ -132,7 +132,7 @@ check("migration + declared restore path => AUTO-BACKUP-GATED hold (never merged
       c["verdict"] == "hold" and c["lane"] == "AUTO-BACKUP-GATED" and c.get("backup_gate"), c)
 c = au.classify({**PR, "title": "fix(container): update some/unprotected ( 1.0.0 → 1.0.1 )"}, POL2, object())
 check("migration, no protection => PLAN", c["verdict"] == "hold" and c["lane"] == "PLAN", c)
-au.structural_signal = lambda *a, **k: ([], True, "clean")
+au.structural_signal = lambda *a, **k: ([], True, "clean", False)
 RULE = {"deny": [{"match": "*cilium*", "lane": "weekend-attended", "reason": "cni"}]}
 c = au.classify({**PR, "title": "fix(container): update cilium ( 1.20.4 → 1.20.5 )"}, RULE, object())
 check("deny rule lane: weekend-attended is carried", c["lane"] == "WEEKEND-ATTENDED", c)

@@ -88,14 +88,14 @@ def struct(ctx, files=None):
     return au.structural_signal(Ck(ctx), "emqx/mqttx-web", "v1.13.1", cur_tag="v1.13.0")
 
 
-sig, res, note = struct(None)
+sig, res, note, _tr = struct(None)
 check("CONTROL: with no build context the desktop migration still HOLDS",
       bool(sig) and "koLang" in sig[0], (sig, note))
-sig, res, note = struct("web/")
+sig, res, note, _tr = struct("web/")
 check("with build context web/ the desktop migration does NOT hold",
       sig == [] and res, (sig, res, note))
 check("... and the note says the scan was scoped", "build context web/" in note, note)
-sig, res, note = struct("web/", files=[{"filename": "web/migrations/0002_x.sql", "status": "added"}])
+sig, res, note, _tr = struct("web/", files=[{"filename": "web/migrations/0002_x.sql", "status": "added"}])
 check("a migration INSIDE the build context still holds (the gate is not blinded)",
       bool(sig), (sig, note))
 check("the live map carries emqx/mqttx-web -> web/ (docker.io spelling too)",

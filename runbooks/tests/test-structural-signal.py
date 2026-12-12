@@ -184,7 +184,7 @@ def main() -> int:
                       _file("src/app/models.py", patch="+x = 1"),
                       _file("src/app/migrations/0026_add_column.py", status="added",
                             patch="+class Migration:\n+    pass")]}})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("a file ADDED under migrations/ is a structural signal",
           sigs == ["new migration file src/app/migrations/0026_add_column.py"], (sigs, note))
     check("...and the scan is RESOLVED (a complete read)", resolved is True, note)
@@ -198,7 +198,7 @@ def main() -> int:
              COMPARE_V: {"total_commits": 1, "files": [
                  _file("src/search/_schema.py",
                        patch="@@ -1 +1 @@\n-SCHEMA_VERSION: Final[int] = 1\n+SCHEMA_VERSION: Final[int] = 2")]}})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("an ADDED line assigning a SCHEMA_VERSION-style constant is a structural signal",
           len(sigs) == 1 and sigs[0].startswith("src/search/_schema.py: SCHEMA_VERSION"), sigs)
 
@@ -208,7 +208,7 @@ def main() -> int:
                  _file("docs/schema.md", patch="+SCHEMA_VERSION = 9"),
                  _file("tests/test_schema.py", patch="+DB_VERSION = 3"),
                  _file("src/app/migrations/0001_initial.py", patch="+# touched, not added")]}})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("a comparison, a docs file, a test file and a MODIFIED old migration are not signals",
           sigs == [] and resolved is True, (sigs, note))
 
@@ -225,7 +225,7 @@ def main() -> int:
                  {"path": "db/migrate/20260101_add.rb", "type": "blob", "sha": "m"}]},
              "repos/o/r/contents/src/search/schema.py?ref=v1.1.0": _b64("SCHEMA_VERSION = 2\n"),
              "repos/o/r/contents/src/search/schema.py?ref=v1.0.0": _b64("SCHEMA_VERSION = 1\n")})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("a compare TRUNCATED at 300 files falls back to a tree diff: the migration "
           "beyond the cap is found", "new migration file db/migrate/20260101_add.rb" in sigs,
           (sigs, note))
@@ -235,23 +235,26 @@ def main() -> int:
 
     install({RELEASES: RELEASE_LIST,
              COMPARE_V: {"total_commits": 145, "files": big}})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("truncated + unreadable trees: NOT resolved, note says INCOMPLETE (never 'clean')",
           sigs == [] and resolved is False and "INCOMPLETE" in note, (sigs, resolved, note))
+    check("...and trees that 404 are a PERMANENT gap (transient=False)", transient is False,
+          (resolved, transient, note))
 
     # ── 3. unknowable shapes are reported, never read as clean ──────────
     gh = install({RELEASES: RELEASE_LIST})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("no compare ref resolves -> unresolved, with the spellings tried",
-          sigs == [] and resolved is False and "compare refs unresolved" in note, note)
+          sigs == [] and resolved is False and "compare refs unresolved" in note
+          and transient is False, (note, transient))
     gh = install({})
-    sigs, resolved, note = signal()
+    sigs, resolved, note, transient = signal()
     check("a MISSING source repository is settled in one probe, no compare attempted",
-          resolved is False and "not found on GitHub" in note
+          resolved is False and "not found on GitHub" in note and transient is False
           and count_matches("\n".join(gh.calls), r"compare/") == 0, (note, gh.calls))
-    sigs, resolved, note = signal(cur="?")
+    sigs, resolved, note, transient = signal(cur="?")
     check("an unknown current version (bare PR title) cannot be compared -> unresolved",
-          resolved is False and "current version unknown" in note, note)
+          resolved is False and "current version unknown" in note and transient is False, note)
 
     # ── 4. the PR lane holds on it ──────────────────────────────────────
     install({RELEASES: RELEASE_LIST,
@@ -268,9 +271,14 @@ def main() -> int:
           v["verdict"] == "safe" and v.get("structural_checked") is True, v)
     install({RELEASES: RELEASE_LIST})
     v = classify_pr()
-    check("classify(): an UNREADABLE diff stays 'safe' (G3 asymmetry) but SAYS so in the reason",
-          v["verdict"] == "safe" and v.get("structural_checked") is False
-          and "diff not inspected" in v["reason"], v)
+    # F-d614133c (2026-12-12): an unreadable diff no longer falls through to G4.
+    # A PERMANENT gap (no git tag for either side) is G3's rule: earned
+    # autonomy or PLAN. The transient case lives in
+    # test-auto-update-structural-fail-closed.py.
+    check("classify(): a PERMANENT unreadable diff (no git tags) with no earned autonomy "
+          "HOLDS on 'structural-unverified', lane PLAN (was: safe, F-d614133c)",
+          v["verdict"] == "hold" and v["gate"] == "structural-unverified"
+          and v["lane"] == "PLAN" and v.get("structural_unresolved") == "permanent", v)
 
     # ── 5. the direct-bump lane mirrors it ──────────────────────────────
     install({RELEASES: RELEASE_LIST,
@@ -307,7 +315,8 @@ def main() -> int:
                  _file("src/app/migrations/0026_add_column.py", status="added", patch="+m")]}})
     real_ss = au.structural_signal
     try:
-        au.structural_signal = lambda *a, **k: ([], False, "straw: pre-fix, no structural gate")
+        au.structural_signal = lambda *a, **k: ([], True, "straw: pre-fix, no structural gate",
+                                                False)
         v = classify_pr()
         check("STRAW (PR lane): with structural_signal reverted to 'no information' the "
               "migration PR is rated SAFE — the hold assertion fails against pre-fix code",

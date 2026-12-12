@@ -2212,7 +2212,9 @@ def structural_change_signal(dep: str, cur: str, tgt: str):
         return _STRUCT_CACHE[key]
     out = (False, "unverified (diff not read)")
     try:
-        sigs, resolved, note = _auto_update_module().structural_signal(
+        # 4th field (transient vs permanent gap, F-d614133c) drives the PR
+        # lane's fail-closed split; this lane keeps its annotate contract.
+        sigs, resolved, note, _transient = _auto_update_module().structural_signal(
             _load_checker(), dep, tgt, cur_tag=cur)
         if sigs:
             out = (True, "migration/schema change in the diff: "

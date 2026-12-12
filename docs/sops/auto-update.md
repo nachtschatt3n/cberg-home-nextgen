@@ -74,8 +74,35 @@ that SOP has the `vN`-rename fix and the detection command.
      `max: patch` to allow patches but hold minors of that component.
   3. **G3 breaking** — NO breaking-change signal in the PR's target release
      notes. Reuses `check-all-versions.py`'s `fetch_release_notes` +
-     `detect_breaking_changes`. Best-effort: if notes can't be fetched, this
-     gate is skipped and the merge relies on G2 + G4 (logged explicitly).
+     `detect_breaking_changes`. Notes that cannot be read fail CLOSED
+     (`gate=breaking-unverified`, PLAN) unless the component has earned
+     autonomy (§2a, §2b "Fail closed").
+  3s. **G3s structural** — NO migration/schema signal in the DIFF between the
+     current and target tags (compare API: a file ADDED under a migrations
+     directory, or an added `SCHEMA_VERSION`-style constant; F-ea1000ff). A
+     positive signal holds (`gate=structural`, AUTO-BACKUP-GATED or PLAN, §2b).
+     **An unreadable diff FAILS CLOSED (F-d614133c, 2026-12-12)** — it used to
+     fall through to G4 and merge as `safe` with a "(diff not inspected …)"
+     suffix, and at a 0/5000 GitHub rate limit three PRs held minutes earlier
+     for a migration were rated safe. `structural_signal()` now returns
+     `(signals, resolved, note, transient)`, the flag decided from the GitHub
+     seam's return values (None = unknowable, 404 = definitive), never from
+     message text:
+     - **transient** (GitHub unreachable, rate-limited, API error, scan
+       exception) → hold `gate=structural-unverified`, **lane WAIT**. The gate
+       re-runs every window, so it is retried automatically; earned autonomy
+       does NOT lift it (a track record says nothing about whether THIS
+       release ships a migration, and the answer is one window away).
+     - **permanent** (no base version in the title, no source repository
+       mapped, repository 404, no git tag for either side, truncated git tree,
+       more schema-named files than the fetch cap) → G3's rule for unreadable
+       notes: lands only with **earned autonomy** (reason names the gap),
+       else hold `gate=structural-unverified`, **lane PLAN**. Waiting cannot
+       resolve these, so earned autonomy is the exit, exactly as for G3.
+     The result carries `structural_unresolved: transient|permanent`. The
+     direct-bump lane (`coverage.py`) is unchanged: it consults G3s only when
+     the notes were read or autonomy was earned, and annotates an unread diff
+     (its 2026-09-22 decision that a GitHub outage must not freeze that lane).
   4. **G4 ci** — PR `mergeable == MERGEABLE` and every CI check green. The
      render check is the **`Flate Render Gate`** job of
      `.github/workflows/flux-local.yaml` (flate renders every HelmRelease and
@@ -327,7 +354,10 @@ in `coverage.py --json` beside the unchanged legacy `lane`):
    direction) and anything unlisted is PLAN with the reason.
 
 **Fail closed**: release notes unreadable => PLAN (`gate=breaking-unverified`) unless
-the component has earned autonomy (section 2a); an unreadable PR file list, a policy
+the component has earned autonomy (section 2a); a diff unreadable for G3s =>
+`gate=structural-unverified` — WAIT when the gap is transient (rate limit, outage;
+retried next window, earned autonomy does not lift it), PLAN unless earned when it is
+permanent (F-d614133c, §2 G3s); an unreadable PR file list, a policy
 that does not parse, a protection entry whose dump job is not in git, a target that is
 a floating series pointer or digest-twin of an `-rc` tag (`gate=prerelease`) => not
 AUTO. The authentik fail-open (2026-09-22) is this branch, now tested.
@@ -814,6 +844,7 @@ git revert --no-edit <merge-sha> && git push origin main
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.12 | 2026-12-12 | **G3s fails CLOSED on an unreadable diff (F-d614133c).** The PR lane let `structural_signal()` → `resolved=False` fall through to G4 and merge as `safe`; at a 0/5000 GitHub rate limit three migration-bearing PRs were rated safe. `structural_signal()` returns a 4th field `transient` (from the seam's None-vs-404, not message text; `_tree_blobs`/`_file_lines` now return `_NOT_FOUND` for definitive gaps). Transient → `structural-unverified`/WAIT (retried next window, not liftable by earned autonomy); permanent → earned autonomy or `structural-unverified`/PLAN, G3's rule. Direct-bump lane unchanged. §2 G3s item added; stale G3 "skipped when notes unreadable" text corrected. Test `test-auto-update-structural-fail-closed.py` (fails 10/14 on the pre-fix code); `test-structural-signal.py` expectation updated. |
 | 2026.12.12 | 2026-12-12 | **HA voice-link step in the PR lane.** A merged HA bump is followed by `lib/ha-voice-link-gate.py` (FAIL reverts the batch, UNKNOWN notifies only), and every revert of a batch with an HA bump re-runs it with `--after-rollback`. `test-update-risk-lanes.py` tolerates a dated temporary hold above the permanent HA rule and asserts the permanent rule with such holds stripped. |
 | 2026.12.08 | 2026-12-08 | **Churn vs regression in the health gate (plan 6.1/6.2, approval A8).** One restart of an untouched, listed control-plane container may clear under a six-condition evidence rule (list `runbooks/auto-update-churn-components.yaml`); at most one per run, window re-arms once; unreadable evidence reverts. Churn-attributed reverts write `reverted-churn` (no earned-autonomy reset). Insert-only `autonomy-record.py component-void`. Review hardening: the log line must be the exit cause, the list must be committed and clean, the clearing reading still fails on a confirmed hard signal, attribution judges every problem. Test `test-auto-update-churn-gate.py`. |
 | 2026.11.28 | 2026-11-28 | **Gate false positives fixed (F-08d5bc72).** `settle_budget_s` per-component settle window (openclaw 1200s) and exclusion of Job workloads already failing pre-apply. Policy `2026.11.28`. Per-item revert deliberately not implemented. |
