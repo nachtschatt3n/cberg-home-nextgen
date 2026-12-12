@@ -5,7 +5,7 @@ pr: null                              # No Renovate PR exists or can exist: this
                                       # CONFIG change (a field on every HelmRelease),
                                       # not a version bump. Renovate has no opinion.
 kind: config
-current: "126 HelmReleases in 139 child Kustomizations, spec.driftDetection unset on all 126 (mode defaults to `disabled`: helm-controller v1.6.3 never compares the Helm storage manifest with the cluster). P0 EXECUTED 2026-09-26 (d17af8e0: the two SSA-rejected stored manifests fixed). P1 attempted 2026-09-26 (fbc220f7) and REVERTED (5bdd3164): its strategic-merge child patch dropped bare `key:` nulls from spec.values of 3 HelmReleases -> 3 unintended Helm upgrades. Re-measured 2026-09-28."
+current: "127 HelmReleases rendered by 160 child Kustomizations of cluster-apps (163 Kustomizations in all), spec.driftDetection unset on all 127 (mode defaults to `disabled`: helm-controller v1.6.5 never compares the Helm storage manifest with the cluster). 108 of the 127 still carry a STALE Drifted condition left by the reverted 2026-09-26 attempt (observedGeneration behind metadata.generation on all 108; 106 NoDriftDetected + 2 DriftDetected); 19 newer HRs carry none. P0 EXECUTED 2026-09-26 (d17af8e0). P1 attempted 2026-09-26 (fbc220f7) and REVERTED (5bdd3164): its strategic-merge child patch dropped bare `key:` nulls from spec.values of 3 HelmReleases -> 3 unintended Helm upgrades. P1 section re-measured live 2026-12-12 (rewrite after the sat-attended 2026-12-12 abort, F-d1809123)."
 target: "spec.driftDetection.mode: enabled on every HelmRelease, with ignore rules derived from a measured >=7-day warn-mode inventory — delivered in FOUR windowed steps (P0 fix the two SSA-rejected charts -> P1 warn -> P2 ignores + retire the two known day-1 diffs -> P3 enabled), each its own window, each one commit, each independently revertible"
 update_type: refactor
 risk: medium                          # Two sources. (1) Phase 1 is NOT read-only for a
@@ -38,12 +38,12 @@ touches:
     - flux-system                     # the file edited in P1/P2/P3 lives here (cluster-apps Kustomization)
     - kube-system                     # P2: hand re-apply of GpuDevicePlugin/intel-gpu-plugin -> DaemonSet roll (3 nodes)
     - monitoring                      # P2: hand re-apply of Prometheus/kube-prometheus-stack (benign, no rollout)
-    - "ALL (every namespace that holds a HelmRelease — SPEC ONLY: a new field on 126 HelmReleases; no workload change in P1/P2/P3 given clean §2.1 / §3.0.0-step-6 / §2.3 gates)"
+    - "ALL (every namespace that holds a HelmRelease — SPEC ONLY: a new field on 127 HelmReleases; no workload change in P1/P2/P3 given clean §2.1 / §3.0.0-step-6 / §2.3 gates)"
   resources:
     - kubernetes/flux/cluster/ks.yaml                    # THE edit, phases 1-3
     - kustomization/flux-system/cluster-apps             # gains one spec.patches entry
-    - "139 child Kustomizations (each gains one spec.patches entry, rendered by cluster-apps)"
-    - "126 HelmReleases (each gains spec.driftDetection; no Helm upgrade — gated pre-commit by §3.0.0 step 6, verified post-apply by step 8)"
+    - "160 child Kustomizations (each gains one spec.patches entry, rendered by cluster-apps; 0 declare their own spec.patches, 0 carry the opt-out label — measured 2026-12-12)"
+    - "127 HelmReleases (each gains spec.driftDetection; no Helm upgrade — gated pre-commit by §3.0.0 step 6, verified post-apply by step 8)"
     # P0 resources (anythingllm, jellyfin) removed 2026-09-28: P0 EXECUTED 2026-09-26 (d17af8e0).
     - "the 7 HelmReleases whose spec.values carry nulls (databases/influxdb, default/homepage, network/adguard-home, kube-system/authentik, monitoring/uptime-kuma, monitoring/prometheus-blackbox-exporter, media/jellyfin) — spec-only like the rest; §1.5 proves their values are untouched by the JSON6902 patch, and §3.0.0 steps 6/8 gate it. adguard-home is the LAN DNS (192.168.55.5): the one casualty of 2026-09-26 with a household-wide blast radius."
     - gpudeviceplugin/intel-gpu-plugin                  # P2 §3.2.0 hand re-apply (warn mode)
@@ -52,7 +52,8 @@ touches:
     - helmrelease/kube-system/reloader                  # P2 ONLY, and only if the
                                                         # inventory shows env-var drift (§3.2 C)
   shared:
-    - "intel-gpu-plugin (P2 §3.2.0 only): the DaemonSet roll re-registers gpu.intel.com/i915 on each node; the 7 running GPU claimants (frigate, scrypted, immich-server, immich-machine-learning, jellyfin, makemkv, plex) keep running, NEW GPU pods cannot schedule for ~1 min per node"
+    - "flux (helm-controller + kustomize-controller, P1): every HelmRelease gets a new generation; helm-controller then server-side DRY-RUN-applies every object of every release once per HR interval (30m on 121 of 127; dry-run = no etcd write)"
+    - "intel-gpu-plugin (P2 §3.2.0 only — NOT re-validated in the 2026-12-12 rewrite, see §3.2): the DaemonSet roll re-registers gpu.intel.com/i915 on each node; the 7 running GPU claimants (frigate, scrypted, immich-server, immich-machine-learning, jellyfin, makemkv, plex) keep running, NEW GPU pods cannot schedule for ~1 min per node"
     # DELIBERATELY nothing else, and re-check at Phase 3: in P1/P2 the controller only
     # READS (server-side dry-run). P3 is gated on an EMPTY inventory (§2.3), so its
     # first reconcile corrects nothing. What P3 changes is platform BEHAVIOUR from
@@ -62,8 +63,20 @@ touches:
     # names which shared surface it would touch.
 depends_on: []
 conflicts_with:
-  - postgres-digest-refresh-2026-11   # reciprocal, added 2026-11-08 (DB-restart plan; sun-attended:2026-12-20)
+  # 2026-12-12 rewrite: pruned terminal refs postgres-digest-refresh-2026-11 (superseded),
+  # jellyfin-12.1 (superseded), redis-fleet-8.10.3 (superseded), otel-operator-0.23.0
+  # (executed). window-scheduler.py and run-now.py enforce a conflicts_with pair in EITHER
+  # direction, so the ~30 open plans that name THIS plan (flux-fleet-0.63.x/0.64.x,
+  # intel-fleet-0.37.x, kube-prometheus-stack-94.5.0, adguard-home-1.0.0, ...) are enforced
+  # by their own declaration; the four added below are the ones whose same-window landing
+  # would invalidate a P1 gate directly (named here so the reason is readable in this file):
+  # - redis-fleet-8.12.1 (RESOLVED 2026-12-12: executed now:2026-12-12 + retired 5977fefab; dead ref removed per the dead-ref convention)
+  - flux-fleet-0.64.1                 # moves the flux distribution off v2.9.6: the CLI==controller
+                                      # kustomize pin (§3.0.0 step 1, premises) would no longer hold
+  - intel-fleet-0.37.3                # upgrades intel-device-plugin-gpu/-npu = 2 of the 3 day-1 drifted HRs
+  - kube-prometheus-stack-94.5.0      # upgrades the 3rd day-1 drifted HR (Prometheus /spec/paused)
   - frigate-reolink-go2rtc-flv   # reciprocal, added 2026-10-26 (sweep a1721200 plan review)
+  - mcpo-0.0.22                       # reciprocal (2026-12-12 mcpo review): HR change on ai/mcpo breaks P1 rev-gate attribution
   # 2026-10-25: pruned dead refs flux-fleet-0.60.0, chart-patches-coredns-reloader-blackbox, app-template-5.2.1, penpot-chart-1.10.0 (executed/retired)
   # RESOLVED 2026-09-27: talos-1.14.1 EXECUTED (cad2bd3f; 3-node roll in sun-attended:2026-09-27) and retired together with the superseded talos-1.14.0 -- refs removed per the dead-ref convention.
   # - grafana-13.2.6 (RESOLVED 2026-09-30: executed + retired in nightly:2026-09-30, a64bb61e; ref removed per the dead-ref convention)
@@ -81,7 +94,6 @@ conflicts_with:
   - flux-oci-chart-sources            # rewrites chart sources on HelmReleases incl. kube-system/
                                       # authentik (a null-bearing HR) — a same-window HR spec
                                       # change invalidates values-gate snapshot B.
-  - jellyfin-12.1                     # edits media/jellyfin HR values (null-bearing); same reason.
   # - uptime-kuma-2.5.5-slim-rootless (RESOLVED 2026-10-04: executed sat-attended:2026-10-03 + retired d60d14f7; dead ref removed per the dead-ref convention)
     # edits monitoring/uptime-kuma HR values (null-bearing). Reciprocal.
   # Reciprocals of plans that already name this one (a HelmRelease change in the P1 run
@@ -89,9 +101,7 @@ conflicts_with:
   # - librechat-2.0.14 (RESOLVED 2026-09-30: executed + retired in nightly:2026-09-30, c75c5c39; ref removed)
   # - mariadb-chart-27.3.0 (RESOLVED 2026-10-04: executed + retired 418faa1e (now:2026-10-03); dead ref removed per the dead-ref convention)
   # - mariadb-28.1.1  # RESOLVED 2026-10-06: executed green now:2026-10-05, plan retired in 5af1e51f
-  - redis-fleet-8.10.3                # retargeted 2026-10-27 (8.10.2 superseded); upgrades immich-redis + sure-redis HRs
   # traccar-6.16.0 REMOVED 2026-09-29: executed green in nightly:2026-09-29 (3a943035), plan retired (1a40b257)
-  - otel-operator-0.23.0              # reciprocal (it names this plan); HR bump -> attribution
   # REMOVED 2026-11-03 (plan retired cdf1cf53, chart live via 5aa609d5; dead ref) - otel-operator-0.26.1              # same HelmRelease family; reciprocal added 2026-11-02 (plan-reviewer)
   # plan-refine 2026-11-26: dead ref(s) tube-archivist-0.6.0, tube-archivist-elasticsearch-9.5.5 pruned
 security_ref: null
@@ -105,28 +115,22 @@ autonomy_override: human-gated        # RESTRICTS only. P0 executed. P1 is a ded
                                       # (DaemonSet roll) and P3 are attended. A multi-phase plan in one
                                       # file cannot be one AUTO-NIGHT unit, so the scheduler
                                       # must not treat it as one.
-finding_refs: []
-review: ready-for-go@2026-11-06   # 2026-11-06 sweep 471de4f9 re-review: ready-for-go for P1 (warn) ONLY; all P1 gates re-proven fail-on-bad/pass-on-good live; nonblocking: stale counts (live 117 HR / 132 children), dead conflicts refs, P2/P3 gates need fail-closed wrapper. Prior: 2026-09-28   # plan-reviewer: needs-fix (render-gate false-FAIL on self-growing
-                      # ConfigMap cluster-settings + 9 non-blocking) -> fixed -> READY-FOR-GO same day.
-status: awaiting-go   # 2026-11-28 sat-attended (cron, unattended): premises PASS, no GO -> go_no_go ingested, deferred. WAS vetted. 2026-09-28 P1 RE-PLANNED (§1.5, §3.0.0): child patch is now JSON6902 op:add (proven to keep all
-                      # 18 null leaves on the 7 null-bearing HRs), with pre-commit parent/render gates and a
-                      # post-apply values gate, each demonstrated to FAIL on the fbc220f7 shape. Vetted for P1
-                      # ONLY, as a dedicated operator-GO NOW run; risk medium -> NOT SD-10 preapproved; no GO recorded.
-                      # HISTORY — 2026-09-26 NOW run: P0 EXECUTED GREEN (d17af8e0: anythingllm + jellyfin stored manifests pass
-                      # SSA, no pod-template change). P1 REVERTED (fbc220f7 -> 5bdd3164): the rev-gate caught 3
-                      # unexplained Helm upgrades (databases/influxdb, default/homepage, network/adguard-home)
-                      # because the parent-ks spec.patches pass drops explicit `key: null` entries from
-                      # spec.values, so chart defaults return. P1 is NOT spec-only for null-bearing values
-                      # (7 HRs carry nulls). [Superseded 2026-09-28: the chosen fix is the JSON6902 child
-                      # patch (§1.5); the nulls stay as they are.]
-window: "sat-attended:2026-12-19"   # RE-SLOTTED 2026-12-12 by the sat-attended window agent (cron, nobody at the console): P1 NOT STARTED, nothing edited or pushed. Operator GO of 2026-11-30 still recorded (exec_state pending); premises PASS 10/10; SSA gate PASS (127 releases, 0 FAIL); known-bad demos 3a/3b/3c FAIL as required. Stopped on the plan's own pre-check text, which no longer describes the cluster -- THREE corrections owed (planner/reviewer) before the next attempt: (1) section 2.1 "0 Drifted conditions is the expected start" is false: 108 HelmReleases still carry a Drifted=False/NoDriftDetected condition dated 2026-09-26T14:29-14:30Z from the reverted fbc220f7 attempt (mode unset on all 127), so rev-gate.py --require-warn "has a Drifted condition" (assertion 1, detection actually ran) cannot fail for those 108 -- compare the condition's observedGeneration with metadata.generation. (2) step 4 expects exactly two DIFF rows and says "Anything else: STOP"; the gate now prints 6 rows on 3 releases (GpuDevicePlugin +allowIDs/denyIDs/tolerations, NpuDevicePlugin tolerations, Prometheus paused) -- section 1.2 / 3.1.3 / 4.1 "DriftDetected == 2 on day 1" need the new inventory. (3) step 1 pins the local CLI to flux v2.9.x; it is v2.10.1 (cluster distribution still v2.9.x) -- step 3 reproduced the same 3 HelmReleases / 11 paths, but open item 7's shared-kustomize-pin argument needs re-reading. Counts are 127 HR / 160 children. WAS sat-attended:2026-12-12, slotted 2026-12-08 by the nightly window agent: operator GO recorded 2026-11-30 ("runs in the next attended window the scheduler slots") but the plan sat slotless (maintenance-plan.py validation error: awaiting-go with window null silently never runs). P1 only, as the LAST/only plan of that window (plan section 7); slot was empty, 60 min fits the 70 min budget. WAS null:   # 2026-11-28: cleared after deferral from sat-attended:2026-11-28 (no GO; unattended cron run). MOVED 2026-11-02 from sat-attended:2026-11-07 (conflicts_with otel-operator-0.26.1, which the operator slotted there). Originally SCHEDULED 2026-09-28 by maintenance-window-agent (operator: "schedule everything that needs to be scheduled"); GO needed: P1 only, as the LAST/only plan of an attended window (plan section 7)
-                                      # set status back to `vetted`; after P1 and after P2 set
-                                      # `awaiting-soak` (run-now.py refuses it, so no NOW run
-                                      # can collapse a soak; flip to `vetted` when it ends)
-                                      # AND refresh `generated:` to the edit date in that
-                                      # same commit — maintenance-plan.py flags a plan as
-                                      # `unused > stale_after_days` (14) from `generated`,
-                                      # and this plan is legitimately mid-soak for weeks.
+finding_refs: [F-d1809123]   # the 2026-12-12 abort finding this rewrite answers (P1 text stale)
+review: ready-for-go@2026-12-12   # plan-reviewer round 2 (2026-12-12 P1 rewrite): ready-for-go, 0 blocking, premises 11/11; scope P1 (warn) ONLY -- P2/P3 need a planner pass + review after the soak
+status: vetted  # 2026-12-12 final scheduler: vetted for P1 only, slot sat-attended:2026-12-19 (operator-fixed).
+                # HUMAN-GATED: operator must RE-CONFIRM the GO (2026-11-30 GO predates the gate-text change).
+                # 2026-12-12 REWRITE of the P1 section against the live cluster (F-d1809123,
+                # window_runs 221): went back through plan-reviewer (round 2 above).
+                # WAS awaiting-go (vetted for P1 ONLY 2026-09-28, re-review ready-for-go
+                # 2026-11-06; operator GO for P1 recorded 2026-11-30). The rewrite does NOT
+                # change the approved scope -- same commit, same JSON6902 patch, same `warn`
+                # mode, same window class; only gates/expectations were corrected (§1.6).
+                # HISTORY -- 2026-09-26 NOW run: P0 EXECUTED GREEN (d17af8e0). P1 REVERTED
+                # (fbc220f7 -> 5bdd3164): SMP child patch dropped bare `key:` nulls -> 3 Helm
+                # upgrades (influxdb, homepage, adguard-home); fix = JSON6902 child patch (§1.5).
+                # Lifecycle after review: vetted -> (GO already on record) run P1 -> close-out
+                # sets `awaiting-soak` + window null + generated refresh (§3.0.0 step 10).
+window: "sat-attended:2026-12-19"   # RE-SLOTTED 2026-12-12 by the sat-attended window agent after the stale-text abort (58e0181af); kept by the 2026-12-12 rewrite. P1 only, as the LAST/only HelmRelease-changing plan of that window (§7). Earlier slots: sat-attended:2026-12-12 (aborted at pre-checks, nothing edited), sat-attended:2026-11-28 (deferred, no GO), sat-attended:2026-11-07 (moved for otel-operator-0.26.1).
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/flux-upgrade.md
@@ -137,8 +141,10 @@ premises:
     why: >-
       Drift detection is a GA field on HelmRelease v2 since helm-controller 1.0 and
       is NOT gated by a controller flag on this version (live args carry only
-      ObjectLevelWorkloadIdentity=false). A different major would need the
-      feature-gate story re-read before any of §3 applies.
+      ObjectLevelWorkloadIdentity=false; re-read 2026-12-12 on v1.6.5, whose 1.6.4/1.6.5
+      changelog touches kubeconfig validation, upstream Helm v4.2.4, CRD-on-upgrade and
+      Ready-condition recovery -- nothing in the diff/drift path). A different minor would
+      need the feature-gate story re-read before any of §3 applies.
     run: kubectl get deploy -n flux-system helm-controller -o jsonpath='{.spec.template.spec.containers[0].image}'
     expect_contains: "ghcr.io/fluxcd/helm-controller:v1.6."
   - id: parent-patch-wiring-is-live
@@ -177,7 +183,7 @@ premises:
     expect_matches: '^\s*[0-9]+ True\s*$'
   - id: helmrelease-count-in-expected-range
     why: >-
-      The 124 figure in this plan is a snapshot. A count far outside it means
+      The 127 figure in this plan is a snapshot (2026-12-12). A count far outside it means
       the inventory in §3.1 must be re-taken and the ignore rules re-derived —
       the plan is not wrong, its evidence is stale.
     run: kubectl get helmrelease -A --no-headers | wc -l
@@ -202,13 +208,14 @@ premises:
       §3.0.0's pre-commit gates run the LOCAL `flux build` as a stand-in for
       kustomize-controller's kustomize. That stand-in reproduced the live
       2026-09-26 failure exactly (the same 3 HelmReleases, the same 11 paths),
-      measured with CLI v2.9.0 against distribution v2.9.3. A different
+      measured with CLI v2.9.0 against distribution v2.9.3 and re-measured
+      2026-12-12 with CLI v2.9.6 against distribution v2.9.6. A different
       distribution minor ships a different kustomize and the proof no longer
-      transfers. (The CLI side cannot be a premise — plan-premises.py refuses
-      `flux version` — so §3.0.0 step 1 asserts `flux version --client` prints
-      `flux: v2.9.` by hand.)
+      transfers. (The CLI side is premise flux-cli-matching-distribution-installed
+      plus the by-hand `flux version --client` check in §3.0.0 step 1.)
     run: kubectl get fluxinstance -n flux-system flux -o jsonpath='{.spec.distribution.version}'
-    expect_contains: "v2.9."
+    expect_exact: "v2.9.6"   # exact since 2026-12-12: the gate CLI (premise below) must be the SAME
+                             # patch -- 2.9.0 -> 2.9.6 moved fluxcd/pkg/kustomize 1.35.1 -> 1.35.7
   - id: kustomize-controller-is-v1.9
     why: >-
       The controller side of the same claim: kustomize-controller v1.9.x is the
@@ -217,16 +224,24 @@ premises:
       demonstration re-read before P1.
     run: kubectl get deploy -n flux-system kustomize-controller -o jsonpath='{.spec.template.spec.containers[0].image}'
     expect_contains: "ghcr.io/fluxcd/kustomize-controller:v1.9."
-generated: "2026-09-28"
-review_refined: "2026-11-30"   # plan-refine: mechanical-only refresh, premises PASS (full review date unchanged)
-review_refined_base: "2026-11-06"
+  - id: flux-cli-matching-distribution-installed
+    why: >-
+      The repo-pinned flux CLI is v2.10.1 (.mise.toml), and v2.10.1 vendors
+      kustomize/api+kyaml v0.21.2 and fluxcd/pkg/kustomize v1.44.0, while the live
+      kustomize-controller v1.9.6 vendors v0.21.1 / v1.35.7. CLI v2.9.6 vendors exactly
+      v0.21.1 / v1.35.7 (go.mod of both tags, read 2026-12-12), so §3.0.0 steps 3 and 6
+      run the gates with THAT binary prepended to PATH. If it is gone, or the
+      distribution moved, the step-1 check stops the run before a gate is trusted.
+    run: head -c 4 /Users/mu/.local/share/mise/installs/aqua-fluxcd-flux2/2.9.6/flux | wc -c
+    expect_matches: '^\s*4\s*$'   # 4 bytes read = the binary exists; a missing file prints 0
+generated: "2026-12-12"
 ---
 
 # Helm drift detection: fix the SSA-rejected charts -> warn -> ignore rules -> enabled, cluster-wide
 
 ## 0) Decision memo — "no drift" today means "nothing is looking"
 
-Every one of the 126 HelmReleases (124 when first measured 2026-09-14) in this cluster runs with
+Every one of the 127 HelmReleases (2026-12-12; 124 when first measured 2026-09-14) in this cluster runs with
 `spec.driftDetection` unset, and the CRD is explicit about what that means:
 *"If not explicitly set, it defaults to DiftModeDisabled"* — helm-controller
 never compares what Helm last applied with what is in the cluster. The
@@ -288,16 +303,17 @@ construction, nothing to correct.
   workload. A `spec.driftDetection` change is not part of the Helm release
   (chart + values); helm-controller reconciles the HelmRelease's new
   generation without a `helm upgrade`. **That is a claim, and §4.1 asserts
-  it** (Helm revision numbers identical across all 126 releases
+  it** (Helm revision numbers identical across all 127 releases
   before/after).
 - **Phase 1 is NOT guaranteed read-only.** `warn` never *writes* (§1.2), but
   the comparison is a server-side dry-run apply of the stored manifest, and a
   manifest the API server rejects makes that reconcile FAIL: the HelmRelease
   goes `Ready=False` (reason `StateError`-class, the diff step errors before
   any release action) and stays there every interval until the manifest is
-  fixed. Today that set is exactly `ai/anythingllm` and `media/jellyfin`
-  (measured in §2.1). P0 fixes them; the §2.1 gate refuses P1 while the set is
-  non-empty; §4.1 re-asserts `126 Ready=True` AFTER propagation.
+  fixed. On 2026-09-14 that set was exactly `ai/anythingllm` and `media/jellyfin`;
+  P0 fixed them and on 2026-12-12 it is EMPTY (§2.1: 127 releases, 0 FAIL). The
+  §2.1 gate refuses P1 while the set is non-empty; §4.1 re-asserts `127 Ready=True`
+  AFTER propagation.
 - **P1 is NOT spec-only if delivered as a strategic-merge patch** (learned
   2026-09-26, root-caused 2026-09-28, §1.5): kustomize's SMP drops bare
   `key:` (implicit-null) entries from the HelmRelease it patches, so a
@@ -312,7 +328,8 @@ construction, nothing to correct.
 
 ### 1.2 How the detection actually works (read from the code, then measured)
 
-helm-controller v1.6.3 (`internal/action/diff.go`) builds a
+helm-controller v1.6.3 (`internal/action/diff.go`; live is v1.6.5 since, whose two
+patch releases do not touch the diff path — premise `helm-controller-is-v1.6.x`) builds a
 `jsondiff` diff per rendered object; `fluxcd/pkg/ssa/jsondiff/unstructured.go`
 performs the comparison as a **server-side dry-run apply** with
 `client.DryRunAll`, `client.ForceOwnership` and
@@ -337,23 +354,50 @@ releases (~600 objects):
 | `media/jellyfin` Deployment `spec.template.spec.securityContext.capabilities` (+ `privileged`, `allowPrivilegeEscalation`) | yes (values put container-only keys in `podSecurityContext`) | **REJECTED** | same error class |
 
 **Expected day-1 inventory** (what §3.1.3 will show once P1 has propagated,
-if the cluster is as measured):
+if the cluster is as measured). **Re-measured 2026-12-12** with the §2.1 gate
+(127 releases, 0 FAIL, 0 MISSING, **6 DIFF rows on 3 releases** — the
+2026-09-14 inventory was 2 rows on 2 releases; the intel chart bumps since then
+render fields the live CRs lack):
 
 1. `kube-system/intel-device-plugin-gpu` — `Drifted=True`, one object,
-   `GpuDevicePlugin/intel-gpu-plugin`, `/spec/monitoringMode` added (`single`).
-   **Correction is a DaemonSet roll on all 3 nodes:** the operator's
+   `GpuDevicePlugin/intel-gpu-plugin`, **four** fields added:
+   `/spec/monitoringMode` (`"single"`), `/spec/allowIDs` (`""`),
+   `/spec/denyIDs` (`""`), `/spec/tolerations` (`[]`).
+   **Correction of monitoringMode is a DaemonSet roll on all 3 nodes:** the operator's
    `getPodArgs()` (v0.36.0, `pkg/controllers/gpu/controller.go`) appends
    `-monitoring-mode=<value>` only when the field is non-empty, and
    `UpdateDaemonSet()` compares the joined arg strings — the live DaemonSet
    args carry no `-monitoring-mode` today, so the string differs and the
-   template is rewritten. Pre-decided in §3.2.0.
-2. `monitoring/kube-prometheus-stack` — `Drifted=True`, one object,
+   template is rewritten. (Whether the three empty-valued fields change the
+   DaemonSet is NOT established — P2 question, §3.2.)
+2. `kube-system/intel-device-plugin-npu` — `Drifted=True`, one object,
+   `NpuDevicePlugin/intel-npu-plugin`, `/spec/tolerations` added (`[]`). NEW
+   since 2026-09-14; empty value. P2 question.
+3. `monitoring/kube-prometheus-stack` — `Drifted=True`, one object,
    `Prometheus/kube-prometheus-stack`, `/spec/paused` added (`false`). Benign:
    `false` and unset are the same to prometheus-operator; the StatefulSet
    generation does not move. Pre-decided in §3.2.0.
-3. Nothing else. Anything beyond these two lines on day 1 is either a change
-   since 2026-09-14 (re-run §2.1 and compare) or a case the emulation missed;
-   read its message before Phase 2.
+4. Nothing else. Anything beyond these three HelmReleases / six paths on day 1
+   is either a change since 2026-12-12 (re-run §2.1 and compare) or a case the
+   emulation missed; read its message before Phase 2. For P1 none of this is a
+   write — `warn` never corrects (below); it only decides how many
+   `DriftDetected` Warning events appear (3 HRs per interval, 0 Alert objects
+   route them anywhere — premise `no-flux-alert-objects`).
+
+**Stale `Drifted` conditions (measured 2026-12-12).** helm-controller does not
+REMOVE a `Drifted` condition when detection is switched off: 108 of the 127
+HelmReleases still carry one from the ~3.5 minutes the reverted fbc220f7 was
+live on 2026-09-26 (96 transitioned 14:3x, 12 at 14:2x UTC; 106
+`NoDriftDetected`, 2 `DriftDetected` — intel-device-plugin-gpu "1 additions"
+and kube-prometheus-stack "1 additions"). Every one of them has
+`observedGeneration` behind `metadata.generation` (e.g. kube-prometheus-stack
+28 vs 36); the 19 HelmReleases created since carry no `Drifted` condition at
+all. **"Has a Drifted condition" therefore proves nothing; "has a Drifted
+condition whose observedGeneration == metadata.generation" proves detection
+ran on the CURRENT spec** (helm-controller stamps the object's generation
+into every condition it sets — all 108 stale ones carry the field). §2.1,
+§3.0.0 step 8 (`rev-gate.py --require-warn`) and §4.1 assertion 1 all use the
+generation-matched form since the 2026-12-12 rewrite.
 
 Events and conditions (verified in `api/v2/condition_types.go` and
 `internal/reconcile/atomic_release.go`, `correct_cluster_drift.go`):
@@ -545,13 +589,58 @@ the JSON6902 lines `+                - op: add` / `+                  path: /spe
 A second run of `p1-edit.py` on the edited copy refuses (`STOP: ks.yaml already
 carries driftDetection`, rc 1).
 
+**Re-proven 2026-12-12** (scripts extracted verbatim from this file into a
+scratch dir, the P1 edit applied to a scratch COPY of `ks.yaml`, flux CLI
+v2.9.6 on PATH): `render-gate.py --patch smp` -> the same 3 HelmReleases /
+11 `(missing in CAND)` paths, `children=160 rendered_helmreleases=127
+live_helmreleases=127 non_pass=3`, RENDER-GATE FAIL rc 1 (identical rows with
+CLI v2.10.1); `--patch json6902` -> `non_pass=0`, RENDER-GATE PASS rc 0;
+`parent-gate.py <HEAD> <fbc220f7>` -> `objects=235 child_kustomizations=160
+patched=0 fails=160`, FAIL rc 1; `parent-gate.py <HEAD> <p1-edit result>` ->
+`patched=160 fails=0`, PASS rc 0; same with value `{"mode":"enabled"}` ->
+FAIL; `values-gate.py snapshot` -> `127 HelmReleases, 18 null leaves` (the
+same 7 HRs as the §1.5 table), doctored compare -> `FAIL databases/influxdb:
+/spec/values/backup/resources/requests (added)` rc 1, undoctored -> PASS rc 0.
+`p1-edit.py` on the scratch copy: pure 31-line append (0 removed lines), the
+second run refuses. `kubernetes/flux/cluster/ks.yaml` is byte-identical to
+`fbc220f7~1` (nobody has edited it since the revert), so the anchor holds.
+
+### 1.6 The 2026-12-12 rewrite — what changed, and the operator GO
+
+The sat-attended 2026-12-12 window (window_runs 221, finding F-d1809123)
+stopped P1 at the pre-checks before any edit: the premises, the SSA gate and
+the three known-bad demonstrations all behaved, but the plan's own text no
+longer described the cluster. This rewrite re-measured every P1 count,
+object, command and gate live (evidence inline, each marked 2026-12-12):
+
+| # | Defect | Fix in this revision |
+|---|---|---|
+| 1 | "0 Drifted conditions is the expected start" (§2.1) is false — 108 stale conditions from 2026-09-26 — so `rev-gate.py --require-warn`'s "has a Drifted condition" could not fail for 108 of 127 HRs | `rev-gate.py` gains `detection_ran()`: the condition's `observedGeneration` must equal `metadata.generation`. Demonstrated: new check fails 127/127 today (108 stale + 19 none) where the old one failed 19; a doctored current-generation condition passes. §2.1 and §4.1 assertion 1 use the same test. |
+| 2 | step 4 expected exactly 2 DIFF rows; the gate prints 6 rows on 3 releases | §1.2 / §2.1 / step 4 / §3.1.3 / §4.1 carry the 2026-12-12 inventory (3 HRs, 6 paths) |
+| 3 | step 1 pinned `flux: v2.9.` but the repo CLI is v2.10.1, which vendors a DIFFERENT kustomize (api/kyaml v0.21.2, pkg/kustomize v1.44.0) than kustomize-controller v1.9.6 (v0.21.1, v1.35.7) | steps 3 and 6 prepend the locally installed v2.9.6 CLI (vendors exactly v0.21.1 / v1.35.7) to PATH; step 1 asserts it equals the distribution; new premise `flux-cli-matching-distribution-installed`; `flux-distribution-is-2.9` now exact `v2.9.6` |
+| 4 | (found by this rewrite) `rev-gate.py` called `helm list -A -a`; the local Helm is v4.3.2, which has no `-a` (`Error: unknown shorthand flag: 'a'`) — step 5's snapshot would have crashed | flag dropped: Helm 4 `helm list` shows every status by default, which is what `-a` was for (pending releases). Re-demonstrated: snapshot 127 releases, compare PASS rc 0; doctored baseline (adguard-home rev -1) -> `UNEXPLAINED ... REV-GATE FAIL` rc 1 |
+| 5 | stale counts (126/139 -> 127/160), dead/terminal `conflicts_with` refs | refreshed / pruned (frontmatter comment) |
+
+**Does this change the scope the operator approved on 2026-11-30? No.** The
+GO covered "P1 (warn) only, as the LAST/only plan of an attended window".
+P1 is still exactly that: the same single commit to
+`kubernetes/flux/cluster/ks.yaml`, byte-identical patch text (`p1-edit.py` is
+unchanged), the same `mode: warn`, the same window class, the same rollback
+(one-file revert). What changed is the evidence and the gates around it — two
+gates became STRICTER (rev-gate assertion 1, exact CLI/distribution match) and
+one crash was removed. The day-1 inventory grew from 2 to 3 drifted
+HelmReleases, which in `warn` mode means one more Warning event stream with no
+receiver, not a write. The 2026-11-30 GO therefore still covers P1; the plan
+is `draft` only so that plan-reviewer re-vets the rewritten gates before the
+window runs it. (P2 and P3 were never covered by that GO and still are not.)
+
 ## 2) Pre-checks
 
 ### 2.0 Every phase
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
-python3 runbooks/plan-premises.py helm-drift-detection          # all 10 must PASS
+python3 runbooks/plan-premises.py helm-drift-detection          # all 11 must PASS (11/11 on 2026-12-12)
 flux get kustomizations -A | awk 'NR==1 || $5 != "True"'         # header only
 flux get helmreleases -A   | awk 'NR==1 || $5 != "True"'         # header only
 git status --porcelain kubernetes/flux/cluster/ks.yaml            # empty: nobody else mid-edit
@@ -649,17 +738,45 @@ DIFF  kube-system/intel-device-plugin-gpu  GpuDevicePlugin/kube-system/intel-gpu
 DIFF  monitoring/kube-prometheus-stack     Prometheus/monitoring/kube-prometheus-stack   ADD  /spec/paused          null  false
 ```
 
-Any `FAIL` row names a release that will sit at `Ready=False` from P1 onward.
-**Zero FAIL rows is the gate.** The two DIFF rows are expected (§1.2) and are
-retired in §3.2.0; a DIFF row that is not in §1.2 is new information — record
-it in the inventory finding before P1, not after.
+**Measured 2026-12-12 (the P1 baseline; after P0 and the intel chart bumps):**
 
-Also for Phase 1 only:
+```
+SSA-GATE PASS: HelmReleases=127 ['releases: 127'] FAIL=0 DIFF=6 MISSING=0      rc=0
+DIFF  kube-system/intel-device-plugin-gpu  GpuDevicePlugin/kube-system/intel-gpu-plugin  ADD  /spec/allowIDs        null  ""
+DIFF  kube-system/intel-device-plugin-gpu  GpuDevicePlugin/kube-system/intel-gpu-plugin  ADD  /spec/denyIDs         null  ""
+DIFF  kube-system/intel-device-plugin-gpu  GpuDevicePlugin/kube-system/intel-gpu-plugin  ADD  /spec/monitoringMode  null  "single"
+DIFF  kube-system/intel-device-plugin-gpu  GpuDevicePlugin/kube-system/intel-gpu-plugin  ADD  /spec/tolerations     null  []
+DIFF  kube-system/intel-device-plugin-npu  NpuDevicePlugin/kube-system/intel-npu-plugin  ADD  /spec/tolerations     null  []
+DIFF  monitoring/kube-prometheus-stack     Prometheus/monitoring/kube-prometheus-stack   ADD  /spec/paused          null  false
+```
+
+Any `FAIL` row names a release that will sit at `Ready=False` from P1 onward.
+**Zero FAIL rows is the gate** (the wrapper's rc; it also fails on a crash or
+`releases != HelmReleases`). The six DIFF rows above are the expected day-1
+inventory (§1.2) and are NOT a P1 stop; a DIFF row that is not among those
+six is new information — record it in F-d1809123 (or the inventory finding)
+before P1, not after, and only then continue (a DIFF is a report in `warn`,
+never a write; a FAIL is the only P1-blocking row).
+
+Also for Phase 1 only — "nothing is looking yet", measured the way that can
+fail (a stale condition from 2026-09-26 must not count, §1.2):
 
 ```bash
-# Nothing drifts "officially" yet — 0 events, 0 Drifted conditions is the expected start
-kubectl get events -A --field-selector reason=DriftDetected --no-headers | wc -l   # 0
-kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Drifted")].type}{"\n"}{end}' | grep -c Drifted   # 0
+kubectl get events -A --field-selector reason=DriftDetected --no-headers | wc -l   # 0 (measured 2026-12-12: 0)
+kubectl get helmrelease -A -o json | python3 -c "
+import sys, json, collections
+c = collections.Counter()
+for h in json.load(sys.stdin)['items']:
+    d = next((x for x in h['status'].get('conditions', []) if x['type'] == 'Drifted'), None)
+    c['none' if not d else ('CURRENT' if d.get('observedGeneration') == h['metadata']['generation'] else 'stale')] += 1
+print(dict(c))"
+# expect: {'stale': 108, 'none': 19} or any mix of stale/none — and NO 'CURRENT' key.
+# A 'CURRENT' count > 0 means detection already runs on some HR's current spec
+# (someone set driftDetection ahead of this plan; premise no-helmrelease-is-enabled-yet
+# only catches `enabled`, not `warn`): STOP, find it with
+#   kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.driftDetection.mode}{"\n"}{end}' | grep -v ' $'
+# Measured 2026-12-12: {'stale': 108, 'none': 19} — no CURRENT. The same classification
+# after P1 must read {'CURRENT': 127} (§4.1 assertion 1), which is how it can fail.
 ```
 
 ### 2.2 Phase 2 only
@@ -670,8 +787,9 @@ kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.status.conditions[?(@
   run. Shorter, and the rules are guesses.
 - Every candidate rule in §3.2 is either **backed by an inventory line** or
   **struck out with a reason**.
-- The inventory's day-1 lines are exactly the two in §1.2 (or the difference
-  is explained in the inventory finding).
+- The inventory's day-1 lines are exactly the three HelmReleases / six paths
+  in §1.2 (2026-12-12 measurement), or the difference is explained in the
+  inventory finding.
 - P2 is **attended** (§3.2.0 rolls the GPU DaemonSet): `sat-attended` or
   `sun-attended`, never nightly.
 
@@ -766,9 +884,28 @@ survives between blocks); state lives in fixed files under
    `rev-gate.py` absorbs it. §2.0 as written (all premises PASS — including
    `flux-distribution-is-2.9` and `kustomize-controller-is-v1.9`, which pin the
    claim that the local `flux build` reproduces the controller's kustomize), and
-   `flux version --client` prints `flux: v2.9.` (the CLI half of that claim;
-   2.9.0 on 2026-09-28 — any other minor: STOP and re-run step 3 before trusting
-   step 6).
+   the CLI half of that claim, by hand (re-written 2026-12-12: the repo's own
+   CLI pin is v2.10.1, which vendors a different kustomize — §1.6 row 3):
+
+```bash
+export PATH=/Users/mu/.local/share/mise/installs/aqua-fluxcd-flux2/2.9.6:$PATH
+flux version --client                                             # MUST print exactly "flux: v2.9.6"
+kubectl get fluxinstance -n flux-system flux -o jsonpath='{.spec.distribution.version}{"\n"}'   # MUST print v2.9.6
+helm version --short                                              # v4.x (v4.3.2 on 2026-12-12): rev-gate.py assumes
+                                                                  # Helm 4's `helm list` (all statuses, no -a flag)
+kubectl get pod -n flux-system -l app=helm-controller -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{"\n"}'
+# note the restart count (10 on 2026-12-12; 1 restart in the last 7 d). Not a gate: compared in step 8.
+```
+
+   The two version lines must be the SAME patch: the gate CLI must vendor
+   exactly what kustomize-controller vendors (v2.9.6 <-> kustomize-controller
+   v1.9.6: kustomize/api+kyaml v0.21.1, fluxcd/pkg/kustomize v1.35.7, go.mod of
+   both tags read 2026-12-12). A mismatch (distribution moved, e.g.
+   `flux-fleet-0.64.1` landed): STOP — install the matching CLI
+   (`mise install aqua:fluxcd/flux2@<distribution version>`), change the PATH
+   line in steps 1/3/6 to it, and re-run step 3 before trusting step 6. Every
+   later block re-exports the same PATH (no shell state survives between
+   blocks).
 2. **Tooling** — run the §2.1 heredoc block (writes `hr-ssa-gate.py`), then:
 
 ```bash
@@ -811,6 +948,15 @@ REPO = "/Users/mu/code/cberg-home-nextgen"
 def sh(*c): return subprocess.run(c, capture_output=True, text=True, check=True, cwd=REPO).stdout
 def cond(o, t):
     return next((c for c in o.get("status", {}).get("conditions", []) if c["type"] == t), None)
+def detection_ran(h):
+    """None if helm-controller ran drift detection on THIS generation, else the reason.
+    A Drifted condition alone proves nothing: 108 HRs still carry one from the reverted
+    2026-09-26 attempt (observedGeneration far behind metadata.generation)."""
+    d = cond(h, "Drifted")
+    if not d: return "has no Drifted condition (detection never ran)"
+    if d.get("observedGeneration") != h["metadata"]["generation"]:
+        return f"Drifted condition is stale (observedGeneration {d.get('observedGeneration')} != generation {h['metadata']['generation']}: detection has not run on this spec)"
+    return None
 def settled(require_warn):
     subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=REPO, check=True)
     head = sh("git", "rev-parse", "origin/main").strip()
@@ -833,10 +979,11 @@ def settled(require_warn):
         if not r or r["status"] != "True": why.append(f"hr {n} Ready={r and r['status']}")
         if require_warn:
             if (h["spec"].get("driftDetection") or {}).get("mode") != "warn": why.append(f"hr {n} mode!=warn")
-            if not cond(h, "Drifted"): why.append(f"hr {n} has no Drifted condition (detection never ran)")
+            w = detection_ran(h)
+            if w: why.append(f"hr {n} {w}")
     return head, hrs, why
 def revs():
-    return {f"{r['namespace']}/{r['name']}": int(r["revision"]) for r in json.loads(sh("helm", "list", "-A", "-a", "-o", "json"))}
+    return {f"{r['namespace']}/{r['name']}": int(r["revision"]) for r in json.loads(sh("helm", "list", "-A", "-o", "json"))}
 def main(argv, settled=settled):
   mode, name = argv[1], argv[2]
   flags = set(argv[3:]); path = f"{D}/rev-{name}.json"
@@ -1239,8 +1386,9 @@ ls -l /private/tmp/claude-501/helm-drift-detection/
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
+export PATH=/Users/mu/.local/share/mise/installs/aqua-fluxcd-flux2/2.9.6:$PATH; flux version --client   # flux: v2.9.6
 D=/private/tmp/claude-501/helm-drift-detection
-# 3a. Render gate with the 2026-09-26 child patch shape (strategic merge). ~10 s.
+# 3a. Render gate with the 2026-09-26 child patch shape (strategic merge). ~30 s.  (re-proven 2026-12-12)
 .venv/bin/python3 $D/render-gate.py --patch smp; echo "rc=$?"
 # MUST print RENDER-GATE FAIL, rc=1, naming exactly databases/influxdb, default/homepage,
 # network/adguard-home with "/spec/values/... (missing in CAND)" rows (11 paths; measured
@@ -1254,7 +1402,8 @@ git show fbc220f7:kubernetes/flux/cluster/ks.yaml > $D/ks-fbc220f7.yaml
 git show HEAD:kubernetes/flux/cluster/ks.yaml > $D/ks-before.yaml
 .venv/bin/python3 $D/parent-gate.py $D/ks-before.yaml $D/ks-fbc220f7.yaml > $D/pg-fbc.txt; echo "rc=$?"; tail -2 $D/pg-fbc.txt
 # MUST print "patched=0 fails=<child count>" + PARENT-GATE FAIL (every child's patch is the SMP
-# mapping, not the JSON6902 op). Measured 2026-09-28: fails=139, rc=1.
+# mapping, not the JSON6902 op). Measured 2026-09-28: fails=139, rc=1; 2026-12-12:
+# "objects=235 child_kustomizations=160 patched=0 fails=160", rc=1.
 # 3c. Values gate against a doctored snapshot (one null leaf deleted):
 .venv/bin/python3 $D/values-gate.py snapshot DEMO
 .venv/bin/python3 -c "
@@ -1262,26 +1411,51 @@ import json; f='$D/values-DEMO.json'; d=json.load(open(f))
 del d['databases/influxdb']['values']['backup']['resources']['requests']; json.dump(d, open(f,'w'))"
 .venv/bin/python3 $D/values-gate.py compare DEMO; echo "rc=$?"
 # MUST print "FAIL databases/influxdb: /spec/values/backup/resources/requests (added)" +
-# VALUES-GATE FAIL, rc=1 (measured 2026-09-28). If influxdb's null moved, pick any path from
+# VALUES-GATE FAIL, rc=1 (measured 2026-09-28 and 2026-12-12). If influxdb's null moved, pick any path from
 # `.venv/bin/python3 $D/values-gate.py snapshot X` output's null leaves instead.
+# 3d. (added 2026-12-12) rev-gate assertion-1 check against TODAY's stale conditions —
+#     the pre-P1 cluster IS the known-bad case (detection has not run on any current spec):
+python3 $D/rev-gate.py snapshot DEMO; echo "rc=$?"        # SNAPSHOT DEMO: 127 releases ..., rc 0 (else NOT-SETTLED rc 2: wait, re-run)
+python3 $D/rev-gate.py compare DEMO --require-warn > $D/rg-demo.txt; echo "rc=$?"; head -1 $D/rg-demo.txt
+grep -c 'detection' $D/rg-demo.txt                        # > 0 (12 of the first 25 printed reasons on 2026-12-12)
+# MUST: rc=2 "NOT-SETTLED: 254 reason(s)" = 127 mode!=warn + 127 detection-not-run (stale OR
+# missing Drifted condition). The pre-rewrite script printed "NOT-SETTLED: 146 reason(s)"
+# here (127 + only the 19 HRs with NO condition) — 108 HRs passed assertion 1 on a
+# 2026-09-26 leftover. 254 is the number that proves the check can fail; a count of
+# 146 means the old rev-gate.py is in $D (re-run step 2). Measured 2026-12-12 via detection_ran() over all HRs:
+# new check fails 127/127 (108 stale + 19 none), old check 19/127; a copy of
+# kube-prometheus-stack with its Drifted observedGeneration set to metadata.generation -> None (pass).
+# 3e. (added 2026-12-12) rev-gate revision check against a doctored baseline:
+python3 -c "
+import json; f='$D/rev-DEMO.json'; d=json.load(open(f)); d['revs']['network/adguard-home'] -= 1; json.dump(d, open(f, 'w'))"
+python3 $D/rev-gate.py compare DEMO; echo "rc=$?"
+# MUST: "UNEXPLAINED network/adguard-home rev N-1->N ... REV-GATE FAIL: 127 releases, 0 explained
+# change(s), 1 unexplained", rc=1 (measured 2026-12-12, N=28). Undoctored the same compare
+# printed "REV-GATE PASS: 127 releases, 0 explained change(s), 0 unexplained", rc 0.
 ```
 
 4. **SSA gate** — `python3 /private/tmp/claude-501/helm-drift-detection/ssa-gate-check.py; echo "rc=$?"`
-   MUST print `SSA-GATE PASS` (rc 0: script exit 0, releases == HelmRelease
-   count, 0 FAIL rows). The two DIFF rows (GpuDevicePlugin, Prometheus) are
-   expected. Anything else: STOP.
+   (~3 min) MUST print `SSA-GATE PASS` (rc 0: script exit 0, releases == HelmRelease
+   count, 0 FAIL rows) — rc 1 or any FAIL/MISSING row: STOP. Expected DIFF rows
+   are exactly the six of §2.1 (GpuDevicePlugin allowIDs/denyIDs/monitoringMode/
+   tolerations, NpuDevicePlugin tolerations, Prometheus paused; measured
+   2026-12-12: `HelmReleases=127 ['releases: 127'] FAIL=0 DIFF=6 MISSING=0`).
+   Compare with `grep '^DIFF' $D/hr-ssa-gate.tsv | cut -f2,3,5 | sort`. A DIFF
+   row outside those six is NOT a stop by itself (warn only reports it): record
+   it in F-d1809123 with its object and path, then continue.
 5. **Baselines, immediately before the edit:**
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
 python3 /private/tmp/claude-501/helm-drift-detection/rev-gate.py snapshot B; echo "rc=$?"      # rc 0; re-run on 2 (never proceed on 2)
-.venv/bin/python3 /private/tmp/claude-501/helm-drift-detection/values-gate.py snapshot B      # "126 HelmReleases, 18 null leaves" on 2026-09-28
+.venv/bin/python3 /private/tmp/claude-501/helm-drift-detection/values-gate.py snapshot B      # "127 HelmReleases, 18 null leaves" on 2026-12-12 (126/18 on 2026-09-28)
 ```
 
 6. **Edit + prove (pre-commit; nothing is pushed if either gate fails):**
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
+export PATH=/Users/mu/.local/share/mise/installs/aqua-fluxcd-flux2/2.9.6:$PATH; flux version --client   # flux: v2.9.6
 D=/private/tmp/claude-501/helm-drift-detection
 git status --porcelain kubernetes/flux/cluster/ks.yaml                 # empty
 git show HEAD:kubernetes/flux/cluster/ks.yaml > $D/ks-before.yaml
@@ -1289,9 +1463,9 @@ git show HEAD:kubernetes/flux/cluster/ks.yaml > $D/ks-before.yaml
 git diff --stat -- kubernetes/flux/cluster/ks.yaml                    # 1 file changed, 31 insertions(+)
 git diff -- kubernetes/flux/cluster/ks.yaml | grep -c '^-[^-]'        # 0 (pure append)
 .venv/bin/python3 $D/parent-gate.py $D/ks-before.yaml kubernetes/flux/cluster/ks.yaml; echo "rc=$?"
-# MUST: "child_kustomizations=N patched=N fails=0" (N=139 on 2026-09-28) + PARENT-GATE PASS, rc 0
+# MUST: "child_kustomizations=N patched=N fails=0" (N=160 on 2026-12-12) + PARENT-GATE PASS, rc 0
 .venv/bin/python3 $D/render-gate.py --patch json6902; echo "rc=$?"
-# MUST: "rendered_helmreleases=H live_helmreleases=H non_pass=0" (H=126 on 2026-09-28) + RENDER-GATE PASS, rc 0
+# MUST: "rendered_helmreleases=H live_helmreleases=H non_pass=0" (H=127 on 2026-12-12) + RENDER-GATE PASS, rc 0
 # Either FAILS: git checkout -- kubernetes/flux/cluster/ks.yaml, STOP, read the paths printed.
 # (2026-09-28 review: 2 of 5 unpatched runs false-failed on ConfigMap cluster-settings, which
 #  grows on every apply; the scripts now exclude it. Re-verified PASS 3/3 json6902, FAIL 3/3 smp.)
@@ -1334,11 +1508,13 @@ flux reconcile kustomization flux-system --with-source   # the flux-upgrade.md-s
 cd /Users/mu/code/cberg-home-nextgen
 python3 /private/tmp/claude-501/helm-drift-detection/rev-gate.py compare B --require-warn; echo "rc=$?"
 # rc 2 while propagating (re-run). rc 0 = every HelmRelease has mode: warn,
-# observedGeneration == generation, Ready=True, a Drifted condition, and NO unexplained
+# observedGeneration == generation, Ready=True, a Drifted condition WHOSE observedGeneration
+# == metadata.generation (detection ran on the new spec — a 2026-09-26 leftover no longer
+# counts, §1.2), and NO unexplained
 # revision change (the P1 commit touches no app path, so ANY upgrade is UNEXPLAINED —
 # exactly how it caught the 2026-09-26 run). rc 1 = STOP -> §5 P1 revert NOW.
 .venv/bin/python3 /private/tmp/claude-501/helm-drift-detection/values-gate.py compare B; echo "rc=$?"
-# rc 0 "VALUES-GATE PASS: 126 HelmReleases, 0 difference(s) outside spec.driftDetection".
+# rc 0 "VALUES-GATE PASS: 127 HelmReleases, 0 difference(s) outside spec.driftDetection".
 # On 2026-09-26 this would have printed 11 "(removed)" rows on 3 HelmReleases.
 # rc 1 = STOP -> §5 P1 revert NOW (a values change IS a Helm upgrade within seconds) —
 # UNLESS every FAIL row names a HelmRelease that the rev-gate line above printed as
@@ -1347,7 +1523,13 @@ python3 /private/tmp/claude-501/helm-drift-detection/rev-gate.py compare B --req
 # PASS. Never pass --expect for a release rev-gate did not EXPLAIN.
 ```
 
-   Then §4.1 assertions 1 and 3.
+   rc 2 that persists beyond ~45 min (one 30-min HR interval + the 3-hop
+   propagation of §1.3): read the reasons — `generation lag` / `Ready=` on a few
+   HRs during an etcd stall is propagation (re-check the helm-controller
+   restartCount noted in step 1; a restart re-queues every HR, re-run), a
+   `detection has not run` reason on HRs that ARE Ready with the new generation
+   is the condition-stamping assumption failing: STOP and revert (§5) — the
+   inventory would be unreadable. Then §4.1 assertions 1 and 3.
 9. **If step 8 fails**, the revert is §5 "P1 revert"; after it, re-run both
    step-8 commands: values-gate PASS again, and every UNEXPLAINED release in
    rev-gate reverted to the pre-P1 values (a second upgrade, as on 2026-09-26 —
@@ -1412,7 +1594,10 @@ three HelmReleases lost values.
 
 The **`Drifted` condition is the durable inventory** — it persists on the
 HelmRelease as long as the drift exists and is refreshed every reconcile
-(interval 30m on 118 of 124 HRs). Events expire after the apiserver's 1h TTL
+(interval 30m on 121 of 127 HRs; 2 x 25m, 2 x 5m, 1 x 15m, 1 x 60m — 2026-12-12).
+Read it only together with its `observedGeneration` (§1.2: stale 2026-09-26
+conditions exist; after P1 every HR has a new generation, so a condition from
+before P1 is visibly stale). Events expire after the apiserver's 1h TTL
 and are only useful for the *timing* of a drift. Snapshot at least once per
 nightly window and once per sweep:
 
@@ -1424,7 +1609,8 @@ for h in json.load(sys.stdin)['items']:
     for c in h['status'].get('conditions',[]):
         if c['type']=='Drifted' and c['status']=='True':
             print(h['metadata']['namespace']+'/'+h['metadata']['name'], '|', c['message'].replace('\n',' ')[:400])"
-# day 1 expected: exactly kube-system/intel-device-plugin-gpu and monitoring/kube-prometheus-stack (§1.2)
+# day 1 expected (2026-12-12 measurement, §1.2): exactly kube-system/intel-device-plugin-gpu,
+# kube-system/intel-device-plugin-npu and monitoring/kube-prometheus-stack
 
 # Events in the last hour (timing + which objects, reason DriftDetected)
 kubectl get events -A --field-selector reason=DriftDetected -o custom-columns=TS:.lastTimestamp,NS:.metadata.namespace,HR:.involvedObject.name,MSG:.message --sort-by=.lastTimestamp
@@ -1441,7 +1627,7 @@ Also watch the cost of looking: helm-controller now dry-run-applies every
 object of every release each interval.
 
 ```bash
-kubectl top pod -n flux-system -l app=helm-controller     # pre-P1 2026-09-14: 8m CPU / 100Mi against limits 1 CPU / 1Gi
+kubectl top pod -n flux-system -l app=helm-controller     # pre-P1: 8m/100Mi (2026-09-14), 11m/83Mi (2026-12-12); limits 1 CPU / 1Gi
 ```
 
 #### 3.1.4 Exporting the per-object diff — read exactly what the controller reads
@@ -1478,6 +1664,16 @@ those two maps for add/replace only. Everything else is what the `Drifted`
 condition is talking about.
 
 ### 3.2 Phase 2 — ignore rules from the inventory + retire the known day-1 diffs (attended)
+
+> **NOT re-validated by the 2026-12-12 rewrite (P1-only scope).** §3.2.0 below
+> still retires only the 2026-09-14 pair (GpuDevicePlugin `monitoringMode`,
+> Prometheus `paused`). On 2026-12-12 the GpuDevicePlugin hand re-apply would
+> ALSO write `allowIDs: ""`, `denyIDs: ""`, `tolerations: []` (effect on the
+> operator's DaemonSet not established), and `NpuDevicePlugin/intel-npu-plugin`
+> `tolerations: []` is a third object §3.2.0 does not mention. P2 cannot run
+> before P1 + 7 days anyway; it needs a planner pass against the soak
+> inventory, and a reviewer pass, before its window. Same for §2.3 / §3.3 / §4.2
+> / §4.3 counts (written for 126 HRs).
 
 #### 3.2.0 Retire the two guaranteed diffs on our terms, while still in `warn`
 
@@ -1720,20 +1916,37 @@ for d in yaml.safe_load_all(sys.stdin):
 ```bash
 # CONTENTS ASSERTION 0 (premise all-helmreleases-ready, RE-CHECKED AFTER PROPAGATION): every
 # HelmRelease reconciled its new generation successfully — the dry-run diff step did not
-# reject any stored manifest. Exactly one line, "126 True" (or the premise range).
+# reject any stored manifest. Exactly one line, "127 True" (or the premise range).
 kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | sort | uniq -c
-python3 runbooks/plan-premises.py helm-drift-detection            # all 10 PASS, again, AFTER P1
+python3 runbooks/plan-premises.py helm-drift-detection            # all 11 PASS, again, AFTER P1
 
 # Shape: the field landed everywhere
-kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.spec.driftDetection.mode}{"\n"}{end}' | sort | uniq -c   # "126 warn" (no blank line)
+kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.spec.driftDetection.mode}{"\n"}{end}' | sort | uniq -c   # "127 warn" (no blank line; today: "127 <blank>")
 kubectl get kustomization -n monitoring grafana -o jsonpath='{.spec.patches[0].patch}' | grep -c 'op: add'        # 1 (the SMP shape of 2026-09-26 prints 0)
 
-# CONTENTS ASSERTION 1: detection actually RAN on every release — a `Drifted` condition
-# (True OR False) exists on all of them. Measured by the count of HRs carrying the
-# condition, compared to the HR count. A release with no condition was never compared.
-kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Drifted")].reason}{"\n"}{end}' | sort | uniq -c
-# expect: only DriftDetected / NoDriftDetected lines, summing to 126, no empty line;
-#         DriftDetected == 2 on day 1 (§1.2), and §3.1.3 names exactly those two HRs.
+# CONTENTS ASSERTION 1 (rewritten 2026-12-12): detection actually RAN on every release ON
+# ITS CURRENT SPEC — a `Drifted` condition (True OR False) whose observedGeneration equals
+# metadata.generation. Presence alone is NOT the test: 108 HRs carry a 2026-09-26 leftover
+# (§1.2), and the old `.reason | uniq -c` form read them as "ran".
+kubectl get helmrelease -A -o json | python3 -c "
+import sys, json, collections
+c = collections.Counter(); drifted = []
+for h in json.load(sys.stdin)['items']:
+    n = h['metadata']['namespace'] + '/' + h['metadata']['name']
+    d = next((x for x in h['status'].get('conditions', []) if x['type'] == 'Drifted'), None)
+    if not d: c['NO-CONDITION'] += 1
+    elif d.get('observedGeneration') != h['metadata']['generation']: c['STALE'] += 1
+    else:
+        c[d['reason']] += 1
+        if d['status'] == 'True': drifted.append(n)
+print(dict(c)); print('drifted:', sorted(drifted))"
+# expect: ONLY the keys DriftDetected / NoDriftDetected, summing to 127 — any NO-CONDITION or
+#         STALE key = detection has not run on that HR's new spec (wait one interval, then FAIL).
+#         Day 1 (§1.2): DriftDetected == 3, drifted: ['kube-system/intel-device-plugin-gpu',
+#         'kube-system/intel-device-plugin-npu', 'monitoring/kube-prometheus-stack'].
+#         A different set: §3.1.3 / F-d1809123 before anything else (not a P1 revert by itself).
+# Fail-ability (measured 2026-12-12, the pre-P1 cluster): prints {'STALE': 108, 'NO-CONDITION': 19}
+#         in some order, drifted: [] — i.e. FAILS today, as it must.
 
 # CONTENTS ASSERTION 2: no Helm upgrade was triggered by the spec change — every
 # release revision is identical to the §2.0 baseline (a rolled-out cluster with
@@ -1747,14 +1960,14 @@ python3 /private/tmp/claude-501/helm-drift-detection/rev-gate.py compare B --req
 # main run -> EXPLAINED by their commits. Also asserts assertion 0 (Ready=True on all) with
 # observedGeneration == generation, so a stale Ready cannot pass it.
 
-# CONTENTS ASSERTION 2b (added 2026-09-28): no HelmRelease spec changed except driftDetection —
+# CONTENTS ASSERTION 2b (added 2026-09-28; 127 HRs / 18 null leaves on 2026-12-12): no HelmRelease spec changed except driftDetection —
 # the direct measurement of the 2026-09-26 failure (null leaves removed from spec.values):
 .venv/bin/python3 /private/tmp/claude-501/helm-drift-detection/values-gate.py compare B; echo "rc=$?"   # rc=0 VALUES-GATE PASS
 # Shown able to fail in §3.0.0 step 3c; on 2026-09-26 it would have printed 11 "(removed)" rows.
 
 # CONTENTS ASSERTION 3 (positive control, warn does not correct): scale a stateless,
 # PVC-less, helm-managed Deployment UP by one and wait one reconcile.
-kubectl scale deploy/docs-site -n monitoring --replicas=2         # docs-site: replicas: 1 rendered, RollingUpdate, no PVC
+kubectl scale deploy/docs-site -n monitoring --replicas=2         # docs-site: replicas: 1 rendered, RollingUpdate, no PVC, HR interval 30m (re-checked 2026-12-12)
 flux reconcile helmrelease docs-site -n monitoring
 kubectl get helmrelease docs-site -n monitoring -o jsonpath='{.status.conditions[?(@.type=="Drifted")].message}'; echo
 kubectl get deploy docs-site -n monitoring -o jsonpath='{.spec.replicas}'; echo    # MUST still be 2
@@ -1811,8 +2024,8 @@ git push
 flux reconcile kustomization flux-system --with-source
 # Confirm the cluster is back:
 kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.spec.driftDetection.mode}{"\n"}{end}' | sort | uniq -c
-#   after P1 revert: one blank line x126 (field gone)   after P2 revert: "126 warn", no ignore
-#   after P3 revert: "126 warn"
+#   after P1 revert: one blank line x127 (field gone)   after P2 revert: "127 warn", no ignore
+#   after P3 revert: "127 warn"
 kubectl get kustomization -n flux-system cluster-apps -o jsonpath='{.spec.patches[*].target.labelSelector}'   # P1 revert: only the substitution selector
 ```
 
@@ -1943,8 +2156,10 @@ variable.
 
 The P1 safety argument rests on how kustomize applies a JSON6902 vs a
 strategic-merge patch, measured with flux CLI v2.9.0 against
-kustomize-controller v1.9.4. `flux-fleet-0.60.0` (operator/instance bump) and
-any distribution change can move that; both are now in `conflicts_with`, and
+kustomize-controller v1.9.4 and re-measured 2026-12-12 with CLI v2.9.6 against
+v1.9.6. A `flux-fleet-*` plan (operator/instance bump; 0.63.x/0.64.x drafts
+open on 2026-12-12) or any distribution change can move that; they are in
+`conflicts_with` (here or in their own frontmatter), and
 the premises `flux-distribution-is-2.9` / `kustomize-controller-is-v1.9` (+ the step-1 CLI check) refuse a stale
 proof. `flux-reconciler-impersonation` edits the same file with
 `yq -i` — a full re-serialisation of `ks.yaml`; if it lands between P1 and
@@ -1954,6 +2169,33 @@ reformatted block scalar, a changed op list does not). If it lands BEFORE P1
 refuses ("file changed since review") — fail-closed, but P1 then needs its
 anchor re-derived and re-reviewed. Preferred order: P1 first (a weekday run
 before 2026-10-03).
+
+### 6.8 Same-week context at the 2026-12-12 rewrite
+
+- **etcd is stalling** (alert `EtcdLeaseRenewalErrorsHigh` firing on
+  2026-12-12; `etcdHighCommitDurations` pending; leader-elected controllers
+  restart several times a day — helm-controller: 1 restart in 7 days, 10
+  since 2026-10-25). Effect on P1: a helm-controller restart or a failed
+  status write during propagation shows up as `rev-gate.py` rc 2
+  (NOT-SETTLED: generation lag / Ready not True) — re-run, never read as
+  pass; §3.0.0 step 8 says when rc 2 stops being propagation. P1 itself adds
+  no etcd WRITE load: the per-interval comparison is a server-side dry-run
+  (nothing persisted); the only writes are one spec update per Kustomization
+  and HelmRelease (160 + 127, once) and the new `Drifted` condition in each
+  HR status (status is patched every reconcile anyway). If the window starts
+  while the cluster is in an active apiserver/etcd outage (Flux objects not
+  Ready per §2.0), §2.0 already stops it.
+- **`flux-oci-chart-sources`** (vetted, slotted sun-attended:2026-12-13 at
+  this writing; the operator asked on 2026-12-12 to push it to the following
+  weekend). It conflicts with this plan in `conflicts_with`, so the scheduler
+  will not put both in one slot. If it lands BEFORE P1 (e.g. Sunday
+  2026-12-13), every P1 gate is run live on the window day and covers it
+  (SSA gate, render/parent gates, snapshots); if it is moved onto
+  2026-12-19/20, it must not share the P1 slot, and P1 stays the last
+  HelmRelease change of its day (§3.0.0).
+- **`redis-fleet-8.12.1`** is executing as a NOW run on 2026-12-12 and is in
+  `conflicts_with` (HR upgrades). It finishes a week before this slot; its
+  revisions are inside rev-gate snapshot B, not a P1 attribution problem.
 
 ### 6.6 What Phase 3 changes for everyone, permanently
 
@@ -1998,15 +2240,20 @@ soaks into a daily nightly cadence (`maintenance-windows.yaml` soak rule).
    stream name was not verified from this seat. The `Drifted` condition
    snapshot in §3.1.3 does not depend on it.
 4. **`finding_refs`** — populated on day 1 of the soak with the inventory
-   finding id (§3.1.3); the frontmatter field is left empty on purpose until
-   that record exists.
+   finding id (§3.1.3), appended next to F-d1809123 (the 2026-12-12 abort
+   finding this rewrite answers; close it with `finding close F-d1809123` once
+   P1 has run green — agent-authored rows never auto-close).
 5. **Why the live Prometheus CR lacks `paused`** was not traced to a
    specific revision (helm-controller's managedFields do not own it; the
    field has been identical across revisions since at least rev 38). The
    mechanism (3-way merge never re-sends an unchanged field) is sufficient
    for the plan; the history is not.
 7. **CLI-vs-controller kustomize equivalence is inferred, not proven for
-   JSON6902.** The local `flux build` reproduced the controller's SMP null
+   JSON6902.** (2026-12-12 update: the gates now run with CLI v2.9.6, whose
+   go.mod pins kustomize/api + kyaml v0.21.1 and fluxcd/pkg/kustomize v1.35.7 —
+   identical to the live kustomize-controller v1.9.6. The repo-default CLI
+   v2.10.1 (v0.21.2 / v1.44.0) reproduced the same SMP rows too, but is no
+   longer what the gates rely on.) The local `flux build` reproduced the controller's SMP null
    drop exactly (§1.5), which is strong evidence the two share the relevant
    kustomize code; that the controller also keeps the nulls under JSON6902 is
    observed only after the push. Supporting evidence (plan review 2026-09-28):

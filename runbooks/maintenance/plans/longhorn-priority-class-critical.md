@@ -1,0 +1,1055 @@
+---
+plan_id: longhorn-priority-class-critical
+component: longhorn
+pr: null                              # operator decision 2026-12-12, no Renovate PR
+kind: infra
+current: "priority-class longhorn-critical (1000000000) on every Longhorn pod; 5 instance-managers (3 x v1.12.2 + 2 x v1.12.1)"
+target: "priority-class system-node-critical (2000001000) on instance-managers, CSI, engine-image, share-manager and longhorn-manager; 3 instance-managers (v1.12.2)"
+update_type: n/a                      # a setting change, no version moves (chart stays 1.12.2)
+risk: high                            # FULL STORAGE DOWNTIME: all 80 attached Longhorn volumes (live 2026-12-12) must
+                                      # detach, i.e. 78 workloads in 14 namespaces go to 0 -- LAN DNS (adguard-home),
+                                      # SSO (authentik-pg), Home Assistant + Zigbee, Prometheus/Alertmanager (the
+                                      # window's own instrument), every database. Data path is never cut while
+                                      # attached (Longhorn refuses to apply until all are detached, §1.3), so the risk
+                                      # is reattach/restart failures, not data loss.
+est_duration_min: 160                 # pre-checks 20 + suspend/scale-down 25 + detach wait 10 + push/apply/IM gates 15
+                                      # + tiered scale-up 45 (ES + wazuh-indexer recovery dominate) + verification 30
+                                      # (voice-link gate waits 6.5 min) + Flux resume 15. sun-attended budget: 200.
+needs_reboot: false                   # no node reboot. The Sunday slot is chosen for its 200-min budget and the operator's
+                                      # presence, not for allow_reboot.
+restarts: [home-assistant]            # the scale-down/up restarts the HA pod -> voice-link step (§4.9, §5.4)
+post_apply_gates: [ha-voice-link]
+autonomy_override: human-gated        # full storage outage, household-visible (DNS, HA, SSO); explicit GO per window
+touches:
+  namespaces: [storage, ai, backup, databases, download, home-automation, kube-system, media, monitoring,
+               my-software-development, my-software-production, my-software-showcase, network, office, security]
+  resources:
+    - helmrelease/longhorn                       # values: defaultSettings.priorityClass + longhornManager.priorityClass (top level)
+    - configmap/longhorn-default-setting         # re-rendered: priority-class "system-node-critical"
+    - setting/priority-class                     # written by longhorn-manager FROM the ConfigMap, not by git (§1.4)
+    - daemonset/longhorn-manager                 # pod template priorityClassName -> rolls (chart-owned)
+    - daemonset/longhorn-csi-plugin              # updated by the setting controller
+    - "daemonset/engine-image-ei-493e04e7, engine-image-ei-5830480e"   # updated by the setting controller
+    - "deployment/csi-attacher, csi-provisioner, csi-resizer, csi-snapshotter"   # updated by the setting controller
+    - "instancemanager/* (5 live -> 3: the two v1.12.1 IMs 9e95d755 (nuc14-02) and 2da7895c (nuc14-03) are retired)"
+    - "pod/share-manager-nextcloud-config, share-manager-oc8-sessions"
+    - "volume/* (82 live: 80 attached -> detached -> attached; 2 stay detached)"
+    - "78 workloads scaled 0 and back, 4 CronJobs suspended and restored (inventory §3.2, helper §7)"
+    - "72 Flux objects suspended and resumed (60 HelmReleases + 12 Kustomizations incl. ks monitoring/elasticsearch)"
+    - "elasticsearch/elasticsearch (ns monitoring): annotation eck.k8s.elastic.co/managed=false, removed after"
+    - "prometheus/kube-prometheus-stack, alertmanager/kube-prometheus-stack (ns monitoring): spec.paused true, restored after"
+    - deployment/home-assistant
+    - statefulset/wyoming-ov                     # voice: scaled 0/1 only, by the window executor (GO must name it, §6)
+  shared:
+    - storage/longhorn                # every stateful app rides it; the whole point of the change
+    - longhorn
+    - storage
+    - monitoring                      # Prometheus + Alertmanager are DOWN for ~45 min of the window
+    - dns                             # adguard-home = LAN DNS 192.168.55.5 is down ~20 min (gateway is the secondary)
+    - authentik                       # authentik-pg down -> SSO logins fail during the outage
+    - flux                            # 72 Flux objects suspended; the longhorn HR reconcile is the change itself
+    - home-assistant                  # HA, Zigbee, Matter, mosquitto down -> automations stop
+    - etcd                            # 160 attach/detach + 160 scale writes on a control plane with lease stalls (§2.3)
+depends_on: []
+conflicts_with:
+  # Read from every open plan's frontmatter 2026-12-12 (rule 4). exclusive: true below already keeps any other
+  # plan out of the slot; these are listed so the reason survives and --validate can see them.
+  - longhorn-1.13.0                   # same component, one-way chart upgrade + engine drain; must not share attribution
+  - flux-oci-chart-sources            # Stage 6 moves the longhorn HelmRepository source and rolls longhorn-manager
+  - kube-prometheus-stack-94.5.0      # restarts Prometheus/Alertmanager = this plan's §2/§4 instrument (rule 4)
+  - helm-drift-detection              # changes how helm-controller treats the kubectl scale of HR workloads (§6)
+  - talos-linux-1.14.6                # node roll restarts instance-managers + rebuilds replicas
+  - etcd-timeouts-5000-500            # both read etcd health; never the same slot
+  - otbr-0.4.0                        # scales otbr 0 -> 1 = attaches otbr-data, a baseline-detached volume
+  - otbr-0.5.0                        # same pod/volume
+  - otbr-thread-rcp-recovery          # same pod/volume
+exclusive: true                       # nothing else may be in flight while every volume is detached
+security_ref: null
+capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
+                                      # specs except a scheduling priority; the PriorityClass objects already exist
+                                      # (system-node-critical is built in). Behavioural side effect, stated not hidden:
+                                      # these pods can now preempt lower-priority pods when they are (re)admitted (§1.5).
+rollback_class: git-revert            # `git revert` restores the values. CAVEAT (§5): Longhorn re-applies a priority
+                                      # class only while ALL volumes are detached, so the revert takes effect for free
+                                      # before §3.8 scale-up, and afterwards only at the next full detach.
+finding_refs: []                      # no sweep finding exists for the 12-11 preemption (checked 2026-12-12:
+                                      # policy-cli finding list --grep preempt|priority|remount|dead-mount -> no rows)
+review: null
+status: draft   # 2026-12-12 final scheduler: round-2 review NEEDS-FIX (not obsolete) - 3.4 volume-count awk reads DATA ENGINE column (PASS unreachable); voice-link gate missing on 5.1/5.5, 5.4 offers HA restart as voice repair. Window stays null until fixed + re-reviewed (proposed sun-attended:2026-12-27)
+window: null                          # proposed: sun-attended:2026-12-27 (the orchestrator assigns it on vetting).
+                                      # sun-attended:2026-12-20 is held by flux-oci-chart-sources Stage 3 (risk high).
+                                      # 12-27 is between Christmas and New Year: confirm operator presence in the GO.
+                                      # HUMAN-GATED.
+premises:
+  - id: priority-setting-still-longhorn-critical
+    why: >-
+      The change is not yet applied. Live 2026-12-12: "longhorn-critical". If it prints system-node-critical
+      the work is done (or half done): stop and re-plan, do not run a full detach for nothing.
+    run: kubectl get settings.longhorn.io priority-class -n storage -o jsonpath='{.value}'
+    expect_exact: longhorn-critical
+  - id: default-setting-configmap-renders-longhorn-critical
+    why: >-
+      §1.4: the chart's longhorn-default-setting ConfigMap is the source longhorn-manager copies into the
+      Setting CR, and §3.5 changes exactly this line. Live 2026-12-12: the ConfigMap holds priority-class
+      "longhorn-critical" and disable-revision-counter only (grep -c prints 1). 0 = rendering changed under the plan.
+    run: kubectl get cm longhorn-default-setting -n storage -o jsonpath='{.data.default-setting\.yaml}' | grep -c 'priority-class. "longhorn-critical"'
+    expect_exact: "1"
+  - id: longhorn-hr-1-12-2-ready
+    why: >-
+      §1.4's render diff was taken against chart 1.12.2. If longhorn-1.13.0 ran first, re-render before running.
+      Live 2026-12-12: "1.12.2 True".
+    run: kubectl get helmrelease longhorn -n storage -o jsonpath='{.spec.chart.spec.version} {.status.conditions[?(@.type=="Ready")].status}'
+    expect_exact: 1.12.2 True
+  - id: system-node-critical-value
+    why: >-
+      The fix rests on 2000001000 >= 2e9 (kubelet IsCriticalPod) and >= the static pods' 2e9 (Preemptable
+      compares with ">"). Live 2026-12-12: 2000001000.
+    run: kubectl get priorityclass system-node-critical -o jsonpath='{.value}'
+    expect_exact: "2000001000"
+  - id: static-pods-are-cluster-critical
+    why: >-
+      The preemptors on 12-11 were control-plane static pods. They run at 2000000000 (system-cluster-critical),
+      so Preemptable(static, IM@2000001000) is false on both branches (§1.2). A value above 2000001000 would
+      make the IM preemptable again. Live 2026-12-12: "2000000000 2000000000 2000000000".
+    run: kubectl get pod -n kube-system -l component=kube-apiserver -o jsonpath='{range .items[*]}{.spec.priority}{" "}{end}'
+    expect_exact: 2000000000 2000000000 2000000000
+  - id: kubelet-1-36
+    why: >-
+      The kubelet code quoted in §1.2 is v1.36.0. A different kubelet minor needs the quote re-read.
+      Live 2026-12-12: "v1.36.0 v1.36.0 v1.36.0".
+    run: kubectl get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion}{" "}{end}'
+    expect_matches: '^v1\.36\.\d+ v1\.36\.\d+ v1\.36\.\d+$'
+  - id: no-critical-pod-quota-in-storage
+    why: >-
+      A ResourceQuota scoped to critical priority classes would reject the new IM pods at admission and
+      leave every volume unattachable. Live 2026-12-12: 0 quotas in storage, and the apiserver
+      AdmissionConfiguration has no limitedResources (§2.4); a server dry-run admitted a system-node-critical
+      pod in storage.
+    run: kubectl get resourcequota -n storage -o name | wc -l
+    expect_matches: '^0$'
+  - id: volume-states-baseline
+    why: >-
+      Every volume is attached/healthy or (the 2 baseline: otbr-data, immich-pg-data) detached/unknown.
+      A degraded/faulted volume adds a token and fails: do not start a full detach on a degraded volume.
+      Live 2026-12-12: "attached/healthy detached/unknown".
+    run: kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}/{.status.robustness}{"\n"}{end}' | sort -u | tr '\n' ' '
+    expect_matches: '^attached/healthy( detached/unknown)?$'
+  - id: detached-set-is-baseline
+    why: >-
+      Only the two known volumes are detached before the window. A new detached volume means a workload is
+      already down for another reason: find out before adding a full outage on top. Live 2026-12-12:
+      "pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d".
+    run: kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[?(@.status.state=="detached")]}{.metadata.name}{" "}{end}'
+    expect_exact: pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d
+  - id: eck-elasticsearch-exists
+    why: >-
+      §3.3 pauses ECK on this exact object before scaling its StatefulSet; a wrong name leaves ECK free to
+      scale it back up and the volume never detaches. Live 2026-12-12: "elasticsearch green".
+    run: kubectl get elasticsearch elasticsearch -n monitoring -o jsonpath='{.metadata.name} {.status.health}'
+    expect_matches: '^elasticsearch '
+  - id: hr-anchor-present-once
+    why: >-
+      §3.5's edit asserts this anchor exists exactly once in the inert block and that no top-level
+      defaultSettings key exists yet. Live 2026-12-12 (HEAD d38494923, auto-delete edit now committed;
+      re-read at HEAD 108460450, worktree file identical to HEAD): 1.
+    run: git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml | grep -c '^        priorityClass. longhorn-critical$'
+    expect_exact: "1"
+sops_refs:
+  - docs/sops/application-update.md
+  - docs/sops/longhorn.md
+  - docs/sops/storage-safety.md
+  - docs/sops/backup.md
+  - docs/sops/longhorn-rwo-multi-attach.md
+  - docs/sops/home-assistant-updates.md
+  - docs/sops/verification-contents-not-shape.md
+generated: "2026-12-12"
+---
+
+# Longhorn priority class -> system-node-critical (full-detach window)
+
+## 1) Summary & why held
+
+**What changes.** Longhorn's system-managed pods (instance-managers, CSI
+deployments and plugin DaemonSet, engine-image DaemonSets, share-managers) and
+the longhorn-manager DaemonSet move from PriorityClass `longhorn-critical`
+(1000000000) to the built-in `system-node-critical` (2000001000). UI and
+driver-deployer stay on `longhorn-critical` (not on the data path). No version
+moves; chart stays 1.12.2.
+
+**Why (operator decision 2026-12-12, RCA verified).** On 2026-12-11 15:40:14Z a
+Talos etcd health-fail removed and re-added the control-plane static pods on
+nuc14-01. A CI runner had been scheduled into the CPU they released. To re-admit
+the static pods the kubelet preempted the lowest-priority pod that covered the
+CPU shortfall: the Longhorn instance-manager (Burstable, cpu request 1360m, no
+memory request, priority 1e9). Its 12 engines died. Longhorn restarted them
+elsewhere and reported every volume `attached/healthy`, while 10 pods ran about
+16 h on shut-down ext4 mounts (`docs/sops/longhorn.md` "Dead mount after an
+instance-manager loss"). With etcd still stalling (1,000-1,700 failed lease
+calls per 6 h on 12-11/12, alert `EtcdLeaseRenewalErrorsHigh`), it recurs.
+
+### 1.1 Why this is a held, attended, full-outage job
+
+Longhorn applies this setting ONLY while every volume is detached. Upstream
+evidence, longhorn-manager **v1.12.2** (fetched 2026-12-12):
+
+- `types/setting.go`: `SettingDefinitionPriorityClass` has
+  `Category: SettingCategoryDangerZone`. Its description (quoted):
+  *"The name of the Priority Class to set on the Longhorn components. This can
+  help prevent Longhorn components from being evicted under Node Pressure.
+  Longhorn system contains user deployed components (e.g, Longhorn manager,
+  Longhorn driver, Longhorn UI) and system managed components (e.g, instance
+  manager, engine image, CSI driver, etc.) Note that this setting only sets
+  Priority Class for system managed components. Depending on how you deployed
+  Longhorn, you need to set Priority Class for user deployed components in Helm
+  chart or deployment YAML file."* The v1.12.2 text does NOT carry the older
+  "WARNING: DO NOT CHANGE THIS SETTING WITH ATTACHED VOLUMES" line the brief
+  mentioned; the guard moved into code:
+- `controller/setting_controller.go`: `dangerSettingsRequiringAllVolumesDetached`
+  lists `SettingNamePriorityClass`. `updatePriorityClass()` collects the
+  system-managed Deployments/DaemonSets plus all instance-manager, share-manager
+  and backing-image-manager pods, then: *"if !detached { return
+  &types.ErrorInvalidState{Reason: "failed to apply priority-class setting to
+  Longhorn components when there are attached volumes. It will be eventually
+  applied"}}"*. Only then does it patch the DaemonSet/Deployment templates and
+  **delete** the IM/SM/BIM pods so they come back with the new class.
+- `datastore/longhorn.go` `AreAllVolumesDetachedState()`: *every* Volume CR must
+  be in state `detached`; one attached volume blocks it.
+
+So the change costs a full storage outage, and it can never apply by accident
+while volumes are attached (the setting would sit with `status.applied=false`).
+
+### 1.2 Why system-node-critical makes the IMs immune (kubelet v1.36.0)
+
+`pkg/kubelet/types/pod_update.go` at v1.36.0 (the live kubelet):
+
+```go
+func IsCriticalPod(pod *v1.Pod) bool { if IsStaticPod(pod) { return true } ...
+    if pod.Spec.Priority != nil && IsCriticalPodBasedOnPriority(*pod.Spec.Priority) { return true } }
+func IsCriticalPodBasedOnPriority(priority int32) bool { return priority >= scheduling.SystemCriticalPriority } // 2e9
+func Preemptable(preemptor, preemptee *v1.Pod) bool {
+    if IsCriticalPod(preemptor) && !IsCriticalPod(preemptee) { return true }
+    if (preemptor...Priority != nil) && (preemptee...Priority != nil) { return *preemptor.Priority > *preemptee.Priority }
+    return false }
+```
+
+Today the IM is at 1e9: non-critical, so the first branch makes it preemptable
+by any static pod. At 2000001000 it is critical (first branch false), and the
+static pods run at 2000000000 (premise `static-pods-are-cluster-critical`), so
+`2000000000 > 2000001000` is false: never preemptable by them. Cilium agents are
+also 2000001000 (equal, not greater).
+
+### 1.3 Two traps found while planning (both shape the steps)
+
+1. **A git `Setting` CR alone would not hold.** The pattern used for
+   `guaranteed-instance-manager-cpu` and the concurrency caps does not work for
+   this setting. The chart renders `priority-class: "longhorn-critical"` (chart
+   default, `values.yaml` line 322) into ConfigMap `longhorn-default-setting`
+   (live: that key plus `disable-revision-counter`, nothing else). longhorn-manager
+   v1.12.2 `UpdateCustomizedSettings()` (on every manager start and every
+   ConfigMap event, `controller/kubernetes_configmap_controller.go:211`) copies
+   it into the Setting CR whenever `setting.Value != value`
+   (`shouldApplyCustomizedSettingValue`). A Flux-owned Setting CR would flip back
+   to longhorn-critical at the next manager restart and then fight Flux. The
+   only durable path is the chart value **at the top level of `values:`** (the
+   `longhorn:` block is inert): `defaultSettings.priorityClass`.
+2. **The manager DaemonSet is not covered by the setting.** It is
+   "user-deployed"; its class comes from chart value
+   `longhornManager.priorityClass`, a YAML anchor to the chart default that our
+   override of `defaultSettings.priorityClass` does NOT move. Set it explicitly.
+
+Render proof (helm template of chart 1.12.2, current HR values vs edited
+values, 2026-12-12): exactly four lines change and nothing else:
+
+```
+ConfigMap longhorn-default-setting:  priority-class: "longhorn-critical" -> "system-node-critical"
+DaemonSet longhorn-manager:          priorityClassName: "longhorn-critical" -> "system-node-critical"
+Job longhorn-post-upgrade (hook):    priorityClassName  -> "system-node-critical"
+Job longhorn-uninstall (hook):       priorityClassName  -> "system-node-critical"
+```
+
+### 1.4 Side effects stated up front
+
+- **The two v1.12.1 instance-managers are retired.** `instance-manager-9e95d755…`
+  (nuc14-02: pgadmin, alertmanager, elasticsearch, prometheus-tsdb, 2 x absenty
+  production, splitfairy) and `instance-manager-2da7895c…` (nuc14-03: 15 engines
+  incl. vaultwarden-data, nextcloud-mariadb, adguard-home-config). With all
+  volumes detached they host no running instance, and
+  `controller/node_controller.go` (v1.12.2, ~line 1185) deletes a non-default
+  image IM with no running/starting instance. On re-attach every engine starts
+  in the v1.12.2 IM of its node. 5 IMs -> 3. The engine *binary* stays the
+  volume's `spec.image` (77 volumes on engine image v1.12.1;
+  `concurrent-automatic-engine-upgrade-per-node-limit` is 0). This plan does NOT
+  upgrade engines; that remains longhorn-1.13.0 Phase B.
+- **Admission and preemption.** Server dry-run on 2026-12-12 admitted a
+  `system-node-critical` pod in `storage` (no quota, apiserver
+  AdmissionConfiguration has only PodSecurity, and `storage` is PSA
+  `privileged`). A recreated IM can now preempt lower-priority pods (CI runners
+  first) when a node is short of CPU. That is intended: storage first.
+- **`auto-delete-pod-when-volume-detached-unexpectedly`.** Another change of
+  2026-12-12 flips it to `true` (`auto-delete-setting.yaml`, operator decision).
+  It acts only on an UNEXPECTED detach (an engine dying while attached, which
+  sets `remountRequestedAt`). In this plan every pod is gone BEFORE its volume
+  detaches, and the setting cannot delete IM pods while anything is attached
+  (§1.1), so no pod is auto-deleted. §2.6 records the live value; §4.6 checks
+  that no `remountRequestedAt` is newer than its pod's start.
+
+### 1.5 Why separate from longhorn-1.13.0 (not bundled)
+
+longhorn-1.13.0 is a one-way chart upgrade with a live engine drain and its own
+25-Kustomization storm. This plan is a git-revertable setting change whose cost
+is a full outage. Bundling would put a one-way upgrade and a full outage into
+one attribution and one rollback. Order: **this plan first** is better: the
+1.13.0 instance-managers then come up critical from their first start, and the
+two v1.12.1 IMs it plans around (`F-21e6a381`) are already gone. Neither needs
+the other, so `depends_on: []`. Both are `exclusive: true`. longhorn-1.13.0 is
+being edited by another session: its `conflicts_with` should name this plan
+too (reported, not edited here). Note that a chart upgrade re-renders the
+ConfigMap from the top-level `defaultSettings` this plan adds, so 1.13.0 keeps
+the value.
+
+## 2) Pre-checks (read-only; every one must PASS)
+
+Run on the Mac mini, zsh. Workdir: `W=/tmp/longhorn-priority-class-critical; mkdir -p $W`.
+
+2.0 **Premises**: `.venv/bin/python3 runbooks/plan-premises.py longhorn-priority-class-critical --require-premises`
+-> PASS, no `REFUSED`.
+
+2.1 **Operator GO recorded BEFORE anything goes down.** OpenClaw (home-operation),
+the sweep_history Postgres (`databases/postgresql`) and Alertmanager are all on
+Longhorn and are DOWN during §3.3-§3.8: write every window record / issue update
+that needs them now, and again after §3.8. The GO text must name: full storage
+outage, LAN DNS outage, `wyoming-ov` + Home Assistant restart, and that a
+reattach failure on the backup-excluded `voice-support-data` is unrecoverable (§2.2).
+
+2.2 **Backups fresh for every attached volume** (window starts 09:00 Berlin;
+the nightly backup runs 23:00Z):
+
+```bash
+kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[?(@.status.state=="attached")]}{.metadata.name}{"\n"}{end}' > $W/attached.txt
+xargs .venv/bin/python3 runbooks/longhorn-backup-age.py --max-hours 26 < $W/attached.txt > $W/backup-age.txt; echo rc=$?
+grep -vc ' FRESH ' $W/backup-age.txt   # PASS: 0, or only volumes ruled below
+```
+
+voice-support-data is excluded from backup by policy
+(`runbooks/backup-coverage-policy.yaml` `longhorn.excluded`;
+`kubernetes/apps/home-automation/voice-support/volume/volume.yaml` header:
+household audio must not leave the house). Expected `NONE`. PASS = every
+non-FRESH line names a volume in `longhorn.excluded`. Any other STALE/NONE:
+STOP. The GO acknowledges that a reattach failure on voice-support-data is
+unrecoverable (model cache re-downloads; any kept recordings are lost).
+Live 2026-12-12: 79 FRESH, 1 `NONE` (voice-support-data).
+
+2.3 **etcd quiet enough to start.** The scale-down/up is about 320 API writes plus
+160 attach/detach. Measure failed lease calls in the last 30 min. Prometheus
+is still up at this point:
+
+```bash
+kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=sum(increase(apiserver_request_total%7Bresource%3D%22leases%22%2Ccode%3D~%225..%22%7D%5B30m%5D))' | python3 -c 'import sys,json; r=json.load(sys.stdin)["data"]["result"]; v=float(r[0]["value"][1]) if r else -1; print("lease5xx_30m=%.0f" % v, "PASS" if 0 <= v <= 50 else "WAIT")'
+```
+
+PASS <= 50. Baseline 2026-12-12: 7-day median 12, 24 h max 317, at 14:30 CET
+82 (which would WAIT). An empty result prints -1 = WAIT (scrape lost, not
+"quiet"). On WAIT, re-check every 10 min for up to 30 min, then defer the plan.
+Pausing CI (the measured driver of the stalls) is the operator's call.
+
+2.4 **Admission still accepts the class in `storage`.** This is the dry-run that
+passed 2026-12-12 and persists nothing:
+
+```bash
+kubectl run pc-admission-probe -n storage --image=registry.k8s.io/pause:3.10 --restart=Never --dry-run=server \
+  --overrides='{"spec":{"priorityClassName":"system-node-critical"}}' -o jsonpath='{.spec.priority}'; echo
+# PASS: 2.000001e+09 (or 2000001000). An admission error = STOP.
+talosctl read /system/config/kubernetes/kube-apiserver/admission-control-config.yaml --nodes=192.168.55.11 | grep -c 'kind: AdmissionConfiguration'   # PASS: 1 (proves the file was read)
+talosctl read /system/config/kubernetes/kube-apiserver/admission-control-config.yaml --nodes=192.168.55.11 | grep -c limitedResources   # PASS: 0
+```
+
+The first talosctl line is the positive control for the second: a wrong path
+or an unreachable node prints 0 on both (talosctl error on stderr, `grep -c` on
+empty input), so the absence read counts only when the first prints 1.
+Live 2026-12-12: 1 and 0; a nonexistent path under the same directory printed 0.
+
+2.4b **Render proof BEFORE the outage** (the §3.5 edit on a scratch copy; nothing
+in the repo changes). Must print exactly the 4 changed lines of §1.3:
+
+```bash
+git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml > $W/hr-head.yaml
+cp $W/hr-head.yaml $W/hr-scratch.yaml
+awk '/^python3 -I - kubernetes\/apps\/storage\/longhorn\/app\/helmrelease.yaml <<.PY.$/{f=1;next} /^PY$/{f=0} f' \
+  runbooks/maintenance/plans/longhorn-priority-class-critical.md > $W/edit.py   # the §3.5 heredoc, verbatim
+python3 -I $W/edit.py $W/hr-scratch.yaml
+yq '.spec.values' $W/hr-head.yaml > $W/v-before.yaml
+yq '.spec.values' $W/hr-scratch.yaml > $W/v-after.yaml
+for x in before after; do helm template longhorn longhorn --repo https://charts.longhorn.io --version 1.12.2 -n storage -f $W/v-$x.yaml > $W/r-$x.yaml; done
+diff $W/r-before.yaml $W/r-after.yaml | grep -c '^>'   # PASS: 4
+```
+
+Live 2026-12-12 (scratch run at HEAD 108460450): `edit.py` applied cleanly
+(23 changed diff lines in the HR file: 1 replaced + 21 appended), and the render
+diff printed exactly 4 `>` lines: `priority-class: "system-node-critical"` (ConfigMap)
+and 3 x `priorityClassName: "system-node-critical"` (longhorn-manager DS,
+post-upgrade and uninstall hook Jobs). Anything other than 4 = STOP before §3.
+
+2.5 **Inventory**, the record the whole run is driven from. Write the helper
+from §7 to `$W/lh-fulldetach.py` first (read-only; it only prints commands):
+
+```bash
+python3 -I $W/lh-fulldetach.py inventory $W/inv.json
+```
+
+Live 2026-12-12 printed `workloads=78 cronjobs=4 owners=72 volumes=82
+attached=80 detached=2` plus the five tiers. PASS: every attached volume is
+mounted by a recorded workload:
+
+```bash
+python3 -c "import json; r=json.load(open('$W/inv.json')); s=set(); [s.update(x['volumes']) for x in r['rows']]; m=sorted(set(r['attached'])-s); print('UNCOVERED', m)"
+# PASS: UNCOVERED []   (an uncovered volume would keep the setting from ever applying)
+python3 -I $W/lh-fulldetach.py verify-up $W/inv.json   # PASS: MISMATCHES=0 (start from a healthy state)
+```
+
+2.6 **Record the pre-state** for §4/§5:
+
+```bash
+kubectl get settings.longhorn.io -n storage priority-class auto-delete-pod-when-volume-detached-unexpectedly -o custom-columns=N:.metadata.name,V:.value,A:.status.applied > $W/settings-pre.txt
+kubectl get pods -n storage -o custom-columns='N:.metadata.name,PC:.spec.priorityClassName,P:.spec.priority' > $W/storage-pods-pre.txt
+kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,NODE:.spec.nodeID,IMG:.spec.image,S:.status.currentState' > $W/im-pre.txt
+git rev-parse HEAD > $W/head-pre.txt
+kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database' > $W/pg-dbcount-pre.txt   # 2026-12-12: 10
+```
+
+2.7 **No other change in flight**: `flux get kustomizations -A | awk 'NR==1 || $5 != "True"'`
+and `flux get helmreleases -A | awk 'NR==1 || $5 != "True"'` print only the header;
+`exclusive: true` holds the slot.
+
+## 3) Steps
+
+Cluster mutations in §3.2-§3.4 and §3.8-§3.10 (Flux suspend/resume, kubectl
+scale, CronJob suspend, the ECK/operator pause) are the documented
+detach/reattach procedure of `docs/sops/longhorn.md` §"Detach and Reattach a
+Volume", made cluster-wide. Flux would undo a scale within its interval, so the
+owning Flux objects are suspended first. The setting change itself (§3.5) is
+GitOps only.
+
+3.1 Generate and **review** the four command lists (read-only):
+
+```bash
+for p in suspend down up resume; do python3 -I $W/lh-fulldetach.py cmds $p $W/inv.json > $W/cmds-$p.txt; done
+grep -vc '^#' $W/cmds-*.txt
+# 2026-12-12: suspend 76 / resume 76 (60 HelmReleases + 12 Kustomizations + 4 CronJobs);
+#             down 80 / up 80 (77 scales -- otbr is already 0 and skipped -- + 3 ECK/operator pause|restore lines)
+```
+
+Read every line before running it. The lists contain only `flux suspend|resume`,
+`kubectl scale`, `kubectl patch cronjob|prometheus|alertmanager` and
+`kubectl annotate elasticsearch`. No `delete`, and nothing in namespace
+`storage`.
+
+3.2 **Suspend Flux owners and the 4 CronJobs** (paperclip-backup-cleanup,
+memory-machine-sort, nextcloud-cron, elasticsearch-obs-recovery). The last one
+does not mount Longhorn, but it rolls over/deletes ES indices it judges failed,
+so it must not run while ES restarts.
+
+```bash
+zsh -x $W/cmds-suspend.txt 2>&1 | tee $W/log-suspend.txt
+flux get helmreleases -A --no-header | awk '$4=="True"' | wc -l     # PASS: 60
+flux get kustomizations -A --no-header | awk '$4=="True"' | wc -l   # PASS: 12
+kubectl get cronjob -A -o jsonpath='{range .items[?(@.spec.suspend==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'   # PASS: the 4 recorded CronJobs
+```
+
+Baseline 2026-12-12: 0 HelmReleases and 0 Kustomizations suspended, so the
+counts are exactly what §3.2 did. A count below 60/12 means a suspend failed
+and Flux would scale that workload back up mid-detach. Fix it before §3.3.
+
+3.3 **Scale down, tier 4 -> 0** (apps, then home core, monitoring, data stores,
+DNS last). Run tier by tier: split `cmds-down.txt` on the `# --- tier N down`
+markers, and after each tier wait until its pods are gone:
+
+```bash
+# split once into per-tier files (same for "up" in 3.8)
+for d in down up; do for t in 0 1 2 3 4; do
+  awk -v m="# --- tier $t $d" 'index($0,m)==1{f=1;next} /^# --- tier/{f=0} f' $W/cmds-$d.txt > $W/$d-t$t.txt
+done; done
+wc -l $W/down-t*.txt $W/up-t*.txt   # scratch run 2026-12-12: down t4 41 (incl. the "# skip otbr" line), t3 8, t2 8, t1 23, t0 1;
+                                    #                         up   t4 40, t3 8, t2 8, t1 23, t0 1
+# run one tier, then watch its pods go (DBs/ES/wazuh-indexer take up to ~2 min), then the next tier
+zsh -x $W/down-t4.txt 2>&1 | tee -a $W/log-down.txt
+# ... t3, t2, t1, t0 the same way ...
+until python3 -I $W/lh-fulldetach.py verify-down $W/inv.json | tail -1 | grep -q 'MISMATCHES=0 '; do sleep 15; done
+```
+
+Gate: `verify-down` -> `MISMATCHES=0 of 78`. Negative control, live 2026-12-12
+with everything running: `MISMATCHES=77` (otbr is already 0). If a workload
+will not terminate in 10 min: investigate (finalizer, stuck CSI unmount). Do
+NOT force-delete pods holding RWO volumes (`docs/sops/longhorn-rwo-multi-attach.md`).
+From the moment adguard-home stops, LAN clients and the Mac resolve through the
+secondary resolver 192.168.30.1 (Mac `scutil --dns`, 2026-12-12). Nodes use
+192.168.55.1/1.1.1.1 (Talos resolvers), so Flux still reaches GitHub.
+
+3.4 **Wait for all volumes detached**:
+
+```bash
+until [ "$(kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}{"\n"}{end}' | sort -u | tr '\n' ' ')" = "detached " ]; do sleep 10; done
+kubectl get volumes.longhorn.io -n storage --no-headers | awk '{print $2}' | sort | uniq -c   # PASS: 82 detached
+kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,IMG:.spec.image' --no-headers
+# EXPECT within ~2 min: only the 3 v1.12.2 IMs (00cbba92, 285aa609, dde61a7c). The v1.12.1 IMs 9e95d755 and
+# 2da7895c are deleted by the node controller (§1.4). If one lingers in state unknown, note it: its pod is
+# deleted by §3.6 anyway, and the node controller skips non-default IMs in state unknown.
+```
+
+Timeout 10 min. A volume stuck `detaching` -> `kubectl describe volumes.longhorn.io <v> -n storage`
+and its VolumeAttachment. Never force-detach a volume whose pod is still Running.
+
+3.5 **GitOps change** (only now, with everything detached, so §3.6 applies at once).
+Edit `kubernetes/apps/storage/longhorn/app/helmrelease.yaml` with the script
+below. It was dry-tested 2026-12-12 on a scratch copy of the working tree,
+including the other session's uncommitted auto-delete edit. It changes the
+inert mirror line and appends the top-level block, and it asserts both anchors
+(the first must be unique; the second must be the last lines of the file):
+
+```bash
+python3 -I - kubernetes/apps/storage/longhorn/app/helmrelease.yaml <<'PY'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); t = p.read_text()
+old1 = "        priorityClass: longhorn-critical\n"
+assert t.count(old1) == 1, "anchor 1 not unique"
+t = t.replace(old1, "        priorityClass: system-node-critical   # mirrors the top-level value below (plan longhorn-priority-class-critical)\n")
+old2 = "    networkPolicies:\n      restrictInternalTraffic: false\n"
+assert t.count(old2) == 1 and t.endswith(old2), "anchor 2 not at end of file"
+t += """    # Longhorn priority class -> system-node-critical (operator decision 2026-12-12,
+    # plan longhorn-priority-class-critical). WHY: on 2026-12-11 the kubelet's
+    # critical-pod admission preempted the nuc14-01 instance-manager (priority
+    # longhorn-critical = 1e9 < 2e9, so "non-critical" to the kubelet) and 10 pods
+    # ran ~16 h on dead ext4 mounts. A pod at >= 2e9 is critical and the kubelet
+    # never preempts it for a static pod (k8s pkg/kubelet/types Preemptable()).
+    # TOP LEVEL on purpose (the `longhorn:` block above is INERT). Two keys:
+    #  - defaultSettings.priorityClass renders priority-class into the
+    #    longhorn-default-setting ConfigMap, which longhorn-manager syncs INTO the
+    #    `priority-class` Setting CR (datastore UpdateCustomizedSettings). A
+    #    git Setting CR alone would be overwritten from that ConfigMap
+    #    ("longhorn-critical", chart default) on the next manager start.
+    #    Longhorn applies it to IMs, CSI, engine-image and share-manager pods
+    #    ONLY while every volume is detached (setting_controller
+    #    updatePriorityClass) -- never change it outside a full-detach window.
+    #  - longhornManager.priorityClass: the manager DaemonSet is user-deployed and
+    #    is not covered by the setting. UI and driver-deployer stay longhorn-critical.
+    defaultSettings:
+      priorityClass: system-node-critical
+    longhornManager:
+      priorityClass: system-node-critical
+"""
+p.write_text(t)
+PY
+git diff --stat kubernetes/apps/storage/longhorn/app/helmrelease.yaml   # 1 file, 22 insertions(+), 1 deletion(-)
+```
+
+Diff (scratch run 2026-12-12): `-        priorityClass: longhorn-critical` /
+`+        priorityClass: system-node-critical   # mirrors ...` plus 21 appended
+lines after `restrictInternalTraffic: false`. The render proof ran in §2.4b
+against a scratch copy, before the outage. Here only confirm the real edit equals
+the scratch one: `diff $W/hr-scratch.yaml kubernetes/apps/storage/longhorn/app/helmrelease.yaml && echo SAME`
+must print `SAME` (HEAD unchanged since §2.4b; if not, re-run §2.4b first).
+
+Commit (shared worktree rule) and push:
+
+```bash
+git commit --only kubernetes/apps/storage/longhorn/app/helmrelease.yaml -m "feat(longhorn): priority class system-node-critical for system pods (plan longhorn-priority-class-critical)
+
+Kubelet critical-pod admission preempted the nuc14-01 instance-manager on
+2026-12-11 (priority 1e9 = non-critical). Applied in a full-detach window.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git log -1 --format=%s     # must be the subject above (EDITMSG race); amend before push if not
+git show --stat HEAD       # exactly helmrelease.yaml
+git push
+git rev-parse HEAD > $W/head-change.txt
+```
+
+If the webhook has not moved `storage/longhorn` to the new revision within 5 min,
+run `flux reconcile kustomization longhorn -n storage --with-source`. That is
+allowed here because the outage clock is running.
+
+3.6 **Gate: the change applied.** Each line must print what is shown. A failing gate stops the plan and goes to §5.1:
+
+```bash
+kubectl get helmrelease longhorn -n storage -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.history[0].status}'; echo   # True deployed
+kubectl get cm longhorn-default-setting -n storage -o jsonpath='{.data.default-setting\.yaml}' | grep -c 'priority-class: "system-node-critical"'   # 1
+kubectl get settings.longhorn.io priority-class -n storage -o jsonpath='{.value} {.status.applied}'; echo   # system-node-critical true
+```
+
+If the Setting shows `system-node-critical false` for more than 3 min with all
+82 volumes detached, read `kubectl logs -n storage -l app=longhorn-manager --since=10m | grep -i priority`.
+Most likely a volume re-attached (check §3.4 again). Do not edit the Setting by hand.
+
+3.7 **Gate: pods recreated with 2000001000** (contents of the change):
+
+```bash
+kubectl rollout status ds/longhorn-manager -n storage --timeout=5m
+until [ "$(kubectl get pods -n storage -l longhorn.io/component=instance-manager -o jsonpath='{range .items[*]}{.spec.priority}{" "}{.status.phase}{"\n"}{end}' | sort -u | tr '\n' ' ')" = "2000001000 Running " ]; do sleep 10; done
+kubectl get pods -n storage -o custom-columns='N:.metadata.name,PC:.spec.priorityClassName,P:.spec.priority,S:.status.phase' | tee $W/storage-pods-post.txt
+```
+
+PASS, all of:
+- 3 instance-manager pods (one per node), `system-node-critical 2000001000 Running`;
+  `kubectl get instancemanagers.longhorn.io -n storage --no-headers | wc -l` = 3, all v1.12.2, `running`.
+- `longhorn-manager-*` (3), `longhorn-csi-plugin-*` (3), `csi-attacher|provisioner|resizer|snapshotter-*` (12),
+  `engine-image-ei-*` (6): `2000001000`.
+- `longhorn-ui-*`, `longhorn-driver-deployer-*`: still `1000000000` (deliberate).
+- Negative control: `$W/storage-pods-pre.txt` (and the live listing of
+  2026-12-12) shows `1000000000` on every one of these pods, so the gate fails
+  while the change has not applied.
+
+3.8 **Scale up, tier 0 -> 4, gate between tiers.** Run `zsh -x $W/up-t0.txt`,
+then `up-t1` through `up-t4` (split in §3.3), one tier at a time. After each tier:
+
+```bash
+# per tier: every volume of that tier attached + healthy, its workloads Ready
+kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.metadata.name} {.status.state}/{.status.robustness}{"\n"}{end}' | grep -v -e 'attached/healthy' -e 'detached/unknown'   # tier done when only not-yet-started tiers' volumes remain detached
+python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES falls tier by tier; 0 after tier 4
+```
+
+- Tier 0 (adguard-home): then `dig @192.168.55.5 github.com +short | head -1`
+  must print an IP before tier 1 starts.
+- Tier 1 (22 data stores incl. ECK Elasticsearch and wazuh-indexer): the ECK
+  annotation removal line runs inside `up-t1.txt` straight after the ES scale
+  line (harmless: ECK resumes managing a StatefulSet already at its recorded
+  replicas). After the tier, wait for
+  `kubectl get elasticsearch elasticsearch -n monitoring -o jsonpath='{.status.health}'`
+  = `green` (yellow is acceptable for 10 min while shards recover). Give
+  the Postgres/MariaDB pods Ready before tier 2.
+- Tier 2 (monitoring + wazuh-manager): Prometheus/Alertmanager come back, so
+  the window instrument is live again from here.
+- Tier 3 (home core, ends with home-assistant): note `MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
+  when the home-assistant scale line runs (input to §4.9).
+- Tier 4 (the rest, incl. voice-support, wyoming-ov, music-assistant, trmnl-ha after HA).
+
+The ES annotation and the Prometheus/Alertmanager `paused` restores are emitted
+by the helper right after their scale lines. Prometheus had no `paused` field
+before, so the JSON-patch `remove` restores it exactly. Alertmanager is set back
+to `false`, its live value on 2026-12-12.
+
+3.9 **Resume Flux and the CronJobs** (restores each CronJob's recorded `suspend`):
+
+```bash
+zsh -x $W/cmds-resume.txt 2>&1 | tee $W/log-resume.txt
+flux get kustomizations -A | awk 'NR==1 || $5 != "True"'; flux get helmreleases -A | awk 'NR==1 || $5 != "True"'   # header only, within 15 min
+```
+
+3.10 Re-run `python3 -I $W/lh-fulldetach.py verify-up $W/inv.json` after the
+resume. A Flux re-apply must not have moved anything: `MISMATCHES=0`.
+
+## 4) Verification
+
+4.1 **CONTENTS ASSERTION: every instance-manager runs at 2000001000**, measured by
+`kubectl get pods -n storage -l longhorn.io/component=instance-manager -o jsonpath='{range .items[*]}{.spec.nodeName} {.spec.priorityClassName} {.spec.priority}{"\n"}{end}'`
+-> exactly 3 lines, one per node, each `system-node-critical 2000001000`.
+Compared to the pre-state, 5 lines at `longhorn-critical 1000000000` (live
+2026-12-12, `$W/storage-pods-pre.txt`), which fails this gate.
+
+4.2 **CONTENTS ASSERTION: the setting is durable**, i.e. it survives a
+manager restart (the §1.3 trap). Measure `kubectl get settings.longhorn.io priority-class -n storage -o jsonpath='{.value} {.status.applied}'`
+-> `system-node-critical true`, re-read 10 min after §3.7, i.e. after the
+longhorn-manager roll of §3.7 had already re-run `UpdateCustomizedSettings`. A
+Setting fed only from git would have flipped back to `longhorn-critical` at
+that roll.
+
+4.3 **CONTENTS ASSERTION: real write/read round-trip through a re-attached RWO volume** (mealie-data, mounted at `/app/data`, ext4 rw on 2026-12-12):
+
+```bash
+kubectl exec deploy/mealie -n office -c main -- sh -c 'f=/app/data/.lhpc-probe; date +%s > $f && sync && cat $f && rm $f && grep " /app/data " /proc/mounts | cut -d" " -f4'
+# PASS: an epoch line, then mount options starting "rw," with no "shutdown". A dead mount prints
+# "Input/output error" or "Read-only file system" (the 12-11 failure) and fails.
+```
+
+4.4 **All volumes back**: `kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}/{.status.robustness}{"\n"}{end}' | sort | uniq -c`
+-> `80 attached/healthy`, `2 detached/unknown` (the baseline otbr-data +
+immich-pg-data). Anything else = the volume named by
+`kubectl get volumes.longhorn.io -n storage | grep -v -e 'attached.*healthy' -e 'pvc-34a7dcaa' -e 'pvc-da17b5c6'`
+is the incident: §5.2.
+
+4.5 **All workloads back**: `python3 -I $W/lh-fulldetach.py verify-up $W/inv.json` -> `MISMATCHES=0 of 78`
+(negative control: `verify-down` on the running cluster printed 77, §3.3).
+
+4.6 **No dead mount** (SOP recipe, `docs/sops/longhorn.md`): no volume's
+`remountRequestedAt` is newer than its pod's start:
+
+```bash
+kubectl -n storage get volumes.longhorn.io -o json | python3 -c "
+import sys,json,subprocess
+bad=0
+for v in json.load(sys.stdin)['items']:
+    s=v['status']; r=s.get('remountRequestedAt')
+    for w in (s.get('kubernetesStatus',{}).get('workloadsStatus') or []):
+        if not r or not w.get('podName'): continue
+        ns=s['kubernetesStatus']['namespace']
+        st=subprocess.run(['kubectl','get','pod',w['podName'],'-n',ns,'-o','jsonpath={.status.startTime}'],capture_output=True,text=True).stdout
+        if st and r > st: bad+=1; print('DEAD?', v['metadata']['name'], w['podName'], r, st)
+print('DEAD_MOUNT_SUSPECTS=%d' % bad)"
+# PASS: DEAD_MOUNT_SUSPECTS=0
+```
+
+Negative control (demonstrated): the identical query run live 2026-12-12 printed
+`DEAD_MOUNT_SUSPECTS=2`: volume `oc8-sessions`, pods `oc8-backend` and
+`oc8-worker` (started 2026-11-03, `remountRequestedAt` 2026-12-11T15:41:05Z),
+so the gate can fail. `oc8-sessions` is RWX (share-manager); RWX volumes are
+false positives for this query because they recover by themselves
+(`docs/sops/longhorn.md` "Dead mount after an instance-manager loss"). After
+the window both pods are recreated, so 0 is expected. A suspect on an RWO volume
+after the window is a real dead mount: SOP fix (scale 0, wait detached, scale back).
+
+4.7 **App-level spot checks** (contents, not shape):
+- DNS: `dig @192.168.55.5 github.com +short | head -1` prints an IP.
+- SSO: a real login through Authentik to one app (Grafana) succeeds.
+- Postgres: `kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database'` -> equal to
+  `$W/pg-dbcount-pre.txt` (10 on 2026-12-12). An empty or freshly initialised data dir prints a smaller number.
+- Elasticsearch: `kubectl get elasticsearch elasticsearch -n monitoring -o jsonpath='{.status.health}'` -> `green`.
+- Zigbee: zigbee2mqtt logs show `Zigbee: started` / MQTT connected after the restart
+  (`kubectl logs deploy/zigbee2mqtt -n home-automation --since-time=$(kubectl get pod -n home-automation -l app.kubernetes.io/name=zigbee2mqtt -o jsonpath='{.items[0].status.startTime}') | grep -i -e 'started' -e 'connected'`;
+  reads from the pod's own start, since tier 3 can be more than 30 min before §4.7. The
+  startTime itself must be later than the §3.3 scale-down, proving the pod was recreated; live
+  2026-12-12 the selector resolves to one pod, startTime 2026-12-03T02:35:46Z, which fails that).
+
+4.8 **Instruments** (Prometheus is back from tier 2):
+
+CONTROL: metric kube_pod_info — `count by (priority_class) (kube_pod_info{namespace="storage"})` must show
+`system-node-critical` >= 27 (3 IM + 3 manager + 3 csi-plugin + 12 csi + 6 engine-image) and `longhorn-critical`
+only for UI/driver-deployer/jobs. On 2026-12-12 the same query printed `longhorn-critical 45` and no
+system-node-critical row, so it fails before the change.
+
+CONTROL: metric talos_kernel_kmsg_lines_total — pipeline liveness, read 15 min after tier 4:
+`sum by (net_peer_ip) (count_over_time(talos_kernel_kmsg_lines_total[15m]))` must return a row > 0 for each of
+192.168.55.11/.12/.13 (scale-up mounts ext4 on every node, which logs kernel lines). Read with the §2.3
+`kubectl get --raw` service-proxy form. Live 2026-12-12: 27 / 2 / 14. A dead pipeline returns no row for the
+node. NOTE: `increase()` is the WRONG reader here: the count connector reports a value of 1 per node that never
+increments (node-hardware-alerts.yaml, TalosKmsgNodeSilent removal note); live 2026-12-12
+`increase(...[15m])` read 0 / 0 / 5.4 on three nodes that were all shipping.
+
+CONTROL: alertname TalosKmsgPipelineDown — not firing (rule loaded, health ok, inactive on 2026-12-12).
+
+CONTROL: alertname TalosKmsgSenderStalled — not firing (rule loaded, health ok, inactive on 2026-12-12).
+
+CONTROL: alertname NodeKernelFilesystemIOError — not firing 15 min after tier 4. BACKSTOP only: its input
+`talos_kernel_storage_errors_total` exists only after a first error (no series live 2026-12-12), so "not
+firing" means something only together with the three kmsg-liveness controls above. §4.6 and §4.3 are the gates.
+
+CONTROL: metric longhorn_volume_robustness — 30 min after tier 4,
+`sum(longhorn_volume_robustness{state="healthy"})` = 80 and
+`sum(longhorn_volume_robustness{state=~"degraded|faulted"})` = 0. Read with the same `kubectl get --raw`
+service-proxy form used in §2.3. Negative control: during §3.4 (all detached) the healthy sum reads 0; live
+2026-12-12 it reads 80 (count_values: 82 series at 1, 246 at 0; label is `state`, there is no `robustness`
+label). A replica rebuild after reattach may run; degraded still > 0 at 30 min = investigate replicas.
+(The repo alerts LonghornVolumeDegraded/LonghornVolumeFaulted match `robustness=` and are inert; not used.)
+
+INFORMATIONAL: alertname LonghornInstanceManagerDown — not a gate. Its expr
+(`longhorn_instance_manager_cpu_usage_millicpu == 0`) cannot fire for a crashed IM, because a dead IM drops its
+series instead of reporting 0. §4.1 is the IM gate.
+
+CONTROL: alertname EtcdLeaseRenewalErrorsHigh — read, not gated: if it fires during the window, note it in the
+execution record (§2.3 is the start gate).
+
+4.9 **HA voice-link gate** (mandatory, `docs/sops/home-assistant-updates.md` Step 9; the HA pod restarted in §3.3/§3.8):
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before "$MERGED_AT" --record /tmp/longhorn-priority-class-critical-voice.json
+```
+
+Exit 0 = pass. **Exit 1 => §5.4** (notify-only: no HA restart, no revert; the operator decides).
+Exit 2 => notified, NO rollback on an unknown. Record the gate's last line
+(`HA-VOICE-LINK: ...`) in the execution record. Never restart HA core as a
+repair.
+
+## 5) Rollback
+
+5.1 **Change did not apply or applied wrongly, still in the outage (before §3.8).** Cheapest point, everything is still detached:
+
+```bash
+git revert --no-edit $(cat $W/head-change.txt) && git log -1 --format=%s && git show --stat HEAD && git push
+```
+
+Longhorn re-applies `longhorn-critical` immediately because all volumes are
+still detached. Confirm with the §3.6/§3.7 gates inverted: Setting
+`longhorn-critical true`, IM pods `1000000000`, manager DS rolled back. Then
+continue with §3.8 (scale-up) and §3.9 unchanged. The outage ends either way.
+
+5.2 **A volume will not attach/health after scale-up.** This is not a reason to
+revert the priority class (it does not touch the data path). Treat it as a
+Longhorn volume incident: `kubectl describe volumes.longhorn.io <v> -n storage`,
+its replicas (`kubectl get replicas.longhorn.io -n storage -l longhornvolume=<v>`)
+and engine. If the volume's data is unusable, restore it from the backup
+verified in §2.2 with `runbooks/longhorn-bulk-restore.py --only '<v>'` (see
+`docs/sops/longhorn.md` "Total-loss Longhorn restore"). Its safety rules apply:
+restore under a scratch prefix first and compare before you repoint anything.
+voice-support-data has no backup by policy (`runbooks/backup-coverage-policy.yaml`
+`longhorn.excluded`, §2.2), so a loss there is unrecoverable: the model cache
+re-downloads, kept recordings are lost. The GO acknowledged this.
+
+5.3 **The change applied but must be undone after scale-up** (e.g. the new
+critical IMs preempt workloads in a way the operator does not accept). `git revert`
+(as 5.1) puts the values back, and the Setting goes to `longhorn-critical` with
+`applied=false`. The pods keep 2000001000 until the NEXT full detach. To finish
+the rollback, re-run §3.1-§3.4 and §3.8-§3.9 of this plan in a later attended
+window (the revert commit replaces §3.5). Do not hand-edit pod priorities.
+Recreating a pod does not help: Longhorn rebuilds IM pods from the Setting
+value, which sticks to the last APPLIED class until a full detach.
+
+5.4 **Voice-link gate exit 1** (§4.9), notify-only. Exit 1 after the gate's
+own button repairs (max 2 presses per device) => NO HA restart and NO revert:
+the priority change is not the cause, and an HA restart recreates the race
+(`docs/sops/home-assistant-updates.md` Step 9: "Never restart HA core as the
+repair"). The gate has already notified (`--notify`); record the
+`HA-VOICE-LINK: ...` line in the execution record; the operator decides.
+
+Only if the operator explicitly orders an HA pod restart: run it, set
+`REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)` when it is done, then:
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$REVERTED_AT" --record /tmp/longhorn-priority-class-critical-voice-rb.json
+```
+
+Never a second rollback. Record the gate's last line `HA-VOICE-LINK: ...`.
+
+5.5 **Aborting mid-scale-down** (e.g. etcd storm, a pod that will not stop).
+Run the `up` list for the tiers already taken down, in tier order 0 -> 4 with
+the same gates, then `cmds-resume.txt`. Nothing in git changed yet, so nothing
+to revert. Confirm with §4.4/§4.5.
+
+## 6) Interference notes
+
+- **Exclusive, full outage.** Every Longhorn-backed service is down from
+  §3.3 to §3.8 (about 60-75 min). That includes LAN DNS (adguard-home; clients
+  fall back to their secondary resolver if DHCP hands one out, the Mac does:
+  192.168.30.1), SSO (authentik-pg), Home Assistant/Zigbee/Matter/MQTT,
+  Vaultwarden web, Nextcloud, OpenClaw/home-operation, the sweep_history
+  Postgres, Prometheus/Alertmanager (no alerting at all during the outage) and
+  Elasticsearch/Wazuh (no logs). The operator accepted interruption
+  (SD-11 spirit). The GO must still name it, because it is household-visible
+  for over an hour.
+- **wyoming-ov and voice.** This plan scales `home-automation/wyoming-ov`
+  (STS, volume `data-wyoming-ov-0`) and `voice-support` like any other
+  workload, because Longhorn cannot apply the setting while their volumes are
+  attached. These belong to the voice/Home scope. The window executor does it
+  only with the GO naming it. The Echo Shows are not touched.
+- **`helm-drift-detection` (sat-attended 2026-12-19).** If it lands with drift
+  correction enabled before this window, helm-controller would undo `kubectl scale`
+  on HR-managed workloads. Suspending the HRs (§3.2) prevents that either way,
+  but re-read that plan's final mode before the window. Hence `conflicts_with`.
+- **`flux-oci-chart-sources`** moves the longhorn HelmRepository source (Stage 6)
+  and rolls longhorn-manager. If Stage 6 lands first, §1.3's render proof must be
+  re-run against the new source (same chart version, so it is expected to be identical).
+- **`longhorn-1.13.0`**: recommended AFTER this plan (§1.5). It should list this
+  plan in its `conflicts_with` (another session owns that file).
+- **`kube-prometheus-stack-94.5.0`**: §2.3/§4.8 read Prometheus, and §3.3
+  pauses its CRs, so never the same night.
+- **Auto-update Step 0** runs first in every window. Here it must not merge a
+  Longhorn, kube-prometheus-stack, ECK or Flux bump into this slot, and any
+  Step-0 auto-revert must complete BEFORE §3.2 starts. If Step 0 touched any
+  workload in the inventory, re-run §2.5 (`inventory`) so the recorded replica
+  counts are current.
+- **CI runners**: the measured driver of the etcd stalls (memory note
+  2026-12-12: ~80% of CI writes are git). §2.3 gates the start on lease errors.
+  Pausing CI for the window is the cheapest way to pass it.
+- **Old engine image stays.** 77 volumes keep engine image v1.12.1
+  (`ei-493e04e7`, refCount 308). A full detach would be the cheapest moment for
+  an OFFLINE engine upgrade, but it is deliberately NOT in scope (separate risk,
+  belongs to longhorn-1.13.0 Phase B).
+- **Backups during the window**: the nightly backup is 23:00Z, trim/snapshot
+  cleanup 22:00/22:30Z. Nothing Longhorn-scheduled runs at 09:00-12:20 Berlin,
+  and `allow-recurring-job-while-volume-detached=false` keeps recurring jobs
+  from attaching a detached volume.
+- **Probe CronJobs that will fail during the outage** (they do not mount
+  Longhorn, so they are not suspended): openclaw-probe, phonon-tts-canary,
+  icloud-sync-probe, authentik-db-probe, stt-probe, mealie-shopping-sync,
+  sweep-heartbeat (12:17 Berlin, near the window end). Expect red runs and
+  alerts once Alertmanager returns. Do not treat them as regressions unless
+  they persist 30 min after §3.9.
+
+## 7) Appendix: `lh-fulldetach.py` (read-only helper; write it to `$W/lh-fulldetach.py`)
+
+Dry-tested live 2026-12-12: `inventory` -> 78 workloads / 4 CronJobs / 72
+owners / 82 volumes; `verify-up` -> `MISMATCHES=0 of 78`; `verify-down` on the
+running cluster -> 77 (negative control). It never mutates: it prints commands
+and reads state.
+
+```python
+#!/usr/bin/env python3
+"""Full-detach helper for plan longhorn-priority-class-critical.
+
+READ-ONLY. It never mutates the cluster: `inventory` reads live state and writes a
+JSON record; `cmds <phase>` PRINTS the kubectl/flux commands for that phase from
+the record, in tier order, for the executor to review and then run.
+
+  lh-fulldetach.py inventory OUT.json
+  lh-fulldetach.py cmds suspend|down|up|resume OUT.json
+  lh-fulldetach.py verify-up|verify-down OUT.json
+
+Tiers (scale-UP order; scale-DOWN runs them in reverse):
+  0 dns        adguard-home (LAN DNS 192.168.55.5): last down, first up
+  1 data       databases, brokers, search/index stores
+  2 monitoring Prometheus/Alertmanager/Grafana/Kuma/edot + wazuh-manager
+  3 home-core  zigbee2mqtt, matter, esphome, iobroker, node-red, n8n, frigate, home-assistant
+  4 rest       everything else (voice-support, wyoming-ov, music-assistant ... after HA)
+"""
+import json, subprocess, sys
+
+T_DNS = {("network", "adguard-home")}
+T_DATA = {
+    ("databases", "postgresql"), ("databases", "mariadb"), ("databases", "redis"),
+    ("databases", "influxdb-influxdb2"), ("databases", "memgraph"), ("databases", "superset-pg18"),
+    ("kube-system", "authentik-pg"), ("office", "affine-pg"), ("office", "mealie-pg"),
+    ("office", "paperless-db"), ("office", "sure-pg"), ("office", "penpot-db"),
+    ("office", "nextcloud-mariadb"), ("media", "immich-postgres"),
+    ("home-automation", "teslamate-postgres"), ("home-automation", "traccar-postgres"),
+    ("home-automation", "mosquitto"), ("ai", "paperclip-postgresql"),
+    ("download", "tube-archivist-redis"), ("download", "tube-archivist-elasticsearch"),
+    ("monitoring", "elasticsearch-es-default"), ("security", "wazuh-indexer"),
+}
+T_MON = {
+    ("monitoring", "prometheus-kube-prometheus-stack"), ("monitoring", "alertmanager-kube-prometheus-stack"),
+    ("monitoring", "grafana"), ("monitoring", "uptime-kuma"), ("monitoring", "edot-collector"),
+    ("security", "wazuh-manager-master"),
+}
+T_HOME = {(("home-automation", n)) for n in (
+    "zigbee2mqtt", "matter-server", "esphome", "iobroker", "node-red", "n8n", "frigate", "home-assistant")}
+# Operator-managed StatefulSets: the operator would undo a direct scale.
+SPECIAL = {
+    ("monitoring", "elasticsearch-es-default"): (
+        ["kubectl annotate elasticsearch elasticsearch -n monitoring eck.k8s.elastic.co/managed=false --overwrite"],
+        ["kubectl annotate elasticsearch elasticsearch -n monitoring eck.k8s.elastic.co/managed-"]),
+    ("monitoring", "prometheus-kube-prometheus-stack"): (
+        ["kubectl patch prometheus kube-prometheus-stack -n monitoring --type merge -p '{\"spec\":{\"paused\":true}}'"],
+        ["kubectl patch prometheus kube-prometheus-stack -n monitoring --type json -p '[{\"op\":\"remove\",\"path\":\"/spec/paused\"}]'"]),
+    ("monitoring", "alertmanager-kube-prometheus-stack"): (
+        ["kubectl patch alertmanager kube-prometheus-stack -n monitoring --type merge -p '{\"spec\":{\"paused\":true}}'"],
+        ["kubectl patch alertmanager kube-prometheus-stack -n monitoring --type merge -p '{\"spec\":{\"paused\":false}}'"]),
+}
+# Not Longhorn-mounting, but acts on ES while it is down: suspend with the rest.
+EXTRA_CRONJOBS = [("monitoring", "elasticsearch-obs-recovery")]
+EXTRA_OWNERS = ["ks:monitoring/elasticsearch"]
+
+
+def k(*a):
+    return json.loads(subprocess.check_output(["kubectl", *a, "-o", "json"]))
+
+
+def tier(ns, name):
+    key = (ns, name)
+    return 0 if key in T_DNS else 1 if key in T_DATA else 2 if key in T_MON else 3 if key in T_HOME else 4
+
+
+def inventory(out):
+    vols = k("get", "volumes.longhorn.io", "-n", "storage")["items"]
+    pvc2vol = {}
+    for v in vols:
+        ks = v["status"].get("kubernetesStatus", {})
+        if ks.get("pvcName"):
+            pvc2vol[(ks["namespace"], ks["pvcName"])] = v["metadata"]["name"]
+    rows = []
+    for kind in ("deployments", "statefulsets", "cronjobs"):
+        for o in k("get", kind, "-A")["items"]:
+            ns, name = o["metadata"]["namespace"], o["metadata"]["name"]
+            if kind == "cronjobs":
+                spec = o["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+                state = bool(o["spec"].get("suspend", False))
+            else:
+                spec = o["spec"]["template"]["spec"]
+                state = o["spec"].get("replicas")
+            claims = [x["persistentVolumeClaim"]["claimName"] for x in (spec.get("volumes") or []) if "persistentVolumeClaim" in x]
+            if kind == "statefulsets":
+                for t in o["spec"].get("volumeClaimTemplates") or []:
+                    for i in range(o["spec"].get("replicas") or 0):
+                        claims.append("%s-%s-%d" % (t["metadata"]["name"], name, i))
+            lh = sorted({pvc2vol[(ns, c)] for c in claims if (ns, c) in pvc2vol})
+            extra = kind == "cronjobs" and (ns, name) in EXTRA_CRONJOBS
+            if not lh and not extra:
+                continue
+            lab = o["metadata"].get("labels", {})
+            if lab.get("helm.toolkit.fluxcd.io/name"):
+                owner = "hr:%s/%s" % (lab["helm.toolkit.fluxcd.io/namespace"], lab["helm.toolkit.fluxcd.io/name"])
+            elif lab.get("kustomize.toolkit.fluxcd.io/name"):
+                owner = "ks:%s/%s" % (lab["kustomize.toolkit.fluxcd.io/namespace"], lab["kustomize.toolkit.fluxcd.io/name"])
+            else:
+                owner = "operator"
+            rows.append(dict(kind=kind[:-1], ns=ns, name=name, state=state, owner=owner,
+                             tier=tier(ns, name), volumes=lh))
+    rec = dict(rows=rows, volumes_total=len(vols),
+               attached=sorted(v["metadata"]["name"] for v in vols if v["status"].get("state") == "attached"),
+               detached=sorted(v["metadata"]["name"] for v in vols if v["status"].get("state") == "detached"))
+    json.dump(rec, open(out, "w"), indent=1)
+    wl = [r for r in rows if r["kind"] != "cronjob"]
+    print("workloads=%d cronjobs=%d owners=%d volumes=%d attached=%d detached=%d" % (
+        len(wl), len(rows) - len(wl), len({r["owner"] for r in rows if r["owner"] != "operator"}),
+        len(vols), len(rec["attached"]), len(rec["detached"])))
+    for t in range(5):
+        print("tier%d: %s" % (t, " ".join("%s/%s" % (r["ns"], r["name"]) for r in wl if r["tier"] == t)))
+
+
+def cmds(phase, path):
+    rec = json.load(open(path))
+    rows = rec["rows"]
+    owners = sorted({r["owner"] for r in rows if r["owner"] != "operator"} | set(EXTRA_OWNERS))
+    wl = [r for r in rows if r["kind"] != "cronjob"]
+    cj = [r for r in rows if r["kind"] == "cronjob"]
+    out = []
+    if phase in ("suspend", "resume"):
+        verb = phase
+        for o in owners:
+            t, rest = o.split(":")
+            ns, name = rest.split("/")
+            out.append("flux %s %s %s -n %s" % (verb, "helmrelease" if t == "hr" else "kustomization", name, ns))
+        if phase == "suspend":
+            for r in cj:
+                out.append("kubectl patch cronjob %s -n %s --type merge -p '{\"spec\":{\"suspend\":true}}'" % (r["name"], r["ns"]))
+        else:
+            for r in cj:
+                out.append("kubectl patch cronjob %s -n %s --type merge -p '{\"spec\":{\"suspend\":%s}}'" % (
+                    r["name"], r["ns"], "true" if r["state"] else "false"))
+    elif phase == "down":
+        for t in (4, 3, 2, 1, 0):
+            out.append("# --- tier %d down" % t)
+            for r in sorted((r for r in wl if r["tier"] == t), key=lambda r: (r["ns"], r["name"])):
+                if not r["state"]:
+                    out.append("# skip %s/%s (replicas already %s)" % (r["ns"], r["name"], r["state"]))
+                    continue
+                out += SPECIAL.get((r["ns"], r["name"]), ([], []))[0]
+                out.append("kubectl scale %s %s -n %s --replicas=0" % (r["kind"], r["name"], r["ns"]))
+    elif phase == "up":
+        for t in (0, 1, 2, 3, 4):
+            out.append("# --- tier %d up (gate before the next tier: section 3.8)" % t)
+            for r in sorted((r for r in wl if r["tier"] == t), key=lambda r: (r["ns"], r["name"])):
+                if not r["state"]:
+                    continue
+                out.append("kubectl scale %s %s -n %s --replicas=%d" % (r["kind"], r["name"], r["ns"], r["state"]))
+                out += SPECIAL.get((r["ns"], r["name"]), ([], []))[1]
+    else:
+        sys.exit("unknown phase " + phase)
+    print("\n".join(out))
+
+
+def verify(path, want_zero):
+    """Read-only: every recorded workload at its target replica count, READY.
+    want_zero=True checks the scaled-down state instead (0 pods left)."""
+    rec = json.load(open(path))
+    bad = 0
+    for r in rec["rows"]:
+        if r["kind"] == "cronjob":
+            continue
+        o = k("get", r["kind"], r["name"], "-n", r["ns"])
+        spec, ready = o["spec"].get("replicas"), o["status"].get("readyReplicas") or 0
+        cur = o["status"].get("replicas") or 0
+        want = 0 if want_zero else (r["state"] or 0)
+        ok = (cur == 0) if want_zero else (spec == want and ready == want)
+        if not ok:
+            bad += 1
+            print("MISMATCH %s/%s/%s spec=%s pods=%s ready=%s want=%s" % (r["kind"], r["ns"], r["name"], spec, cur, ready, want))
+    print("MISMATCHES=%d of %d workloads" % (bad, len([r for r in rec["rows"] if r["kind"] != "cronjob"])))
+    return bad
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] in ("verify-up", "verify-down"):
+        sys.exit(1 if verify(sys.argv[2], sys.argv[1] == "verify-down") else 0)
+    if len(sys.argv) == 3 and sys.argv[1] == "inventory":
+        inventory(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "cmds":
+        cmds(sys.argv[2], sys.argv[3])
+    else:
+        sys.exit(__doc__)
+```
