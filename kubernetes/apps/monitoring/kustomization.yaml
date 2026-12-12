@@ -10,6 +10,7 @@ resources:
   - ./kube-prometheus-stack/ks.yaml
   - ./unpoller/ks.yaml
   - ./uptime-kuma/ks.yaml
+  - ./autokuma/ks.yaml
   - ./eck-operator/ks.yaml
   - ./elasticsearch/ks.yaml
   - ./kibana/ks.yaml
