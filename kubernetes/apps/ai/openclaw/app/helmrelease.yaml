@@ -1812,10 +1812,16 @@ spec:
                       // Tool Search is on (mergeForcedEmbeddedAttemptToolsAllow), and the only
                       // switch is the global tools.toolSearch. Household therefore reaches its
                       // family-mcp tools via dispatch_action with the exact ids in its AGENTS.md.
-                      tools: { allow: ['web_search', 'web_fetch', 'tool_search', 'tool_describe', 'session_status'],
+                      // sessions_send (operator requirement 2026-12-12): household HANDS OVER
+                      // anything outside its voice scope to the full Juno of whoever asked
+                      // (default main). Send-only, and only to main / juno-andrea: no exec,
+                      // no sessions_history/list, so it still cannot read anyone's sessions.
+                      tools: { allow: ['web_search', 'web_fetch', 'tool_search', 'tool_describe', 'session_status',
+                                       'sessions_send'],
                                deny: ['exec', 'process', 'read', 'write', 'edit', 'apply_patch', 'browser',
-                                      'sessions_spawn', 'sessions_send', 'sessions_history', 'sessions_list',
+                                      'sessions_spawn', 'sessions_history', 'sessions_list',
                                       'splitfairy__*'],
+                               agentToAgent: { send: ['main', 'juno-andrea'] },
                                fs: { workspaceOnly: true } },
                       subagents: { allowAgents: [] } },
                   ];
@@ -1880,8 +1886,21 @@ spec:
                   // (@openclaw/ai resolveAnthropicEphemeralCacheControl). A cache read
                   // refreshes the TTL; voice-warmup's keep-warm covers idle gaps.
                   const famLongCache = new Set(['voice-mathias', 'voice-andrea', 'household']);
+                  // VOICE SKILLS ONLY (operator GO 2026-12-12). The voice twins saw all 83
+                  // skills (catalog = most of the ~12.8k-token prompt suffix that is
+                  // re-written on EVERY turn). Keep list = what 21 days of voice turns
+                  // actually used plus the hand-over: ha, gcal/nextcloud-calendar,
+                  // shoplist, mealie/mealplan, music, weather, voice-handoff. Everything
+                  // else (mail, paperless, sure, health, browser, coding...) is handed
+                  // over to main / juno-andrea via voice-handoff. Set here, not in the
+                  // managed spec: the spec merge does not copy `skills` onto existing
+                  // agents. household keeps `skills: []` (it has no exec to run any).
+                  const famVoiceSkills = ['home-assistant', 'gcal', 'nextcloud-calendar', 'shoplist',
+                    'mealie', 'mealplan', 'music', 'weather', 'voice-handoff'];
                   cfg.agents.list.forEach((a) => {
                     if (!a || !a.id) return;
+                    if (a.id === 'voice-mathias' || a.id === 'voice-andrea') a.skills = famVoiceSkills.slice();
+                    if (a.id === 'household') a.skills = [];
                     if (famLongCache.has(a.id)) a.params = Object.assign({}, a.params, { cacheRetention: 'long' });
                     if (famHbOff.has(a.id)) a.heartbeat = { every: '0m' };
                     else {
