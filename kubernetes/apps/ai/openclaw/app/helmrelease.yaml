@@ -68,7 +68,7 @@ spec:
               # openclaw 2026.11.1 engines: node >=24.16.0 <25 || >=26.1.0. Node 24 LTS line
               # (NOT 26: the earlier managed-codex failure was on 26). Digest-pinned
               # because upstream rebuilds 24.x-bookworm tags in place (2026-11-07).
-              tag: 24.23.0-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+              tag: 24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
             command:
               - bash
               - -lc
@@ -1149,7 +1149,7 @@ spec:
               # openclaw 2026.11.1 engines: node >=24.16.0 <25 || >=26.1.0. Node 24 LTS line
               # (NOT 26: the earlier managed-codex failure was on 26). Digest-pinned
               # because upstream rebuilds 24.x-bookworm tags in place (2026-11-07).
-              tag: 24.23.0-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+              tag: 24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
               pullPolicy: IfNotPresent
 
             command:
@@ -3017,7 +3017,7 @@ spec:
           family-mcp:
             image:
               repository: node
-              tag: 24.23.0-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+              tag: 24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
               pullPolicy: IfNotPresent
             command:
               - python3
