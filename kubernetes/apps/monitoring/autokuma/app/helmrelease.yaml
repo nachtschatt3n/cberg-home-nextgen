@@ -1,0 +1,116 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: autokuma
+  namespace: monitoring
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    # AutoKuma (github.com/BigBoot/AutoKuma) syncs the monitor files in
+    # ../monitors/ (ConfigMap autokuma-monitors) into Uptime Kuma over Kuma's
+    # Socket.IO API, logged in as the Kuma admin (Secret autokuma-kuma-auth).
+    # It only touches entities it created itself (tracked in /data/autokuma.db
+    # and tagged "AutoKuma"); the ~65 hand-made monitors are left alone.
+    # No Docker socket here: the Docker source is off, the Kubernetes CRD
+    # source is off (upstream: unmaintained). SOP: docs/sops/uptime-kuma-cli.md
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        fsGroupChangePolicy: OnRootMismatch
+    controllers:
+      autokuma:
+        annotations:
+          # A rotated Kuma password (sops edit + commit) rolls the pod.
+          secret.reloader.stakater.com/reload: autokuma-kuma-auth
+        # RWO Longhorn volume + single replica: must not surge (Multi-Attach).
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/bigboot/autokuma
+              # 2.0.0 is the latest stable and targets Uptime Kuma 2.x (we run
+              # 2.5.x). Keep in step with "cargo:kuma-cli" in .mise.toml.
+              tag: 2.0.0@sha256:8acbd3ad3ec8cb6c066aa0ee541154921283ec78159015937128541921c47974
+            env:
+              AUTOKUMA__KUMA__URL: http://uptime-kuma.monitoring.svc.cluster.local:3001
+              AUTOKUMA__DOCKER__ENABLED: "false"
+              AUTOKUMA__KUBERNETES__ENABLED: "false"
+              AUTOKUMA__FILES__ENABLED: "true"
+              AUTOKUMA__STATIC_MONITORS: /monitors
+              # ConfigMap volumes are symlinks (..data/...); AutoKuma skips
+              # symlinks unless told otherwise (default false, checked in v2.0.0
+              # source autokuma/src/config.rs).
+              AUTOKUMA__FILES__FOLLOW_SYMLINKS: "true"
+              AUTOKUMA__DATA_PATH: /data
+              # Upstream default is 5 s; once a minute is plenty for files that
+              # change only with a git commit.
+              AUTOKUMA__SYNC_INTERVAL: "60"
+              # PHASE 1 = keep: removing a file from git does NOT delete the
+              # monitor (delete it with `runbooks/kuma.sh monitor delete <id>`).
+              # Upstream default is delete after a 60 s grace. Switch to
+              # "delete" once the file set has proven stable (SOP §5).
+              AUTOKUMA__ON_DELETE: keep
+              AUTOKUMA__DELETE_GRACE_PERIOD: "600"
+              RUST_LOG: info
+            envFrom:
+              # AUTOKUMA__KUMA__USERNAME / AUTOKUMA__KUMA__PASSWORD
+              # (+ optional AUTOKUMA__KUMA__MFA_SECRET). Created by the operator
+              # with runbooks/kuma-auth-setup.sh; never typed by an agent.
+              - secretRef:
+                  name: autokuma-kuma-auth
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+            probes:
+              # v2.0.0 has no health endpoint (healthcheck_port arrives in 2.1).
+              liveness:
+                enabled: false
+              readiness:
+                enabled: false
+              startup:
+                enabled: false
+    persistence:
+      data:
+        existingClaim: autokuma-data
+        globalMounts:
+          - path: /data
+      monitors:
+        type: configMap
+        name: autokuma-monitors
+        globalMounts:
+          - path: /monitors
+            readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp

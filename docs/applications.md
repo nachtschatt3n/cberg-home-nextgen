@@ -119,6 +119,7 @@
 | kube-prometheus-stack | Prometheus + Alertmanager + rules | Internal | Monitoring |
 | grafana | Dashboards and data visualization | Internal | Monitoring |
 | uptime-kuma | Service monitoring and status pages | External | Monitoring |
+| autokuma | GitOps for Uptime Kuma monitors (files in `monitoring/autokuma/app/monitors/`); CLI `runbooks/kuma.sh` — `docs/sops/uptime-kuma-cli.md` | Internal | Monitoring |
 | headlamp | Kubernetes web UI | Internal | Monitoring |
 | eck-operator | Elastic Cloud on Kubernetes operator | None | — |
 | elasticsearch | Elasticsearch cluster (via ECK) | None — cluster-only Services (`elasticsearch-es-http` et al.); no HTTPRoute of its own | Monitoring |

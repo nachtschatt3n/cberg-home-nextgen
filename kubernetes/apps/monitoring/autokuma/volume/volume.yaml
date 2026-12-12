@@ -1,0 +1,24 @@
+---
+# Longhorn Volume for AutoKuma's state: /data/autokuma.db (a sled database that
+# maps each AutoKuma ID = monitor file name to the Kuma monitor id it created).
+# Losing it makes AutoKuma forget its monitors and create DUPLICATES on the next
+# sync, so it must persist (upstream: "AutoKuma now requires persistent storage").
+#
+# Own Flux Kustomization (autokuma-volume) WITHOUT targetNamespace, see
+# docs/sops/longhorn.md; prune disabled so a git removal never deletes the state.
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: autokuma-data
+  namespace: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  size: "1073741824"  # 1Gi in bytes
+  numberOfReplicas: 2
+  staleReplicaTimeout: 30
+  dataEngine: v1
+  accessMode: rwo
+  frontend: blockdev
+  migratable: false
+  encrypted: false

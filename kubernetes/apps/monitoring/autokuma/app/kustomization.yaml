@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./pv.yaml
+  - ./pvc.yaml
+  - ./secret.sops.yaml
+  - ./helmrelease.yaml
+configMapGenerator:
+  # One file per Kuma entity; the file name (without .json) is the AutoKuma ID.
+  # Add a file here AND to this list. Format: docs/sops/uptime-kuma-cli.md §4.
+  - name: autokuma-monitors
+    files:
+      - ./monitors/gitops.json
+generatorOptions:
+  # Stable name: the HelmRelease mounts it by name, and AutoKuma re-reads the
+  # files every sync, so content updates need no pod restart.
+  disableNameSuffixHash: true

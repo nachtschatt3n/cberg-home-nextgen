@@ -64,5 +64,12 @@ uv = "latest"
 "cargo:unifictl" = "5.7.0"
 # renovate: datasource=crate depName=zigbeectl
 "cargo:zigbeectl" = "0.1.2"
+# Uptime Kuma CLI (`kuma`) from BigBoot/AutoKuma — keep in step with the autokuma
+# image in kubernetes/apps/monitoring/autokuma. Built from crates.io on purpose:
+# the v2.0.0 GitHub release's `kuma-mac` asset is actually the autokuma DAEMON
+# (both macOS assets print the AutoKuma banner; checked 2026-12-12).
+# Use it through runbooks/kuma.sh (port-forward + credentials). SOP: docs/sops/uptime-kuma-cli.md
+# renovate: datasource=crate depName=kuma-cli
+"cargo:kuma-cli" = "2.0.0"
 # renovate: datasource=github-releases depName=budimanjojo/talhelper extractVersion=^v(?<version>.+)$
 talhelper = "3.1.17"
