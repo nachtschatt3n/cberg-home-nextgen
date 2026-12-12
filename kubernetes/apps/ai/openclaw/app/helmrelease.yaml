@@ -56,7 +56,7 @@ spec:
         pod:
           annotations:
             secret.reloader.stakater.com/reload: openclaw-secret,anthropic-api-key,openclaw-household-secret
-            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills,openclaw-browser-view
+            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills,openclaw-browser-view,openclaw-heartbeat-local
           securityContext:
             fsGroup: 1000
             fsGroupChangePolicy: OnRootMismatch
@@ -1212,6 +1212,16 @@ spec:
                   chown -R 1000:1000 /home/node/.openclaw/local-plugins
                   echo "browser-view plugin staged at $BV_DIR"
                 fi
+                # heartbeat-local (2026-12-12): pins heartbeat runs to their local
+                # model (no paid fallback). Same staging pattern as browser-view.
+                HL_DIR=/home/node/.openclaw/local-plugins/heartbeat-local
+                if [ -f /etc/openclaw-heartbeat-local/index.js ]; then
+                  rm -rf "$HL_DIR" && mkdir -p "$HL_DIR"
+                  cp -L /etc/openclaw-heartbeat-local/index.js /etc/openclaw-heartbeat-local/package.json \
+                        /etc/openclaw-heartbeat-local/openclaw.plugin.json "$HL_DIR/"
+                  chown -R 1000:1000 /home/node/.openclaw/local-plugins
+                  echo "heartbeat-local plugin staged at $HL_DIR"
+                fi
 
                 node - <<'NODE'
                   const fs = require('fs');
@@ -1831,10 +1841,36 @@ spec:
                   // also off. Both are HA-voice-only agents (household's hourly heartbeat
                   // was ~150 local model turns/day).
                   const famHbOff = new Set(['voice-mathias', 'voice-andrea', 'household', 'voice']);
+                  // 2026-12-12 (operator): heartbeats LOCAL model only, durable in git
+                  // (was live-only in openclaw.json). Fresh isolated session + light
+                  // context keeps the gemma prompt small. heartbeat-local plugin
+                  // removes the paid fallback chain for heartbeat runs.
+                  cfg.agents.defaults.heartbeat = Object.assign({}, cfg.agents.defaults.heartbeat, {
+                    model: displayModel,
+                    isolatedSession: true,
+                    lightContext: true,
+                    every: '1h',
+                  });
+                  // STAGGER (2026-12-12): every heartbeat is a cron job, and a scheduled
+                  // heartbeat skips "cron-in-progress" while ANY cron job is active
+                  // (dist/heartbeat-runner-run-*.js hasActiveCronJobs). The scheduler
+                  // computes next = lastRun + every (the hashed anchorMs phase is a
+                  // <1h offset compared against an absolute timestamp, so it never
+                  // applies after the first run), so all 8 drifted onto hh:00 and the
+                  // first one to start made the other 5-7 skip (53-61 of 64 skipped/7d).
+                  // Distinct periods 57..65 min keep them apart and spread gemma load;
+                  // any rare collision walks apart again on the next tick.
+                  const famHbEvery = {
+                    'main': '57m', 'juno-andrea': '58m', 'vita-mathias': '59m', 'vita-andrea': '61m',
+                    'vita-margaret': '62m', 'vita-cora': '63m', 'jerry-mathias': '64m', 'jerry-andrea': '65m',
+                  };
                   cfg.agents.list.forEach((a) => {
                     if (!a || !a.id) return;
                     if (famHbOff.has(a.id)) a.heartbeat = { every: '0m' };
-                    else if (!a.heartbeat) a.heartbeat = {};
+                    else {
+                      a.heartbeat = a.heartbeat || {};
+                      if (famHbEvery[a.id]) a.heartbeat.every = famHbEvery[a.id];
+                    }
                   });
                   // Bindings: managed peers first, unmanaged preserved, fallback last.
                   const famBindings = [];
@@ -2162,6 +2198,17 @@ spec:
                         ],
                       },
                     };
+                  }
+
+                  // heartbeat-local: before_model_resolve pins heartbeat runs to the
+                  // heartbeat model with fallbacksOverride [] (operator: local only).
+                  const hlDir = '/home/node/.openclaw/local-plugins/heartbeat-local';
+                  if (fs.existsSync(hlDir + '/openclaw.plugin.json')) {
+                    cfg.plugins.load = cfg.plugins.load || {};
+                    const hlPaths = new Set(cfg.plugins.load.paths || []);
+                    hlPaths.add(hlDir);
+                    cfg.plugins.load.paths = [...hlPaths];
+                    cfg.plugins.entries['heartbeat-local'] = { enabled: true, config: {} };
                   }
 
                   // Token budget: route the DAILY memory-dreaming turn to the free
@@ -3266,6 +3313,15 @@ spec:
 
       # browser-view plugin source (kubernetes/apps/ai/openclaw/app/browser-view/),
       # staged into ~/.openclaw/local-plugins at boot.
+      heartbeat-local:
+        type: configMap
+        name: openclaw-heartbeat-local
+        advancedMounts:
+          openclaw:
+            app:
+              - path: /etc/openclaw-heartbeat-local
+                readOnly: true
+
       browser-view:
         type: configMap
         name: openclaw-browser-view

@@ -22,6 +22,12 @@ configMapGenerator:
       - browser-view/viewer.html
       - browser-view/package.json
       - browser-view/openclaw.plugin.json
+  # Local plugin: pins heartbeat runs to the local model (heartbeat-local/).
+  - name: openclaw-heartbeat-local
+    files:
+      - heartbeat-local/index.js
+      - heartbeat-local/package.json
+      - heartbeat-local/openclaw.plugin.json
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

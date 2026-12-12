@@ -1,0 +1,14 @@
+{
+  "id": "heartbeat-local",
+  "name": "Heartbeat local-only",
+  "description": "Pins heartbeat runs to their configured local model: no fallback to paid models.",
+  "version": "0.1.0",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}
