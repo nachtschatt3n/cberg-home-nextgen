@@ -1,0 +1,14 @@
+{
+  "name": "browser-view",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "openclaw": {
+    "extensions": ["index.js"],
+    "runtimeExtensions": ["index.js"],
+    "tools": [
+      { "name": "browser_live_view", "description": "Send the owner a Telegram button that opens a live view of the agent's camofox browser" }
+    ]
+  }
+}

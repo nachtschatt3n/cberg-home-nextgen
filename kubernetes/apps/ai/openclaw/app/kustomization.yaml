@@ -12,3 +12,17 @@ resources:
   - ./helmrelease.yaml
   - ./openclaw-probe.yaml
   - ./ollama-toolfix.yaml
+configMapGenerator:
+  # Local OpenClaw plugin: Telegram Mini App live view of camofox (see
+  # browser-view/index.js). Tests in browser-view/test/ are NOT shipped.
+  - name: openclaw-browser-view
+    files:
+      - browser-view/index.js
+      - browser-view/lib.js
+      - browser-view/viewer.html
+      - browser-view/package.json
+      - browser-view/openclaw.plugin.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled

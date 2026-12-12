@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Browser live view</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif;
+         background: var(--tg-theme-bg-color, #111); color: var(--tg-theme-text-color, #eee); }
+  header { padding: 8px 10px; display: flex; gap: 8px; align-items: center; }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #888; flex: none; }
+  #dot.live { background: #2ecc71; } #dot.err { background: #e74c3c; }
+  #meta { min-width: 0; flex: 1; }
+  #title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #url { opacity: .65; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  select { max-width: 40%; }
+  #stage { position: relative; }
+  #shot { width: 100%; display: block; }
+  #msg { padding: 24px 12px; text-align: center; opacity: .8; }
+</style>
+</head>
+<body>
+<header>
+  <span id="dot"></span>
+  <div id="meta"><div id="title">Connecting...</div><div id="url"></div></div>
+  <select id="tabs" hidden></select>
+</header>
+<div id="stage"><img id="shot" alt="" hidden><div id="msg">Connecting...</div></div>
+<script>
+(function () {
+  "use strict";
+  var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  var base = location.pathname.replace(/\/(index\.html)?$/, "");
+  var agent = new URLSearchParams(location.search).get("agent") || "";
+  var viewToken = null, etag = null, frameMs = 1000, stopped = false, lastUrl = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function status(cls, text) {
+    $("dot").className = cls || "";
+    if (text !== undefined) { $("msg").textContent = text; $("msg").hidden = !text; }
+  }
+
+  function post(path, body) {
+    var h = { "Content-Type": "application/json" };
+    if (viewToken) h.Authorization = "Bearer " + viewToken;
+    return fetch(base + path, { method: "POST", headers: h, body: JSON.stringify(body || {}) });
+  }
+
+  function start() {
+    var initData = tg && tg.initData;
+    if (!initData) { status("err", "Open this from the Telegram button."); return; }
+    post("/api/session", { initData: initData, agent: agent || undefined })
+      .then(function (r) { if (!r.ok) throw new Error(r.status === 403 ? "Not allowed to view this browser." : "Authentication failed."); return r.json(); })
+      .then(function (s) { return post("/api/attach", { ticket: s.ticket }); })
+      .then(function (r) { if (!r.ok) throw new Error("Could not attach."); return r.json(); })
+      .then(function (a) {
+        viewToken = a.viewToken; frameMs = a.frameIntervalMs || 1000;
+        status("live", "Waiting for the browser...");
+        pollState(); pollFrame();
+      })
+      .catch(function (e) { status("err", e.message); });
+  }
+
+  function authGet(path, extra) {
+    var h = Object.assign({ Authorization: "Bearer " + viewToken }, extra || {});
+    return fetch(base + path, { headers: h, cache: "no-store" });
+  }
+
+  function expired() {
+    stopped = true; viewToken = null;
+    status("err", "View ended (another viewer took over, or it timed out). Close and reopen to watch again.");
+  }
+
+  function pollFrame() {
+    if (stopped || !viewToken) return;
+    if (document.hidden) { setTimeout(pollFrame, frameMs); return; }
+    authGet("/api/frame", etag ? { "If-None-Match": etag } : {})
+      .then(function (r) {
+        if (r.status === 401) { expired(); return; }
+        if (r.status === 204) { $("shot").hidden = true; status("live", "No open tab in this agent's browser right now."); return; }
+        if (r.status === 304) { status("live"); return; }
+        if (!r.ok) { status("err", "Browser unavailable, retrying..."); return; }
+        etag = r.headers.get("ETag");
+        return r.blob().then(function (b) {
+          var u = URL.createObjectURL(b);
+          $("shot").onload = function () { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = u; };
+          $("shot").src = u; $("shot").hidden = false; status("live", "");
+        });
+      })
+      .catch(function () { status("err", "Connection problem, retrying..."); })
+      .then(function () { if (!stopped) setTimeout(pollFrame, frameMs); });
+  }
+
+  function pollState() {
+    if (stopped || !viewToken) return;
+    authGet("/api/state")
+      .then(function (r) { if (r.status === 401) { expired(); return null; } return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s) return;
+        $("title").textContent = s.title || (s.tabId ? "(untitled)" : s.agent + ": no tab");
+        $("url").textContent = s.url || "";
+        var sel = $("tabs");
+        sel.hidden = s.tabs.length < 2;
+        sel.innerHTML = "";
+        s.tabs.forEach(function (t) {
+          var o = document.createElement("option");
+          o.value = t.tabId; o.textContent = (t.title || t.url || t.tabId).slice(0, 40);
+          if (t.tabId === s.tabId) o.selected = true;
+          sel.appendChild(o);
+        });
+      })
+      .catch(function () {})
+      .then(function () { if (!stopped) setTimeout(pollState, 3000); });
+  }
+
+  $("tabs").addEventListener("change", function (e) { etag = null; post("/api/tab", { tabId: e.target.value }); });
+  window.addEventListener("pagehide", function () {
+    if (viewToken) navigator.sendBeacon && fetch(base + "/api/close", { method: "POST", keepalive: true, headers: { Authorization: "Bearer " + viewToken } });
+  });
+  start();
+})();
+</script>
+</body>
+</html>

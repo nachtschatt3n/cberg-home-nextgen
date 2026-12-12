@@ -56,7 +56,7 @@ spec:
         pod:
           annotations:
             secret.reloader.stakater.com/reload: openclaw-secret,anthropic-api-key,openclaw-household-secret
-            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills
+            configmap.reloader.stakater.com/reload: openclaw-mcp-servers,openclaw-skills,openclaw-browser-view
           securityContext:
             fsGroup: 1000
             fsGroupChangePolicy: OnRootMismatch
@@ -1197,6 +1197,22 @@ spec:
                 fi
                 chown -R 1000:1000 /home/node 2>/dev/null || true
 
+                # browser-view (2026-12-12): our own local plugin, a Telegram Mini App
+                # live view of an agent's camofox browser. Source is the
+                # openclaw-browser-view ConfigMap (kubernetes/apps/ai/openclaw/app/
+                # browser-view/). Copied off the read-only mount (its ..data symlinks
+                # are not a sane plugin root) BEFORE the config patch below, which
+                # adds the load path, enables it and writes its config.
+                BV_DIR=/home/node/.openclaw/local-plugins/browser-view
+                if [ -f /etc/openclaw-browser-view/index.js ]; then
+                  rm -rf "$BV_DIR" && mkdir -p "$BV_DIR"
+                  cp -L /etc/openclaw-browser-view/index.js /etc/openclaw-browser-view/lib.js \
+                        /etc/openclaw-browser-view/viewer.html /etc/openclaw-browser-view/package.json \
+                        /etc/openclaw-browser-view/openclaw.plugin.json "$BV_DIR/"
+                  chown -R 1000:1000 /home/node/.openclaw/local-plugins
+                  echo "browser-view plugin staged at $BV_DIR"
+                fi
+
                 node - <<'NODE'
                   const fs = require('fs');
                   const path = '/home/node/.openclaw/openclaw.json';
@@ -2103,6 +2119,29 @@ spec:
                   cfg.plugins.entries = cfg.plugins.entries || {};
                   cfg.plugins.entries.workboard = cfg.plugins.entries.workboard || {};
                   cfg.plugins.entries.workboard.enabled = true;
+
+                  // browser-view: Telegram Mini App live view of an agent's camofox
+                  // browser (staged above). The allowlist holds env-var NAMES only --
+                  // Telegram ids are cluster secrets. Default: Mathias -> main only.
+                  // Andrea -> juno-andrea needs an explicit operator OK first.
+                  const bvDir = '/home/node/.openclaw/local-plugins/browser-view';
+                  if (fs.existsSync(bvDir + '/openclaw.plugin.json')) {
+                    cfg.plugins.load = cfg.plugins.load || {};
+                    const bvPaths = new Set(cfg.plugins.load.paths || []);
+                    bvPaths.add(bvDir);
+                    cfg.plugins.load.paths = [...bvPaths];
+                    cfg.plugins.entries['browser-view'] = {
+                      enabled: true,
+                      config: {
+                        camofoxUrl: 'http://camofox-browser.ai.svc.cluster.local:9377',
+                        frameIntervalMs: 1000,
+                        initDataMaxAgeSec: 3600,
+                        viewers: [
+                          { name: 'mathias', telegramIdEnv: 'TELEGRAM_ID_MATHIAS', account: 'default', agents: ['main'] },
+                        ],
+                      },
+                    };
+                  }
 
                   // Token budget: route the DAILY memory-dreaming turn to the free
                   // local Ollama model instead of openai/gpt-5.5. Dreaming is a
@@ -3202,6 +3241,17 @@ spec:
                 readOnly: true
             family-mcp:
               - path: /etc/openclaw-skills
+                readOnly: true
+
+      # browser-view plugin source (kubernetes/apps/ai/openclaw/app/browser-view/),
+      # staged into ~/.openclaw/local-plugins at boot.
+      browser-view:
+        type: configMap
+        name: openclaw-browser-view
+        advancedMounts:
+          openclaw:
+            app:
+              - path: /etc/openclaw-browser-view
                 readOnly: true
 
       household-creds:
