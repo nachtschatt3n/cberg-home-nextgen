@@ -27,8 +27,8 @@ spec:
     # AutoKuma (github.com/BigBoot/AutoKuma) syncs the monitor files in
     # ../monitors/ (ConfigMap autokuma-monitors) into Uptime Kuma over Kuma's
     # Socket.IO API, logged in as the Kuma admin (Secret autokuma-kuma-auth).
-    # It only touches entities it created itself (tracked in /data/autokuma.db
-    # and tagged "AutoKuma"); the ~65 hand-made monitors are left alone.
+    # It only touches entities it created itself (tracked ONLY in
+    # /data/autokuma.db; 2.x sets no Kuma tag); hand-made monitors are left alone.
     # No Docker socket here: the Docker source is off, the Kubernetes CRD
     # source is off (upstream: unmaintained). SOP: docs/sops/uptime-kuma-cli.md
     defaultPodOptions:

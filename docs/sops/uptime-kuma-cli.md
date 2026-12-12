@@ -41,7 +41,7 @@ work for this** (they only authorise `/metrics`; that is what
 | Monitor source | Files: ConfigMap `autokuma-monitors` from `autokuma/app/monitors/*.json`, mounted at `/monitors` (`AUTOKUMA__FILES__FOLLOW_SYMLINKS=true` because ConfigMap files are symlinks) |
 | Disabled sources | Docker (no socket), Kubernetes CRDs (upstream: unmaintained) |
 | State | `/data/autokuma.db` (sled) on static Longhorn volume `autokuma-data` (1Gi). It maps each AutoKuma ID to the Kuma id it created; losing it means duplicates on the next sync |
-| Ownership marker | Kuma tag `AutoKuma` on every entity it created. Entities without it are never touched by the daemon |
+| Ownership | Tracked ONLY in `/data/autokuma.db` (AutoKuma ID → Kuma id). AutoKuma 2.x sets **no** Kuma tag (verified 2026-12-12: after activation `kuma tag list` is empty). It never touches monitors that are not in its database. To see what it manages: the files in `monitors/`, or the children of the `GitOps (AutoKuma)` group |
 | Sync interval | 60 s (`AUTOKUMA__SYNC_INTERVAL`; upstream default 5 s) |
 | Deleting from git | **Phase 1: `AUTOKUMA__ON_DELETE=keep`** — removing a file does NOT delete the monitor; delete it with the CLI. Upstream default is `delete` after `DELETE_GRACE_PERIOD` |
 | Credential | Secret `autokuma-kuma-auth`: `AUTOKUMA__KUMA__USERNAME`, `AUTOKUMA__KUMA__PASSWORD`, optional `AUTOKUMA__KUMA__MFA_SECRET` |
@@ -124,8 +124,9 @@ Rules:
 - **Delete is irreversible** (the monitor's history goes with it). Agents
   delete only when the operator asked for that specific monitor; otherwise
   `pause`.
-- **Never edit an AutoKuma-managed monitor** (tag `AutoKuma`) with the CLI or
-  the UI: the next sync overwrites it. Change its file in git.
+- **Never edit an AutoKuma-managed monitor** (one defined in `monitors/`,
+  normally under the `GitOps (AutoKuma)` group) with the CLI or the UI: the
+  next sync overwrites it. Change its file in git.
 - **Never print the credential.** `runbooks/kuma.sh` keeps it in the CLI's
   environment only; do not pass `--password` on a command line (visible in
   `ps`).
@@ -184,8 +185,9 @@ ConfigMap would delete every managed monitor after 10 minutes.
 runbooks/kuma.sh monitor list | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d))"
 ```
 
-Expected: the monitor count (66 on 2026-12-12). Fails with exit 3 when the
-Secret is missing, 4 when the port-forward cannot start.
+Expected: the monitor count INCLUDING paused ones (73 on 2026-12-12: 67 active +
+6 paused). Fails with exit 3 when the Secret is missing, 4 when the
+port-forward cannot start.
 
 ### Test 2: Kuma and Prometheus agree
 
@@ -194,18 +196,21 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:90
 curl -s localhost:19090/api/v1/query --data-urlencode 'query=count(monitor_status)'
 ```
 
-Expected: the same count as Test 1 (allow one scrape interval, 30 s, after a
-change).
+Expected: Test 1 minus the PAUSED monitors — Kuma exports only active monitors
+to Prometheus (2026-12-12: 73 in Kuma, 6 paused, 67 in Prometheus). Allow one
+scrape interval (30 s) after a change; a just-created monitor can briefly show
+two series.
 
 ### Test 3: AutoKuma synced the git monitors
 
 ```bash
 kubectl -n monitoring logs deploy/autokuma --tail=50
-runbooks/kuma.sh tag list          # an "AutoKuma" tag exists
+runbooks/kuma.sh monitor list | python3 -c "import sys,json; d=json.load(sys.stdin); [print(m['id'], m['name']) for m in (d.values() if isinstance(d,dict) else d) if 'GitOps' in m['name']]"
 ```
 
 Expected: no error lines; every file in `monitors/` exists in Kuma under the
-`GitOps (AutoKuma)` group with the `AutoKuma` tag.
+`GitOps (AutoKuma)` group (the log shows `Creating new group: gitops` /
+`Creating new monitor: <id>` once per new file).
 
 ## 7) Troubleshooting
 
@@ -252,7 +257,7 @@ runbooks/kuma.sh --format yaml --pretty monitor get <id>
 
 - AutoKuma: remove `./autokuma/ks.yaml` from
   `kubernetes/apps/monitoring/kustomization.yaml` and push. Monitors it created
-  stay in Kuma (they are ordinary monitors with an `AutoKuma` tag); delete them
+  stay in Kuma as ordinary monitors (no marker on them); delete them
   with the CLI if unwanted. The Longhorn volume is kept (prune disabled).
 - CLI: remove `cargo:kuma-cli` from `.mise.toml`. Nothing else depends on it.
 
@@ -260,4 +265,4 @@ runbooks/kuma.sh --format yaml --pretty monitor get <id>
 
 | Version | Date | Change |
 |---|---|---|
-| 2026.12.12 | 2026-12-12 | Initial: kuma CLI via mise/cargo + `runbooks/kuma.sh`, AutoKuma daemon (files source, ON_DELETE=keep), operator credential flow. |
+| 2026.12.12 | 2026-12-12 | Activated 23:36: CLI verified against Kuma (73 monitors), AutoKuma created group `gitops` (id 92); corrected: AutoKuma 2.x uses no Kuma tag, Prometheus omits paused monitors. Initial: kuma CLI via mise/cargo + `runbooks/kuma.sh`, AutoKuma daemon (files source, ON_DELETE=keep), operator credential flow. |
