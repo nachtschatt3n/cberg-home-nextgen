@@ -72,7 +72,7 @@ conflicts_with:                         # Re-derived 2026-12-12 from every non-t
   - paperless-ngx-fleet-3.5.0           # edits the SAME office/paperless-ngx helmrelease.yaml; lists us back
   - descheduler-0.37.0                  # awaiting-soak; evicts pods mid-roll (falco/NFD) and is a stage 4 chart
   - frigate-reolink-go2rtc-flv          # vetted; carried from the 2026-11-03 review (igpu consumer: NFD/Intel labels gate it)
-  - mcpo-0.0.22                        # reciprocal (2026-12-12 mcpo review): this plan rewrites helmrelease/mcpo's chart source
+  # plan-refine 2026-12-13: dead ref(s) mcpo-0.0.22 pruned
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
                                        # does not have today (spec.verify fails CLOSED), and
