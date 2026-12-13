@@ -1,0 +1,33 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: splitfairy-test
+  namespace: my-software-development
+  labels:
+    gethomepage.dev/enabled: "true"
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: "Splitfairy Test"
+    gethomepage.dev/description: "Isolated trip testing with synthetic data"
+    gethomepage.dev/group: "Software Development"
+    gethomepage.dev/icon: "mdi-receipt-text-outline"
+    gethomepage.dev/pod-selector: "app.kubernetes.io/name=splitfairy-test"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: envoy-internal
+      namespace: network
+      # https only. The http listener is owned cluster-wide by
+      # httproute-https-redirect, which 301s every host.
+      sectionName: https
+  hostnames:
+    - "splitfairy-test.${SECRET_DOMAIN}"
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: splitfairy-test
+          port: 80

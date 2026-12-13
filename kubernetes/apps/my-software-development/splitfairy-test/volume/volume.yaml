@@ -1,0 +1,16 @@
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: splitfairy-test-data
+  namespace: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  size: "1073741824"  # 1Gi in bytes
+  numberOfReplicas: 2
+  staleReplicaTimeout: 30
+  dataEngine: v1
+  accessMode: rwo
+  frontend: blockdev
+  migratable: false
+  encrypted: false

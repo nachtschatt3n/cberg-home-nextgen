@@ -191,7 +191,7 @@ Push to main → GitHub Actions (validate) → Flux detects changes
 | default | Dashboard (Homepage) + utilities | 2 |
 | flux-system | Flux GitOps operator + admission guardrails | 2 |
 | backup | External backup integrations, off-site restic backup, GitHub mirror | 8 |
-| my-software-development | Custom app development | 4 |
+| my-software-development | Custom app development | 5 |
 | my-software-production | Custom app production | 9 |
 | my-software-showcase | Portfolio showcase (containerized legacy client apps) | 15 |
 | security | Security monitoring (Wazuh, Falco) | 2 |

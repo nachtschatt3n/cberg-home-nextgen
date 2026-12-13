@@ -3,8 +3,8 @@
 > Description: How to clear CVEs on container images we build ourselves, where there is
 > no upstream version to bump to and remediation is a **rebuild in the source repo**
 > followed by a GitOps tag bump — not a version bump.
-> Version: `2026.11.28`
-> Last Updated: `2026-11-27`
+> Version: `2026.12.13`
+> Last Updated: `2026-12-13`
 > Owner: `homelab-operator`
 
 ---
@@ -280,6 +280,7 @@ HTTP health probe.**
 | haarfabrik-extranet, metaldyne-mini-erp, u-zeit | same names | P | ci.yml (schedule) | IUA showcase | **AUTO** | same; their bases are EOL Debian (jessie/stretch), so there is no OS upgrade, and a rebuild only refreshes what the archive mirror still serves |
 | gas-price-monitor | gas-price-monitor | S | scheduled-rebuild.yml | IUA `my-software-production/gas-price-monitor-image-updates` | **AUTO** | internet-facing, but has HTTP liveness/readiness + rollback |
 | splitfairy | splitfairy | releases `v<semver>` (a V-scheme weekly rebuild `v*-b<date>` is NOT selected) | release workflow | IUA `my-software-production/splitfairy-image-updates` | **AUTO (release tags only)** | internet-facing; HTTP startup/readiness on `/readyz` (SQLite) + rollback. Stateful SQLite app: operator chose AUTO for releases on 2026-09-28; keep schema migrations backward-compatible or drop the `$imagepolicy` marker to hold |
+| splitfairy-test | splitfairy | `test-<run ID>-<40 lowercase hex SHA>` | CI test publication | IUA `my-software-development/splitfairy-test-image-updates` | **AUTO (test builds only)** | Private synthetic rehearsal follows the highest numeric run ID. Production ignores every test build. |
 | the-ninth-banner | the-ninth-banner (private) | releases `v<semver>` (`sha-<full sha>` on every main push; a `vX.Y.Z` git tag promotes the tested image). Since the v0.6.7 cutover (2026-11-28) the main host runs the 0.6 art line; the v0.5 line stays on `ninth-banner-5` | Image workflow (release) | Main host: IUA `my-software-production/the-ninth-banner-image-updates`, ImagePolicy range `>=0.6.7` (was `>=0.1.0 <0.6.0` until the cutover; the floor `0.6.7` keeps already-published `v0.6.0`-`v0.6.6` from deploying). `ninth-banner-5` (same image, v0.5 line): its own ImagePolicy range `>=0.5.0 <0.6.0` on the same ImageRepository. `ninth-banner-preview` (art-line preview, `>=0.6.0`, 2026-11-13 to 2026-11-28) is retired | **AUTO (release tags only)** for both | internet-facing, public (no auth, AI path edge-rate-limited); HTTP startup/readiness on `/healthz` + rollback. Stateless, so a rollback has no migration hazard. Private package: ImageRepository scans with `ghcr-the-ninth-banner` |
 | absenty | Absenty | P (matrix: production + development) | ci.yml (schedule) | IUA prod (**suspended**, dependabot drain) / IUA dev (active) | AUTO (prod held) | keep prod suspended until the drain completes |
 | andreamosteller (prod + dev) | the site repo | S (both branches) | scheduled-rebuild.yml | manual sha tag | MANUAL | internet-facing, startup probe only |
@@ -318,6 +319,26 @@ kubectl get imagepolicy -A      # AUTO: resolves to a -b<date>/production-<ts> f
 ```
 
 ---
+
+### Splitfairy test deployments
+
+The development image repository and automation each poll every five minutes.
+Verify the selected test tag, the bot commit and the actual running image digest.
+Keep test data synthetic. The internal HTTPS route points only at the application.
+Outbound traffic is disabled, including external AI and place lookup. Use manual
+receipt entry for this stage. Mail goes to a private, ephemeral Mailpit sidecar.
+Use a trusted operator session with port-forward access for the test inbox.
+
+```bash
+mise exec -- kubectl -n my-software-development port-forward --address 127.0.0.1 deployment/splitfairy-test 8025:8025
+```
+
+Open the Mailpit UI on localhost port 8025. Never share messages or codes.
+Close the forward after sign-in. To hold or roll back a build, remove the
+test image policy marker and pin the last known compatible test tag in the
+same GitOps commit. Preserve the test volume and check SQLite compatibility
+before downgrading. Keep the production release marker unchanged.
+
 
 ## 5) Examples
 
@@ -549,3 +570,4 @@ reconcile — never patch the Deployment directly (GitOps rule).
 - `2026.11.28`: `the-ninth-banner` row of the deploy-mode table: the v0.6.7 cutover. The main
   host's ImagePolicy range is `>=0.6.7` (0.6 art line); `ninth-banner-5` keeps the v0.5 line
   (`>=0.5.0 <0.6.0`); `ninth-banner-preview` and its policy/IUA are retired (no redirect).
+- `2026.12.13` Add the independent Splitfairy test channel and its private mail checks.

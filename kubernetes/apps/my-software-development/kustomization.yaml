@@ -10,6 +10,7 @@ resources:
   - ./andreamosteller/ks.yaml
   - ./andreamosteller-legacy/ks.yaml
   - ./opencode-andreamosteller/ks.yaml
+  - ./splitfairy-test/ks.yaml
 # PSA = baseline (cluster default). Inline Namespace resource was silently
 # ignored by kustomize — to lift to restricted, add a patches: block
 # targeting `name: not-used` (see databases/kustomization.yaml as template)

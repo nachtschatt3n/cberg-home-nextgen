@@ -1,0 +1,169 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: splitfairy-test
+  namespace: my-software-development
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      # Load-bearing for image automation: a release tag whose pod fails its
+      # startup/readiness probes times the upgrade out and is rolled back.
+      strategy: rollback
+      retries: 3
+  values:
+    controllers:
+      splitfairy-test:
+        # Single writer on a SQLite (WAL) database on an RWO Longhorn volume:
+        # exactly one replica, and Recreate so a rollout never tries to attach
+        # the volume to a second pod (Known Gotcha #12, longhorn-rwo-multi-attach.md).
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/nachtschatt3n/splitfairy
+              tag: test-49147618217-6607ff29eea1c6e5fa8b884ece94e01139bfb5db # {"$imagepolicy": "my-software-development:splitfairy-test:tag"}
+              pullPolicy: IfNotPresent
+            env:
+              NODE_ENV: production
+              DATA_DIR: /data
+              PORT: "3000"
+              TZ: Europe/Berlin
+              PUBLIC_URL: "https://splitfairy-test.${SECRET_DOMAIN}"
+              SIGNUP_OPEN: "false"
+              SMTP_HOST: "127.0.0.1"
+              SMTP_PORT: "1025"
+              SMTP_SECURE: "false"
+              SMTP_FROM: "Splitfairy Test <no-reply@splitfairy.test>"
+            envFrom:
+              - secretRef:
+                  name: splitfairy-test
+            probes:
+              # /healthz is static (process up); /readyz touches SQLite.
+              # Startup is the DEPLOY gate (fires 0x/hour in steady state), so
+              # it uses the deep /readyz: a release that cannot open its DB
+              # never reports successful and gets rolled back (Gotcha #13).
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /readyz
+                    port: 3000
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 3000
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /readyz
+                    port: 3000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 192Mi
+              limits:
+                cpu: 1000m
+                memory: 512Mi
+          # The test inbox is available only through a pod port-forward.
+          # No relay, Service, ingress, auth secret or application data mount.
+          mailpit:
+            image:
+              repository: docker.io/axllent/mailpit
+              tag: v1.35.1
+            env:
+              MP_UI_BIND_ADDR: "127.0.0.1:8025"
+              MP_SMTP_BIND_ADDR: "127.0.0.1:1025"
+              MP_DISABLE_VERSION_CHECK: "true"
+              MP_MAX_MESSAGES: "50"
+              MP_QUIET: "true"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                cpu: 250m
+                memory: 128Mi
+    # Image USER is `node` (non-numeric); kubelet cannot enforce runAsNonRoot
+    # without a numeric UID, so pin uid/gid 1000 explicitly. fsGroup makes the
+    # fresh ext4 volume writable for uid 1000.
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      labels:
+        splitfairy-stage: test
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: "OnRootMismatch"
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: splitfairy-test
+        ports:
+          http:
+            port: 80
+            targetPort: 3000
+    persistence:
+      data:
+        existingClaim: splitfairy-test-data
+        advancedMounts:
+          splitfairy-test:
+            app:
+              - path: /data
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          splitfairy-test:
+            app:
+              - path: /tmp
+      inbox:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 64Mi
+        advancedMounts:
+          splitfairy-test:
+            mailpit:
+              - path: /tmp

@@ -31,13 +31,13 @@
 | flux-system | 2 |
 | backup | 8 |
 | security | 2 |
-| my-software-development | 4 |
+| my-software-development | 5 |
 | my-software-production | 9 |
 | my-software-showcase | 15 |
 | ci-runner | 3 |
 | arc-system | 2 |
 | arc-build | 3 |
-| **Total** | **147** |
+| **Total** | **148** |
 
 ---
 
@@ -295,6 +295,7 @@ calendars, mail, Health) is tracked in `kubernetes/apps/backup/TODO.md`.
 | andreamosteller | Portfolio site (dev) | Internal |
 | andreamosteller-legacy | Beta of the OLD static andreamosteller.com site (nginx-unprivileged on 8080, `/healthz`; image `ghcr.io/nachtschatt3n/andreamosteller-site`, public, stateless, 1 replica). Host `beta-legacy-andreamosteller` on `envoy-internal`, no auth. Tracks the moving `latest` tag by digest (`ImagePolicy` with `digestReflectionPolicy: Always`, `andreamosteller-legacy-image-updates`), so every main build reaches the beta and never the live site. Added 2026-11-15. | Internal |
 | opencode-andreamosteller | OpenCode instance for Andrea's project | Internal |
+| splitfairy-test | Synthetic split-expense rehearsal. Dedicated SQLite wallet data on `splitfairy-test-data`, closed signup, loopback-only Mailpit inbox. Flux follows numbered test builds. Egress denied, external receipt extraction and place lookup unavailable. | Internal |
 
 ### `my-software-production`
 

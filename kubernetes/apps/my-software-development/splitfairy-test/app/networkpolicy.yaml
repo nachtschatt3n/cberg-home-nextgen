@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: splitfairy-test
+  namespace: my-software-development
+spec:
+  podSelector:
+    matchLabels:
+      splitfairy-stage: test
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: network
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      ports:
+        - protocol: TCP
+          port: 3000
+  # Only pod loopback for SMTP. No outside mail, production, AI or geocoding traffic.
+  egress: []

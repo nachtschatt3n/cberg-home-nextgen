@@ -49,6 +49,7 @@ resources:
   - ./pallet-price-monitor-alerts.yaml
   - ./gas-price-monitor-alerts.yaml
   - ./splitfairy-alerts.yaml
+  - ./splitfairy-test-alerts.yaml
   - ./andreamosteller-legacy-alerts.yaml
   - ./the-ninth-banner-alerts.yaml
   - ./ninth-banner-5-alerts.yaml

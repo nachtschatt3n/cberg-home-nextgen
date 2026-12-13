@@ -1,0 +1,69 @@
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: splitfairy-test
+  namespace: my-software-development
+spec:
+  # Public GHCR package: no secretRef needed.
+  image: ghcr.io/nachtschatt3n/splitfairy
+  interval: 5m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: splitfairy-test
+  namespace: my-software-development
+spec:
+  imageRepositoryRef:
+    name: splitfairy-test
+  # Follow only integration builds. Compare workflow run IDs numerically.
+  filterTags:
+    pattern: '^test-(?P<run>[0-9]+)-[a-f0-9]{40}$'
+    extract: '$run'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: splitfairy-test-image-updates
+  namespace: my-software-development
+spec:
+  # Own automation scoped to this app's directory and ImagePolicy (mandatory in
+  # a shared namespace: docs/sops/flux-image-automation-push-auth.md section 4).
+  # The label is stamped by the Flux Kustomization's commonMetadata.
+  policySelector:
+    matchLabels:
+      app.kubernetes.io/name: splitfairy-test
+  interval: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        email: fluxcdbot@users.noreply.github.com
+        name: fluxcdbot
+      messageTemplate: |
+        chore(splitfairy-test): update container image (test)
+
+        Automation name: {{ .AutomationObject }}
+
+        Objects updated:
+        {{ range $resource, $changes := .Changed.Objects -}}
+        - {{ $resource.Kind }} {{ $resource.Name }}
+        {{- range $_, $change := $changes }}
+          {{ $change.OldValue }} -> {{ $change.NewValue }}
+        {{ end -}}
+        {{ end -}}
+    push:
+      branch: main
+  update:
+    strategy: Setters
+    path: "./kubernetes/apps/my-software-development/splitfairy-test"
