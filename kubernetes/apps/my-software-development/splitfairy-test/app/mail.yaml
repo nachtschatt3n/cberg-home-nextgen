@@ -26,7 +26,7 @@ metadata:
   annotations:
     gethomepage.dev/enabled: "true"
     gethomepage.dev/name: "Splitfairy Test Mail"
-    gethomepage.dev/description: "Mailpit inbox for test sign-in codes"
+    gethomepage.dev/description: "Test sign-in codes (Authentik admins)"
     gethomepage.dev/group: "Software Development"
     gethomepage.dev/icon: "mdi-email-lock-outline"
     gethomepage.dev/pod-selector: "app.kubernetes.io/name=splitfairy-test"
@@ -44,6 +44,11 @@ spec:
   rules:
     - matches:
         - path: { type: PathPrefix, value: / }
+      # Strip browser credentials on the upstream request after forward auth.
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Authorization, Cookie]
       backendRefs:
         - group: ""
           kind: Service

@@ -4,7 +4,6 @@ resources:
   - ./pv.yaml
   - ./data-pvc.yaml
   - ./secret.sops.yaml
-  - ./mail-auth.sops.yaml
   - ./mail.yaml
   - ./networkpolicy.yaml
   - ./helmrelease.yaml

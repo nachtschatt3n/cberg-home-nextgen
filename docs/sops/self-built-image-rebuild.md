@@ -329,23 +329,23 @@ Outbound traffic is disabled, including external AI and place lookup. Use manual
 receipt entry for this stage. SMTP stays on pod loopback. Mailpit retains test
 messages in an ephemeral inbox that clears when the pod is replaced.
 
-In Homepage open **Software Development → Splitfairy Test Mail**. Mailpit
-requires the operator login for both the UI and API. Only authorized operators
-should access it, since the inbox includes test sign-in codes. The dedicated
-SOPS Secret `splitfairy-test-mail` holds the `MP_UI_AUTH` credential. Use the
-username `operator` and copy just the password into a sensitive Wayland clipboard
-on a trusted workstation. Run this from the cluster checkout.
+Open **Software Development → Splitfairy Test Mail** in Homepage. Sign in
+through Authentik with a member of `authentik Admins`. The app and inbox
+have separate access controls. Never share messages, codes or credentials.
 
-```bash
-mise exec -- kubectl -n my-software-development get secret splitfairy-test-mail -o jsonpath='{.data.MP_UI_AUTH}' | base64 -d | cut -d: -f2- | wl-copy --sensitive --trim-newline
-```
+The dedicated `splitfairy-mail-forward-auth` outpost protects every inbox
+path, including the read and send APIs. Only the outpost callback prefix
+routes directly to Authentik. Mailpit has no local password. NetworkPolicy
+allows only the internal gateway to reach its web port. Verify the policy
+is accepted and anonymous requests to `/`, `/api/v1/messages` and
+`/api/v1/send` redirect to Authentik on every gateway replica. Check admin
+access and non-member denial in separate browser sessions.
 
-Clear the clipboard with `wl-copy --clear` after pasting. Use a private browser
-window and close it after testing to clear cached HTTP credentials. Never share
-messages, codes or credentials. Verify anonymous access to both `/` and
-`/api/v1/messages` returns 401. With operator authentication both return 200.
-To retire web access, remove the mail route, Service and matching NetworkPolicy
-port together, then restore the loopback binding. Keep authentication enabled.
+For rollback, restore the previous encrypted Secret and Basic auth settings
+first. Verify Mailpit rejects anonymous requests via a loopback port-forward
+before removing the gateway policy. For a fresh install, follow the
+[two-commit gate procedure](authentik.md#step-3-route-the-app-and-attach-forward-auth-securitypolicy)
+and hold the mail backend disconnected until the gate has drained.
 
 To hold or roll back an application build, remove the
 test image policy marker and pin the last known compatible test tag in the
@@ -585,3 +585,4 @@ reconcile — never patch the Deployment directly (GitOps rule).
   (`>=0.5.0 <0.6.0`); `ninth-banner-preview` and its policy/IUA are retired (no redirect).
 - `2026.12.13` Add the independent Splitfairy test channel and its private mail checks.
 - `2026.12.13` Document authenticated internal access to the Splitfairy test inbox.
+- `2026.12.13` Move the test inbox to admin-only Authentik SSO.
