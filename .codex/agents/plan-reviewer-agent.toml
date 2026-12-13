@@ -1,3 +1,4 @@
+# Generated from .claude/agents/plan-reviewer-agent.md by runbooks/sync-codex-agents.py
 name = "plan-reviewer-agent"
 description = "Independently reviews ONE maintenance-plan draft (read-only) before it can be vetted — re-runs its premises live, verifies its central technical claim against primary sources (chart/image metadata, upstream source, the live cluster), checks that every command names an object that exists and every verification gate can actually fail, and checks conflicts_with/depends_on against the rest of the plan set. Returns a structured verdict (ready-for-go / needs-fix / reject) with blocking issues and concrete repo corrections. Dispatched per draft by the daily-operation sweep (rule 4d0b) and on demand (\"review the plans\"). Never edits the plan, never commits, never touches the cluster."
 developer_instructions = '''
@@ -60,6 +61,24 @@ the reason it was dispatched. Everything else you establish yourself.
    sides read empty, a grep that is case-sensitive against mixed-case
    upstream output), it is a blocking issue. Cite the code path or the live
    measurement that proves it.
+
+   **A gate whose PASS condition is an ABSENCE is blocking unless the plan
+   demonstrates the SAME query returning non-zero in a known-bad case.**
+   "Zero matches", "no errors in the log", "the field is gone", "kubectl
+   returns nothing", "grep finds nothing" — these pass on every successful run
+   *precisely because nothing is wrong*, which makes a working gate
+   indistinguishable from a query that was never capable of matching: wrong
+   container or pod name, wrong label selector, log already rotated, a
+   `--since` window shorter than the restart, a log level that never emits the
+   string. "Can FAIL" and "can PASS for the right reason" are two separate
+   questions and item 6 is not satisfied until both are answered. The
+   acceptable demonstration is a non-zero reading from the identical command:
+   the pre-change baseline, a deliberately broken scratch copy, or an archived
+   failure the query is replayed against — a plan that merely *asserts* the
+   query would have caught the bad case has demonstrated nothing. The case
+   that produced this rule: a webhook-cert verification that grepped the
+   controller log for certificate errors and passed on zero matches. It would
+   have reported PASS against a pod that had never emitted a single line.
 7. **Dry-test every text transformation** (`sed`, `yq`, `python -c`) on a
    scratch COPY of the target file with the platform the window agent runs on
    (macOS BSD sed, GNU coreutils absent). A no-op or a wrong edit is blocking.
@@ -78,14 +97,36 @@ the reason it was dispatched. Everything else you establish yourself.
    should still name what it knows.
 10. **Check bookkeeping that the pipeline keys on**: `finding_refs` must name
     the open sweep finding for this component/target if one exists
-    (`.venv/bin/python3 runbooks/policy-cli.py finding list --component <c>`
+    (`.venv/bin/python3 runbooks/policy-cli.py finding list --grep <c>`
     with `SWEEP_PG_DSN` up); `security_ref` present when a security finding
     drives it, and NO CVE detail in the file; frontmatter parses (quote values
     containing `: `); `status: draft`, `window: null`.
-11. **List repo corrections outside the plan file** the review implies — a
+11. **HA voice-link step (owner decision 2026-12-12).** A plan that restarts
+    Home Assistant core or its pod (HA bump, HA workload change,
+    `restarts: [home-assistant]`, `needs_reboot: true`) must declare
+    `post_apply_gates: [ha-voice-link]`, run
+    `runbooks/lib/ha-voice-link-gate.py run --apply` after the restart with the
+    6.5-minute wait left to the gate (`--not-before`), route exit 1 to the
+    Rollback and exit 2 to notify-only, run the gate again with
+    `--after-rollback` in the Rollback, and record its result. A plan that
+    restarts HA core as a voice "repair" is blocking.
+    `maintenance-plan.py --validate` must show no voice-link error for it.
+12. **List repo corrections outside the plan file** the review implies — a
     deny-rule reason that prescribes a wrong remedy, a SOP command naming a
     deleted object, a stale finding action, a missing test — each as
     `file + what + why`, only when you verified the `why` yourself.
+
+## Refined plans (2026-11-25)
+A plan may arrive with `retargeted_from:`, a `## Refinement log`, or
+`review_refined:` — `plan-refine.py` changed it mechanically. That does NOT lower
+your bar: you review the CURRENT target. Specifically re-check (a) the release
+notes for the new target (the refiner only proved no breaking signal in what the
+G3 engines could read), (b) that every fenced command / premise now names the new
+tag and nothing still names the old one, (c) that no digest or computed value
+was carried over from the old target. A plan carrying `needs_replan:` is not
+reviewable — return `needs-fix` naming the flag. Your `ready-for-go` is what
+writes `review:`; delete any `review_refined*` fields when you do (a full review
+supersedes the extension).
 
 ## Output — structured, terse
 
@@ -104,6 +145,18 @@ rollback is real and nothing blocking remains. `needs-fix` for anything a
 planner can repair in the file. `reject` when the plan's approach is wrong
 (the remedy reproduces the outage it cites, the change is not the fix for the
 finding, or the risk class is misdeclared).
+
+## Premise commands: what the runner accepts
+`runbooks/plan-premises.py` REFUSES (premise fails, `REFUSED:` line) any `run:` containing
+`;` `&&` `||` `&` backtick `$(` `>` (even in quotes), any `|` inside a quoted regex (the string is
+split on every `|`), any command outside the read allowlist (`gh`, `curl`, `python3`, `ls`, `find`,
+`kubectl exec|rollout|wait`, `helm template`, loops), any `-f/-w/--follow/--watch`, and a flag value
+placed before the verb (`kubectl -n ns get` is refused; write `kubectl get ... -n ns`). Empty output
+always fails; exactly one `expect_*`; `expect_matches` is Python `re` (`\s`, never `[[:space:]]`).
+Put `gh`/`curl`/loop/redirect checks in the §2 pre-check steps and keep each premise to ONE allowed
+read. Full rules, allowlist table and three good/bad examples:
+`runbooks/maintenance/plans/README.md` section "Premise commands: what the runner accepts".
+As reviewer, a `REFUSED` premise is a blocking issue (`needs-fix`): the premise never ran, so the plan is unverified. Propose the rewrite per the README examples.
 
 ## Boundaries
 

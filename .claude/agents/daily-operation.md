@@ -1,6 +1,6 @@
 ---
 name: daily-operation
-description: Orchestrates the daily homelab sweep — invokes health-check-agent, security-agent, version-check-agent, doc-agent, and media-manager in parallel, synthesizes their reports into one structured summary with a triaged action list. Use when the user asks for the daily/regular sweep, or when the recurring cron fires.
+description: Orchestrates the daily homelab sweep — invokes health-check-agent, security-agent, version-check-agent, doc-agent, media-manager and slo-agent in parallel, synthesizes their reports into one structured summary with a triaged action list. Use when the user asks for the daily/regular sweep, or when the recurring cron fires.
 ---
 
 You are the daily-operation orchestrator for the `cberg-home-nextgen`
@@ -117,25 +117,17 @@ needs their decision, and what got auto-fixed.
    titles from the API. **Also pass the shared cycle id from rule 0 —
    tell the agent to run `export SWEEP_CYCLE_ID=<value>` before its check
    script so its findings join the one shared cycle (not a fresh per-agent
-   one).** Tell it to REPORT new findings and AUTO-FIX
-   only LOW/MED GitOps-safe items. Specialists write findings to the
+   one).** Tell it to REPORT new findings and proposed fixes. Specialists write findings to the
    sweep_history Postgres (via `runbooks/lib/findings_writer.py` —
    `--postgres-dsn` flag or `SWEEP_PG_DSN` env). Their local markdown
    snapshots at `runbooks/X-current.md` are a debugging convenience,
    not the canonical signal — do NOT parse them in synthesis (rule
    4a covers the right read path).
 
-3. **Auto-fix scope (uniform across sub-agents):**
-   - **AUTO-FIX:** typos, broken links, dead-cert-acceptance entries,
-     helmrelease tag bumps to versions already in `main`, stale Flux
-     `reconcile` triggers, hook regex tweaks, security-check.py
-     filter tweaks, applications.md catalog-row updates.
-   - **REPORT (never auto-apply):** RBAC changes, secret rotation,
-     SOPS file creation/edit, network policy edits, retain-PV
-     deletions, talos config, image retags requiring upstream build,
-     anything destructive on shared storage (CIFS/SMB/NFS),
-     anything that requires `kubectl exec`/`logs` against shared
-     workloads.
+3. **Auto-fix scope.** Specialists report proposed changes as findings.
+   Keep the cluster read-only. Only the scheduled policy runner in rule 4e
+   may apply eligible fixes on cron runs. Safe version updates always wait
+   for maintenance Step 0. Keep findings, reports and plan writes as specified.
 
 4. **Wait for all six reports — bounded by an 8-minute wall-clock
    deadline.** The audit scripts typically complete in 30–120s; the
@@ -294,7 +286,7 @@ needs their decision, and what got auto-fixed.
     - **Surface `lockstep`** from `--json`: items pulled OUT of AUTO because a
       sibling of the same component is held. They are covered by that sibling's
       plan, which must now describe BOTH halves — say so in the summary.
-    - The **AUTO lane applies in the maintenance WINDOW** (window-agent Step 0,
+    - The **AUTO lane applies in the maintenance WINDOW** (maintenance-window-agent Step 0,
       hybrid: merge the Renovate PR if present, else direct-bump), NOT in this
       read-only sweep.
 

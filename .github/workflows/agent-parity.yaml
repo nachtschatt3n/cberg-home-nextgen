@@ -1,0 +1,35 @@
+---
+name: Agent parity
+on:
+  push:
+    branches: [main]
+    paths:
+      - AGENTS.md
+      - CLAUDE.md
+      - SUBAGENTS.md
+      - .claude/agents/**
+      - .codex/**
+      - runbooks/sync-codex-agents.py
+      - runbooks/tests/test-codex-agent-registry.py
+      - .github/workflows/agent-parity.yaml
+  pull_request:
+    paths:
+      - AGENTS.md
+      - CLAUDE.md
+      - SUBAGENTS.md
+      - .claude/agents/**
+      - .codex/**
+      - runbooks/sync-codex-agents.py
+      - runbooks/tests/test-codex-agent-registry.py
+      - .github/workflows/agent-parity.yaml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 runbooks/tests/test-codex-agent-registry.py

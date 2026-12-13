@@ -1,5 +1,14 @@
 # Agent-Specific Guidelines
 
+## Agent definitions
+
+Edit the shared role definitions under `.claude/agents/` and follow `SUBAGENTS.md`.
+Run `python3 runbooks/sync-codex-agents.py` after role changes and
+`python3 runbooks/tests/test-codex-agent-registry.py` before committing.
+Codex uses `cluster-ops-agent` for GitOps delegation. If a specialist is
+unavailable, return that work to the parent with the required approval and
+verification steps. Never substitute a direct cluster change.
+
 ## Scheduled Sweeps — run on the Mac, triggered by the cluster cron
 
 Recurring health/security/version/doc/media sweeps **must execute on this Mac mini** (in the `daily-operation` Claude session), **never** in an Anthropic cloud sandbox. Reasons:
@@ -352,7 +361,7 @@ On 2026-04-26, a routine `kubectl delete pvc` on a `cifs-jellyfin-media`-class P
 
 1. **No CIFS/SMB/NFS PVC deletes without 3-step pre-flight.** Inspect `spec.csi.volumeAttributes.subdir`, `spec.persistentVolumeReclaimPolicy`, and the StorageClass before the action. If `subdir` is `/`/empty/`..`-traversed: **STOP — regardless of `reclaimPolicy`.** (The old rule also required `reclaimPolicy == Delete`, which made it unreachable: every CIFS class here is `Retain`, so a root-subdir PVC fell through to "safe". `subdir` is structural; `reclaim` is one `kubectl edit sc` from catastrophic.) Patch the PV to `Retain` first, or surface to the user with inventory and ask explicit go/no-go.
 2. **"Tear down the Job + PVC" is not routine for shared-fs PVCs.** Blast radius is set by the StorageClass, not the brief.
-3. **All 21 CIFS classes are `reclaimPolicy: Retain` (re-verified live 2026-11-16; `cifs-scrypted-media` was pruned with scrypted-nvr on 2026-10-04, `cifs-github-mirror` and `cifs-unifi-backup` added 2026-11-16, `cifs-db-dumps` 2026-11-17)**, so a PVC delete today leaves data intact. The tiers below are blast radius **if reclaim were ever `Delete`**. **Catastrophic** (would wipe the whole shared export): `cifs-jellyfin-media`, `cifs-plex-media` — the only two with `subdir: /`, on `//NAS/media`. **Severe** (would wipe one app's data): `cifs-frigate-media`, `cifs-icloud-docker-{mu,andrea}`, `cifs-jdownloader-media`, `cifs-makemkv-media`, `cifs-tube-archivist-media`, `cifs-nextcloud-data`, `cifs-paperless-{consume,export,inbox,log,media}`, `cifs-immich-cache`, `cifs-immich-icloud-backup`, `cifs-opencode-andreamosteller`, `cifs-penpot-assets`, `cifs-github-mirror`, `cifs-unifi-backup`, `cifs-db-dumps`. **`cifs-immich-icloud-backup` is broader than it looks**: its subdir is `icloud-backup`, the PARENT of both `icloud-backup/mu` and `icloud-backup/andrea`, so it spans BOTH Apple IDs' backups rather than one app's data — it is mounted `ro` by both consumers, which is the mitigation, not the tier. This list is all 20 (2 catastrophic + 18 severe); if it ever names fewer than the live count, treat the gap as unassessed rather than safe. Full table with sources/subdirs in `docs/sops/storage-safety.md`.
+3. **Use the full StorageClass inventory in `docs/sops/storage-safety.md`.** Include its current dangerous-class list verbatim in storage delegations. Compare it with the live classes before deletion. Treat gaps as unassessed. The share roots `cifs-jellyfin-media` and `cifs-plex-media` span the entire media share. The parent path of `cifs-immich-icloud-backup` spans both accounts even though consumers mount it read-only. PVC quotas do not bound data loss.
 4. **Sub-agent dispatch propagates these rules verbatim.** Do not assume a sub-agent will self-discover the risk.
 5. **New StorageClasses must not pair `subdir: /` with `reclaim: Delete`.** Prefer `Retain` for any class pointing at user data. Update the table in `docs/sops/storage-safety.md` in the same PR.
 

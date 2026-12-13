@@ -24,13 +24,11 @@ Wazuh SIEM correlation (section 13) — runs alongside repo/cluster checks:
 - Surfaces K8s container alert volume; >100/24h at level≥5 implies a noisy app
   or rule mis-tune.
 
-Accepted risks — do NOT surface these as findings:
-- Load accepted risks from the `accepted_risks` table in sweep_history Postgres at the start of every audit (security-check.py does this automatically via `SWEEP_PG_DSN`). Browse via the dashboard `/policies/accepted-risks` or query directly with `runbooks/policy-cli.py risk list`. The legacy `docs/security-accepted-risks.md` file was retired in the Phase 2 policy-in-DB migration (2026-05-27).
-- AR-001: Plaintext secrets in public git history — all rotated or services decommissioned; history cannot be rewritten on a public repo with clones.
-- AR-002: Mosquitto `allow_anonymous true` — IoT VLAN (192.168.32.0/23) only, no external exposure.
-- AR-003: echo-server on external ingress without Authentik — intentional debug tool, no sensitive data.
-- AR-004: open-webui, n8n, iobroker, home-assistant on external ingress without Authentik — each has its own robust auth layer.
-- AR-018: KubeClientCertificateExpiration Prometheus alert — permanent false positive from histogram accumulation after kubelet cert auto-rotation. Verify real cert health via `talosctl -n <ip> read /var/lib/kubelet/pki/kubelet-client-current.pem | openssl x509 -noout -dates` (all expire Jan 5, 2027).
+Accepted risks follow `docs/sops/policy-cli.md`. Use only active, unexpired
+`accepted_risks` in sweep_history Postgres via `security-check.py` with
+`SWEEP_PG_DSN`. Check with `runbooks/policy-cli.py risk list`. Report a failed
+policy lookup as degraded coverage. Never infer acceptance from historical
+examples or renew a risk automatically.
 
 Operating rules:
 - Execute the security runbook or script and classify findings as Critical/Warning/OK.

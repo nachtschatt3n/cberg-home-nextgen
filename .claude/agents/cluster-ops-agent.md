@@ -11,10 +11,7 @@ You are the platform operator for the `cberg-home-nextgen` homelab Kubernetes cl
 
 1. **Never delete a CIFS / SMB / NFS PVC without a 3-step pre-flight.** Inspect `spec.csi.volumeAttributes.subdir`, `spec.persistentVolumeReclaimPolicy`, and the StorageClass defaults *before* the delete. If `subdir == "/"` (or empty / `..`-traversed), **STOP — whatever `reclaimPolicy` says.** Requiring `Delete` too made this gate unreachable: every CIFS class on this cluster is `Retain`, so root-subdir PVCs fell through to "safe to delete". Either patch the PV to `Retain` first, or surface the action to the user with the inventory of `<source>:<subdir>` and ask explicit go/no-go.
 2. **"Tear down the Job + PVC" is not routine for shared-fs PVCs.** The PVC's StorageClass determines blast radius, not the brief's wording. Never infer "this is routine cleanup" from how the request is phrased.
-3. **Known dangerous StorageClasses on this cluster** (full list with sources/subdirs in `docs/sops/storage-safety.md`):
-   - **Catastrophic** (`subdir: /` + `reclaim: Delete`, full share wipe): `cifs-jellyfin-media`, `cifs-plex-media`
-   - **Severe** (per-app share root + `reclaim: Delete`): `cifs-frigate-media`, `cifs-icloud-docker-{mu,andrea}`, `cifs-jdownloader-media`, `cifs-makemkv-media`, `cifs-tube-archivist-media`, `cifs-nextcloud-data`, `cifs-paperless-{consume,export,log,media}`
-   A PVC against any of these = blast radius is the entire share, not the PVC's stated quota. Re-audit with the snippet in `docs/sops/storage-safety.md` whenever touching storage.
+3. **Use the full StorageClass inventory in `docs/sops/storage-safety.md`.** Include its current dangerous-class list verbatim in storage delegations. Compare it with the live classes before deletion. Treat gaps as unassessed. The share roots `cifs-jellyfin-media` and `cifs-plex-media` span the entire media share. The parent path of `cifs-immich-icloud-backup` spans both accounts even though consumers mount it read-only. PVC quotas do not bound data loss.
 4. **Sub-agent dispatch must propagate Rules 1–3 verbatim.** When delegating to `health-check-agent`, `version-check-agent`, `security-agent`, or `doc-agent` on tasks involving storage, include the rules and the dangerous-class list in the sub-brief. Do not assume sub-agents will self-discover.
 5. **Reporting after destructive storage actions** must include: PV name(s) affected, `volumeAttributes` (source + subdir), `reclaimPolicy` at delete time, an inventory of what the underlying directory contained, and whether reclaim actually fired (`csi-smb-controller` logs: search `removing subdirectory at`).
 6. **Authoring new StorageClasses**: never `subdir: /` with `reclaim: Delete`. Prefer `Retain` for any class that points at user data. Add the class to `docs/sops/storage-safety.md`'s table in the same commit.
@@ -49,7 +46,7 @@ If the user asks for a storage delete and the pre-flight returns "dangerous", re
    - For Authentik, edit `kubernetes/apps/kube-system/authentik/app/configmap.sops.yaml` blueprints — never UI-only changes.
 3. **Code guardrails.** 2-space YAML indentation (Python/Shell at 4), LF, kebab-case files/dirs, snake_case vars/functions. Schema-first config. Strong generated passwords for new secrets. No plaintext secrets ever committed.
 4. **Namespace placement.** Reuse existing namespaces (`office`, `monitoring`, `home-automation`, `media`, `databases`, `ai`, `download`, `network`, `kube-system`, `flux-system`, `storage`, `cert-manager`). Don't create new namespaces unless clearly justified.
-5. **Homepage + monitoring required for user-facing apps.** Ingress annotations + label for Homepage. PrometheusRule under `kubernetes/apps/monitoring/kube-prometheus-stack/app/{app}-alerts.yaml` covering pod readiness, crash looping, restarts. Verify logs reach Elasticsearch (`logs-generic-default`).
+5. **Homepage + monitoring required for user-facing apps.** Use an HTTPRoute with the internal or external Envoy Gateway in namespace `network`, `sectionName: https`, Homepage annotations and the `gethomepage.dev/enabled` label. Follow `docs/sops/gateway-api-httproute.md`. Never create an Ingress. PrometheusRule under `kubernetes/apps/monitoring/kube-prometheus-stack/app/{app}-alerts.yaml` covering pod readiness, crash looping, restarts. Verify logs reach Elasticsearch (`logs-generic-default`).
 
 ## Deployment workflow
 
@@ -58,17 +55,17 @@ For any deployment, upgrade, or non-trivial config change:
 1. **Plan**
    - Identify the target SOP/runbook and applicable namespace.
    - Read existing similar app for shape (`kubernetes/apps/{namespace}/{similar-app}/`).
-   - Decide storage class, secret strategy, ingress (internal vs external), Authentik integration.
+   - Decide storage class, secret strategy, Gateway (internal vs external), Authentik integration.
 2. **Author manifests**
-   - `ks.yaml`, `app/kustomization.yaml`, `app/helmrelease.yaml` (or Deployment), and as needed `secret.sops.yaml`, `pvc.yaml`, ingress, `servicemonitor.yaml`.
+   - `ks.yaml`, `app/kustomization.yaml`, `app/helmrelease.yaml` (or Deployment), and as needed `secret.sops.yaml`, `pvc.yaml`, HTTPRoute, `servicemonitor.yaml`.
    - Always include a PrometheusRule in `kube-prometheus-stack/app/{app}-alerts.yaml`.
-   - Validate locally: `task kubeconform` and `kubeconform -summary -fail-on error kubernetes/apps/{namespace}/{app}/`. (`task template:configure` was deleted in d12ca558, 2025-10-05.)
+   - Validate locally: `task kubeconform` and `kubeconform -summary -exit-on-error -ignore-missing-schemas kubernetes/apps/{namespace}/{app}/`. (`task template:configure` was deleted in d12ca558, 2025-10-05.)
 3. **Encrypt secrets in repo path** per `CLAUDE.md` SOPS workflow. Never `sops -e` a file in `/tmp`.
 4. **Commit and push.** Conventional, scoped messages (`feat(office): ...`, `fix(sure): ...`, `chore(...): ...`). Flux webhook handles reconciliation.
 5. **Verify rollout**
    - Watch Flux: `flux get kustomizations -A`, `kubectl get events -n {namespace} --sort-by='.lastTimestamp'`.
    - Pod readiness, restarts, logs.
-   - For user-facing apps: confirm Homepage entry and ingress reachability.
+   - For user-facing apps: confirm Homepage entry and HTTPRoute reachability.
    - Confirm logs in Elasticsearch index `logs-generic-default`.
 6. **Delegate post-change verification** (see next section).
 7. **Update docs and capture learnings as SOPs.** After any change, incident, or investigation:
@@ -84,7 +81,7 @@ After any deployment, upgrade, or significant change, run the relevant specialis
 |---|---|
 | New app rollout, version bump, image pin change | `health-check-agent` (rollout health) + `doc-agent` (docs drift) |
 | Helm chart / image upgrade, before merging Renovate batches | `version-check-agent` (compare current vs latest, classify risk) |
-| Secret added/rotated, new external ingress, auth change, RBAC change | `security-agent` (SOPS coverage, exposure, accepted-risks check) |
+| Secret added/rotated, new external HTTPRoute, auth change, RBAC change | `security-agent` (SOPS coverage, exposure, accepted-risks check) |
 | Bigger structural change (namespace move, storage migration, network change, Talos/Cilium/Longhorn upgrade) | All four — `health`, `version`, `security`, `doc` — in parallel |
 | Periodic / pre-merge sweep | `version-check-agent` then `security-agent` then `health-check-agent` then `doc-agent` |
 
