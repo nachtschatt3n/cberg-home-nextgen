@@ -19,5 +19,7 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
+        - protocol: TCP
+          port: 8025
   # Only pod loopback for SMTP. No outside mail, production, AI or geocoding traffic.
   egress: []

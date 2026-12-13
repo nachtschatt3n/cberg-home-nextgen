@@ -324,17 +324,30 @@ kubectl get imagepolicy -A      # AUTO: resolves to a -b<date>/production-<ts> f
 
 The development image repository and automation each poll every five minutes.
 Verify the selected test tag, the bot commit and the actual running image digest.
-Keep test data synthetic. The internal HTTPS route points only at the application.
+Keep test data synthetic. The two HTTPS routes use the internal gateway only.
 Outbound traffic is disabled, including external AI and place lookup. Use manual
-receipt entry for this stage. Mail goes to a private, ephemeral Mailpit sidecar.
-Use a trusted operator session with port-forward access for the test inbox.
+receipt entry for this stage. SMTP stays on pod loopback. Mailpit retains test
+messages in an ephemeral inbox that clears when the pod is replaced.
+
+In Homepage open **Software Development → Splitfairy Test Mail**. Mailpit
+requires the operator login for both the UI and API. Only authorized operators
+should access it, since the inbox includes test sign-in codes. The dedicated
+SOPS Secret `splitfairy-test-mail` holds the `MP_UI_AUTH` credential. Use the
+username `operator` and copy just the password into a sensitive Wayland clipboard
+on a trusted workstation. Run this from the cluster checkout.
 
 ```bash
-mise exec -- kubectl -n my-software-development port-forward --address 127.0.0.1 deployment/splitfairy-test 8025:8025
+mise exec -- kubectl -n my-software-development get secret splitfairy-test-mail -o jsonpath='{.data.MP_UI_AUTH}' | base64 -d | cut -d: -f2- | wl-copy --sensitive --trim-newline
 ```
 
-Open the Mailpit UI on localhost port 8025. Never share messages or codes.
-Close the forward after sign-in. To hold or roll back a build, remove the
+Clear the clipboard with `wl-copy --clear` after pasting. Use a private browser
+window and close it after testing to clear cached HTTP credentials. Never share
+messages, codes or credentials. Verify anonymous access to both `/` and
+`/api/v1/messages` returns 401. With operator authentication both return 200.
+To retire web access, remove the mail route, Service and matching NetworkPolicy
+port together, then restore the loopback binding. Keep authentication enabled.
+
+To hold or roll back an application build, remove the
 test image policy marker and pin the last known compatible test tag in the
 same GitOps commit. Preserve the test volume and check SQLite compatibility
 before downgrading. Keep the production release marker unchanged.
@@ -571,3 +584,4 @@ reconcile — never patch the Deployment directly (GitOps rule).
   host's ImagePolicy range is `>=0.6.7` (0.6 art line); `ninth-banner-5` keeps the v0.5 line
   (`>=0.5.0 <0.6.0`); `ninth-banner-preview` and its policy/IUA are retired (no redirect).
 - `2026.12.13` Add the independent Splitfairy test channel and its private mail checks.
+- `2026.12.13` Document authenticated internal access to the Splitfairy test inbox.

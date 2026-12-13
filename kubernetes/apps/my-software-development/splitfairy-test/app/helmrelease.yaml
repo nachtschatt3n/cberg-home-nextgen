@@ -100,14 +100,24 @@ spec:
               limits:
                 cpu: 1000m
                 memory: 512Mi
-          # The test inbox is available only through a pod port-forward.
-          # No relay, Service, ingress, auth secret or application data mount.
+          # Mailpit protects UI and API on the internal gateway. Keep SMTP on loopback.
+          # The required secret is scoped to this container. No application data mount.
           mailpit:
             image:
               repository: docker.io/axllent/mailpit
               tag: v1.35.1
             env:
-              MP_UI_BIND_ADDR: "127.0.0.1:8025"
+              MP_UI_BIND_ADDR: "0.0.0.0:8025"
+              MP_UI_AUTH:
+                valueFrom:
+                  secretKeyRef:
+                    name: splitfairy-test-mail
+                    key: MP_UI_AUTH
+              MP_SEND_API_AUTH:
+                valueFrom:
+                  secretKeyRef:
+                    name: splitfairy-test-mail
+                    key: MP_UI_AUTH
               MP_SMTP_BIND_ADDR: "127.0.0.1:1025"
               MP_DISABLE_VERSION_CHECK: "true"
               MP_MAX_MESSAGES: "50"
