@@ -95,7 +95,7 @@ spec:
           app:
             image:
               repository: ghcr.io/open-webui/mcpo
-              tag: git-44ce6d0
+              tag: 0.0.22@sha256:5852ff21811c633bacc5ec56f38a5ccd02ffd9b885cc714d6924fa8f9c48346e
             env:
               - name: PATH
                 value: "/shared/bin:/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
