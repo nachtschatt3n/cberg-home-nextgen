@@ -37,7 +37,7 @@ spec:
           app:
             image:
               repository: ghcr.io/nachtschatt3n/splitfairy
-              tag: test-49147618217-6607ff29eea1c6e5fa8b884ece94e01139bfb5db # {"$imagepolicy": "my-software-development:splitfairy-test:tag"}
+              tag: test-49156853225-4dc03a4f4ca1096d513869cea6fe88b9cbdee264 # {"$imagepolicy": "my-software-development:splitfairy-test:tag"}
               pullPolicy: IfNotPresent
             env:
               NODE_ENV: production
