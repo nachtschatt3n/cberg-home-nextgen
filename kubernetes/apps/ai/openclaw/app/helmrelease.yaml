@@ -514,6 +514,29 @@ spec:
                 install_npm summarize
                 install_npm sag
                 install_npm playwright
+
+                # tripsy-mcp (2026-12-13, operator request): Tripsy travel planner MCP for
+                # Juno. Official release binary, pinned version + sha256 (from the release's
+                # checksums.txt). Installed only when missing/other version; a failed
+                # download or checksum mismatch skips it loudly (Tripsy tools then fail,
+                # nothing else does). No dollar-brace here (Flux postBuild substitution).
+                TRIPSY_VER=2.3.0
+                TRIPSY_SHA=d9f8224fcf34ae9a34eaf16eb62b1bdcb17cf4dda78dbc46ab8fc8302535bbdc
+                if ! /home/node/.openclaw/bin/tripsy-mcp -v 2>/dev/null | grep -q "version $TRIPSY_VER "; then
+                  TRIPSY_TMP=$(mktemp -d /tmp/tripsy.XXXXXX)
+                  TRIPSY_TGZ="tripsy_"$TRIPSY_VER"_linux_amd64.tar.gz"
+                  if curl -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
+                       "https://github.com/tripsyapp/cli/releases/download/v$TRIPSY_VER/$TRIPSY_TGZ" -o "$TRIPSY_TMP/t.tgz" \
+                     && echo "$TRIPSY_SHA  $TRIPSY_TMP/t.tgz" | sha256sum -c - >/dev/null \
+                     && tar -xzf "$TRIPSY_TMP/t.tgz" -C "$TRIPSY_TMP" ./tripsy-mcp; then
+                    install -m 0755 "$TRIPSY_TMP/tripsy-mcp" /home/node/.openclaw/bin/tripsy-mcp
+                    chown 1000:1000 /home/node/.openclaw/bin/tripsy-mcp
+                    echo "Installed tripsy-mcp $TRIPSY_VER"
+                  else
+                    echo "WARN: tripsy-mcp $TRIPSY_VER download/checksum failed -- Tripsy tools unavailable"
+                  fi
+                  # /tmp is the init container's own scratch; it is discarded with it.
+                fi
                 install_npm @playwright/mcp
                 # Discord channel plugin: split out of openclaw core into
                 # @openclaw/discord. Provides the actual Discord Gateway
@@ -2589,6 +2612,40 @@ spec:
                       const cur = Array.isArray(a.tools.deny) ? a.tools.deny : [];
                       a.tools.deny = Array.from(new Set(cur.concat(famMcpTools)));
                     }
+                  });
+
+                  // -- Tripsy (2026-12-13, operator request): travel planner, full CRUD --
+                  // One stdio server PER PERSON, each with that person's own Tripsy token
+                  // (openclaw-secret TRIPSY_TOKEN_<PERSON>, passed as a `$${VAR}` reference
+                  // expanded by OpenClaw at load: the value never lands in git or
+                  // openclaw.json). Only that person's full agent gets the tools; every
+                  // other agent denies them. Blocked even for the owner:
+                  // tripsy_raw_request (--disable-raw-request + deny) and
+                  // tripsy_collaborators_invite (emails outside people; cannot be unsent).
+                  // A person without a token gets no server at all.
+                  const tripsyPeople = [
+                    { server: 'tripsy_mathias', agent: 'main', tokenEnv: 'TRIPSY_TOKEN_MATHIAS' },
+                    { server: 'tripsy_andrea', agent: 'juno-andrea', tokenEnv: 'TRIPSY_TOKEN_ANDREA' },
+                  ];
+                  tripsyPeople.forEach((tp) => {
+                    delete cfg.mcp.servers[tp.server];
+                    if (!(process.env[tp.tokenEnv] || '').trim()) return;
+                    cfg.mcp.servers[tp.server] = {
+                      command: '/home/node/.openclaw/bin/tripsy-mcp',
+                      args: ['--disable-raw-request'],
+                      env: { TRIPSY_TOKEN: '$' + '{' + tp.tokenEnv + '}', TRIPSY_AUTH_BACKEND: 'file',
+                             TRIPSY_CONFIG_DIR: '/home/node/.openclaw/tripsy/' + tp.agent,
+                             HOME: '/home/node' },
+                    };
+                    (cfg.agents.list || []).forEach((a) => {
+                      if (!a || !a.id) return;
+                      a.tools = a.tools || {};
+                      const deny = Array.isArray(a.tools.deny) ? a.tools.deny : [];
+                      const extra = a.id === tp.agent
+                        ? [tp.server + '__tripsy_collaborators_invite', tp.server + '__tripsy_raw_request']
+                        : [tp.server + '__*'];
+                      a.tools.deny = Array.from(new Set(deny.concat(extra)));
+                    });
                   });
 
                   delete cfg.model;
