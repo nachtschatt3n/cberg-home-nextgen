@@ -331,3 +331,21 @@ spec:
     - group: ""
       kind: Service
       name: ak-outpost-memory-machine-forward-auth
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: splitfairy-mail-outpost-access
+  namespace: kube-system
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: my-software-development
+    - group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+      namespace: my-software-development
+  to:
+    - group: ""
+      kind: Service
+      name: ak-outpost-splitfairy-mail-forward-auth
