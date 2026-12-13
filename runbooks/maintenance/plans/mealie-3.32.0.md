@@ -166,6 +166,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-12"                 # first generated 2026-12-03; re-validated 2026-12-12 (reviewer corrections applied in place:
                                         # live counts, two-way sync contract, findings and conflicts re-measured). Needs a re-review.
+needs_replan: "minor-or-major-drift: upstream moved v3.32.0 -> v3.33.0 (minor); a re-assessment is needed"
+needs_replan_since: "2026-12-13"
 ---
 
 # Mealie - image v3.31.0 -> v3.32.0 (Family Hub scan clean; two Alembic revisions)
