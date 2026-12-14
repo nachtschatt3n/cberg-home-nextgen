@@ -35,7 +35,7 @@ rollback_class: git-revert    # The production runtime is Rails + puma and never
                               # inheritance. Removing it changes the image's SHAPE,
                               # not what the software can do. Undo = revert the
                               # Dockerfile commit and rebuild (§9.2).
-status: blocked   # 2026-12-14 final scheduler: BLOCKED: depends_on absenty-production-rebaseline (not executed, needs its own review) + >=24h soak + §2.0 <BASELINE_TAG> one-edit re-plan + operator answer to §12 Q1, then re-review; no merges to absenty prod/dev meanwhile. Earliest sun-attended 2027-01-03
+status: blocked   # 2026-12-14 final scheduler: BLOCKED: depends_on absenty-production-rebaseline (not executed, needs its own review) + >=24h soak + §2.0 <BASELINE_TAG> one-edit re-plan (§12 Q1 ANSWERED 2026-12-14: committed as absenty PR #123, unmerged) then re-review; no merges to absenty prod/dev meanwhile. Earliest sun-attended 2027-01-03
 window: null   # 2026-12-14: blocked, no window
                # and sat-attended budgets, §7.4 needs a browser check, and §12 Q1
                # needs an operator decision. Not a Monday (§11.1). Not before
@@ -316,7 +316,11 @@ the gate did not run, and that is a FAIL, not a pass.**
 
 ```bash
 cd /Users/mu/code/absenty
-# 3.0 Bring the worktree onto origin/development WITHOUT touching the
+# 3.0 SUPERSEDED 2026-12-14: the change is committed as absenty PR #123 and the
+#     worktree is clean on origin/development (§5a UPDATE). Replace this block in
+#     the §2.0 re-plan with: git fetch origin; git status --porcelain (expect empty);
+#     gh pr view 123 --json state,mergeable (expect OPEN, MERGEABLE).
+# 3.0 (old) Bring the worktree onto origin/development WITHOUT touching the
 #     uncommitted Dockerfile (§5a). Measured 2026-12-12: local HEAD f5e9b0f5 is
 #     25 commits behind origin/development caea96c5 (fast-forwardable), and none
 #     of those 25 commits touches the Dockerfile.
@@ -629,6 +633,17 @@ decoration:
 ## 5) The change
 
 ### 5a) The change is ALREADY WRITTEN, uncommitted, in the absenty worktree
+
+**UPDATE 2026-12-14 (operator answer to §12 Q1: "fix it and clean up the uncommitted files").**
+The worktree was fast-forwarded to `caea96c5` (the incoming range did not touch
+the Dockerfile; diff re-read and matched the table below). The change was then
+committed unchanged on branch `build/node-free-production-runtime` and opened as
+**absenty PR #123** against `development`. It is NOT merged. The local worktree is
+clean on `development` at `origin/development`. So §3.0's fast-forward and the
+"commit the worktree Dockerfile" step are superseded: execution step 2 is now
+"merge PR #123" (that roll is the dev-lane change). PR #123's validation build
+checks the `dev` target only; the `production` target is first built by the
+promotion PR (step 3). The text below is kept as history.
 
 **Confirmed read-only 2026-12-12** (first 2026-09-20). `/Users/mu/code/absenty`
 has a modified, uncommitted `Dockerfile` (` M Dockerfile`, +34/−13, mtime
@@ -1131,7 +1146,8 @@ deliberate.
 Order inside the window:
 
 1. §3 pre-checks (incl. §3.0 fast-forward), all four premises PASS.
-2. Commit the worktree Dockerfile on `development` (§12 Q1), push; CI builds on
+2. Merge absenty PR #123 into `development` (§12 Q1 answered 2026-12-14; the commit
+   already exists, nothing to write in the worktree); CI builds on
    `absenty-build-k8s`; the dev automation rolls the dev lane; §7.3 on dev; soak.
 3. Promotion: merge `development` → `production` (the absenty PR flow). CI
    publishes `production-<NEW_TS>`. Production does NOT roll (suspended).
@@ -1310,7 +1326,9 @@ UTC, e.g. `production-20261207164738`), publishing new `production-<ts>` and
 
 ## 12) Open questions for the operator
 
-1. **The uncommitted Dockerfile (§5a).** It matches §5 exactly and is dated to
+1. **ANSWERED 2026-12-14: commit it.** Committed unchanged as absenty PR #123
+   (branch `build/node-free-production-runtime`, unmerged); worktree cleaned.
+   Original question: **The uncommitted Dockerfile (§5a).** It matches §5 exactly and is dated to
    the deferred 2026-09-13 window. Commit that working copy as-is at execution
    time (after §3.0's fast-forward), or discard it and re-derive from §5 so the
    change has a clean, reviewed provenance? Needed before §9.1 step 2.
@@ -1320,6 +1338,11 @@ UTC, e.g. `production-20261207164738`), publishing new `production-<ts>` and
    window, #119 (ruby 4.0) strictly after. The SHA premises enforce it.
 
 ## Refinement log
+
+- **2026-12-14 (operator answer to §12 Q1).** Dockerfile committed unchanged as
+  absenty PR #123 against `development` (not merged); worktree fast-forwarded to
+  `caea96c5` and clean. §3.0 marked superseded, execution step 2 now merges PR #123.
+  The `development-source-is-unchanged` premise still holds until that merge.
 
 - **2026-12-14 (reviewer corrections applied).** All changes below were
   verified live first.
