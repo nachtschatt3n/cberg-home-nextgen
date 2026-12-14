@@ -53,8 +53,8 @@ security_ref: F-61035b6e              # the security content upstream lists for 
                                       # plan envoy-proxy-config-distroless-v1.39.4 (file name kept; it now targets distroless-v1.39.5). Detail stays on the DB record.
 finding_refs: [F-10b4fee2]            # version row "distroless-v1.39.1 -> distroless-v1.40.0 (minor)", cycle aba6b526
 review: null
-status: blocked   # BLOCKED 2026-10-15 (planner, sweep aba6b526): no Envoy Gateway release compiles or supports Envoy 1.40 (EG matrix: v1.9 <-> distroless-v1.39.x only; "Compatibility with … newer Envoy Proxy minor versions has not been tested and is unknown"; EG main = distroless-dev). Deny rule *envoyproxy/envoy* forbids a MINOR pin move outside the gateway-helm chart bump. UNBLOCK = an EG v1.10.x release whose api/v1alpha1/shared_types.go DefaultEnvoyProxyImage is distroless-v1.40.x -> then this plan is SUPERSEDED by an envoy-gateway-<v1.10.x> chart plan that moves this pin in the same commit (§6).
-window: null
+status: superseded   # 2026-12-14 final scheduler: RETIRED superseded: the envoy-gateway-1.10.0 chart plan moved the pin with the controller (a4f69de20, 2026-12-01) to distroless-v1.40.2
+window: null   # 2026-12-14: retired, no window
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/envoy-gateway-upgrade.md

@@ -26,8 +26,7 @@ touches:
     - public-edge                     # a wrong bot/TLS setting hits the Alexa skill dispatch path and all external HTTPRoutes
 depends_on: []
 conflicts_with:
-  - envoy-gateway-1.10.0              # its verification reads the same public edge (tunnel to envoy-external); keep attribution clean
-  - talos-linux-1.14.5                # reboots nodes; would blind gate 4.3 (tunnel) and could kill the kubeconfig-backed state backend mid-plan
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): envoy-gateway-1.10.0, talos-linux-1.14.5
   - flux-oci-chart-sources            # restarts shared pods the same night; do not mix with a Cloudflare edge change
 exclusive: false
 security_ref: null

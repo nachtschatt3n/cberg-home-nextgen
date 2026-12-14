@@ -54,24 +54,17 @@ touches:
   shared: [flux-sources, cni-adjacent, cert-manager, storage/longhorn, monitoring, authentik, public-dns]
 depends_on: []
 conflicts_with:                         # Re-derived 2026-12-12 from every non-terminal plan's frontmatter (the scheduler
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): flux-fleet-0.64.1, cilium-1.20.5, coredns-1.50.5, kube-prometheus-stack-94.5.0, intel-fleet-0.37.2, paperless-ngx-fleet-3.5.0, descheduler-0.37.0, frigate-reolink-go2rtc-flv
                                         # honours either side; superseded talos-linux-1.14.5, anythingllm-1.19,
                                         # redis-fleet-8.10.3, postgres-digest-refresh-2026-11 dropped for their live successors).
-  - flux-fleet-0.64.1                   # draft: bumps flux-operator (restarts the operator pod) + flux-instance; a same-slot
                                         # Flux control-plane change makes a Stage 3 reconcile failure unattributable. Lists us back.
   - flux-reconciler-impersonation       # rewrites FluxInstance patches + controller identity (every reconcile)
   - helm-drift-detection                # sat-attended:2026-12-19 (the eve): adds spec.driftDetection to all 6 Stage 3 HRs
   - etcd-timeouts-5000-500              # etcd/apiserver restarts: the very instability this slice's gate refuses to run under
   - talos-linux-1.14.6                  # node roll restarts source-controller (cold cache) + every Stage 3 workload
   - talos-power-tuning-ab               # node-level change; same reason
-  - cilium-1.20.5                       # exclusive CNI change; names Flux as its rollback machinery
-  - coredns-1.50.5                      # source-controller resolves ghcr.io / registry.k8s.io through CoreDNS
   - longhorn-1.13.0                     # storage control-plane move; its reconcile storm shares this plan's revert path
-  - kube-prometheus-stack-94.5.0        # the etcd gate (2(0), 4.0) reads Prometheus: the window's instrument
-  - intel-fleet-0.37.2                  # edits the SAME three intel helmrelease.yaml files (spec.chart.spec.version)
   - intel-fleet-0.37.3                  # same three files; lists us back
-  - paperless-ngx-fleet-3.5.0           # edits the SAME office/paperless-ngx helmrelease.yaml; lists us back
-  - descheduler-0.37.0                  # awaiting-soak; evicts pods mid-roll (falco/NFD) and is a stage 4 chart
-  - frigate-reolink-go2rtc-flv          # vetted; carried from the 2026-11-03 review (igpu consumer: NFD/Intel labels gate it)
   # plan-refine 2026-12-13: dead ref(s) mcpo-0.0.22 pruned
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it

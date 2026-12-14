@@ -37,17 +37,13 @@ touches:
     - monitoring                      # the gates' instrument (Prometheus is reached through the same apiserver VIP)
 depends_on: []
 conflicts_with:
-  - redis-fleet-8.10.3   # reciprocal, 2026-11-02 sweep 2ad957af
-  - talos-linux-1.14.5   # reciprocal, 2026-11-02 sweep 2ad957af
-  - talos-linux-1.14.2                # history only: that node roll ran 11-01 and is superseded by talos-linux-1.14.5 (listed
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): redis-fleet-8.10.3, talos-linux-1.14.5, talos-linux-1.14.2, n8n-2.39.8, paperless-db-13.0.2
                                       # above, sun 11-22, AFTER this plan). Kept so the pairing stays visible in the record.
   - talos-power-tuning-ab             # talosctl apply-config on the same 3 nodes (live SysfsConfig A/B); a config apply from
                                       # two plans in one slot makes "the config on the node" ambiguous
   - multus-macvlan-foundation         # reference plan, also talosctl apply-config on the same nodes
   - longhorn-1.13.0                   # exclusive storage-engine upgrade (11-15): its gates also read etcd health; one risky
                                       # change per window
-  - n8n-2.39.8                        # backup-restore stacking rule
-  - paperless-db-13.0.2               # backup-restore stacking rule
 exclusive: false                      # not exclusive: nothing structural forbids a no-risk co-tenant, but see nocodb above
 security_ref: null
 capability_change: true               # TRUE: node-loss failover goes from ~1-2 s to ~5-10 s (randomised election timeout 5-10 s),
@@ -65,9 +61,9 @@ finding_refs:
                                       # remedy and does not remove the CI cause. Close only after the post-window soak (4.6).
   - F-27a3f024                        # "etcd leader changes: 23 in 24h" (the sweep's measurement of the same event)
 review: ready-for-go@2026-10-13   # plan-reviewer 2026-10-13 (2nd pass): ready-for-go, 0 blocking; vetted at operator request (AskUserQuestion 2026-10-13)
-status: blocked
+status: blocked   # 2026-12-14 final scheduler: BLOCKED: etcd 24h leader changes 20 (NO-GO >=6) pending the CI-disk-fix judgement ~2026-12-19; `talosctl service etcd restart` is refused on v1.14.x so re-plan around per-node reboots AFTER the Talos roll + >=24h 0-election soak (re-price to high)
 blocked_reason: "2026-11-03 NOW run: step 3.4 `talosctl service etcd restart` is refused by Talos 1.14.1 (service etcd does not support restart via API), so apply-config alone never changes the running process. Aborted after .11 apply, config rolled back, 0 elections. Plan needs a revised restart mechanism (likely a rolling node reboot via docs/sops/talos-upgrade.md in an allow_reboot slot) and re-review."
-window: null
+window: null   # 2026-12-14: blocked, no window
 old_window: "sun-attended:2026-11-08"   # OPERATOR-CHOSEN 2026-10-13 (AskUserQuestion). nocodb-2026.09.1 moved off this slot (risk-class stacking). 110 of 180 min; runs BEFORE talos-linux-1.14.5 (11-22) on purpose (operator ordering 2026-11-02), 7 days before longhorn-1.13.0 (11-15). HUMAN-GATED: needs a fresh operator GO recorded for this dated slot.
 premises:
   - id: nodes-on-talos-1.14

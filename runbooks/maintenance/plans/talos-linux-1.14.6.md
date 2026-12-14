@@ -64,45 +64,19 @@ touches:
 depends_on:
 - longhorn-1.13.0
 conflicts_with:
-- talos-linux-1.14.5                # superseded sibling; edits the same talosVersion line.
-- coredns-1.50.5
-- envoy-gateway-1.10.0
-- envoy-proxy-config-distroless-v1.40.0
-- envoy-proxy-config-distroless-v1.40.2
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): talos-linux-1.14.5, coredns-1.50.5, envoy-gateway-1.10.0, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2, frigate-reolink-go2rtc-flv, icloud-drive-fleet-2.3.0, kube-prometheus-stack-93.3.0, n8n-2.47.7, nextcloud-mcp-0.206.0, nextcloud-mcp-0.211.1, nocodb-2026.10.1, otel-operator-0.27.2, postgres-digest-refresh-2026-11, postgres-fleet-18.7-alpine, postgres-fleet-18.7-bookworm, redis-fleet-8.10.3, nextcloud-12.0.2, nextcloud-9.4.5, cilium-1.20.5, flux-fleet-0.63.0, flux-fleet-0.63.1, flux-fleet-0.64.0, postgres-fleet-19.0, otbr-0.5.0, ha-voice-next-gen, home-assistant-2026.11.3
 - etcd-timeouts-5000-500
 - flux-oci-chart-sources
 - flux-reconciler-impersonation
-- frigate-reolink-go2rtc-flv
 - helm-drift-detection
-- icloud-drive-fleet-2.3.0
-- kube-prometheus-stack-93.3.0
 - longhorn-1.13.0
 - mac-tooling-pins-2026-11
 - multus-macvlan-foundation
-- n8n-2.47.7
-- nextcloud-mcp-0.206.0
-- nextcloud-mcp-0.211.1
-- nocodb-2026.10.1
 - otbr-0.4.0
 - otbr-thread-rcp-recovery
-- otel-operator-0.27.2
-- postgres-digest-refresh-2026-11
-- postgres-fleet-18.7-alpine
-- postgres-fleet-18.7-bookworm
-- redis-fleet-8.10.3
 - talos-power-tuning-ab
-- nextcloud-12.0.2   # plan-refine 2026-11-26: successor of a dead ref
-- nextcloud-9.4.5   # plan-refine 2026-11-26: successor of a dead ref
-- cilium-1.20.5   # re-plan 2026-12-04: open plan on shared infra / same window
 - authentik-2026.11.0   # re-plan 2026-12-04: open plan on shared infra / same window
 - intel-fleet-0.37.3   # re-plan 2026-12-04: open plan on shared infra / same window
-- flux-fleet-0.63.0   # re-plan 2026-12-04: open plan on shared infra / same window
-- flux-fleet-0.63.1   # re-plan 2026-12-04: open plan on shared infra / same window
-- flux-fleet-0.64.0   # re-plan 2026-12-04: open plan on shared infra / same window
-- postgres-fleet-19.0   # re-plan 2026-12-04: open plan on shared infra / same window
-- otbr-0.5.0   # re-plan 2026-12-04: open plan on shared infra / same window
-- ha-voice-next-gen   # re-plan 2026-12-04: open plan on shared infra / same window
-- home-assistant-2026.11.3   # re-plan 2026-12-04: open plan on shared infra / same window
 # plan-refine 2026-11-26: dead ref(s) immich-machine-learning-3.4.1, immich-server-3.4.1, iobroker-v12.0.0-digest-005ba9c, music-assistant-skill-b1ef33a, nextcloud-9.4.3, tube-archivist-elasticsearch-9.5.5, unpoller-5.9.5 pruned
 capability_change: true
 rollback_class: git-revert
@@ -119,8 +93,9 @@ finding_refs:
 - F-2cb2dbc9
 - F-e8bb3113
 - F-3625b9f6
-status: draft
-window: null
+status: blocked   # 2026-12-14 final scheduler: BLOCKED: etcd leader churn 16-20/24h (limit 5.5); depends_on longhorn-1.13.0 (blocked); target stale (v1.14.8 published) -> re-derive every pinned value, then fresh review. Earliest free sun-attended 2027-01-03
+blocked_reason: "2026-12-08 re-plan (section 1.0b): etcd is NOT quiet. Leader changes 46-47 in 24 h and 167-182 in 7 d (limit 5.5 per 24 h, section 2.1a), 4 in the last 2 h (limit 0); the 24 h line was satisfiable in 21 of 169 hourly reads in the last 7 d and in none since 2026-12-02. Owned by F-27a3f024 / F-33873912, not by this plan. Second blocker: depends_on longhorn-1.13.0 is draft and not executed (chart 1.12.2 live). Unblock = both gates of section 2.1a lines 1-2 pass on the morning of a sun-attended slot AND the dependency is executed or dropped by the operator; then status draft and a fresh review."
+window: null   # 2026-12-14: blocked, no window
 premises:
 - id: nodes-on-v1.14.1
   why: '`current:` claims all three nodes run v1.14.1. A node already on v1.14.4/v1.14.5, a node still on something older, or a fourth node prints a different string and fails.'
@@ -130,9 +105,9 @@ premises:
   why: Pre-window etcd is one server_version group, 3.7.x, count 3 (3.7.1 x3 re-read 2026-10-31 via talosctl etcd status; live 2026-11-27 count 3 at 3.7.1). A mixed cluster (a half-done earlier roll) prints a second group and fails. After this roll the same query must read 3.7.4 x3 (§4.3 CONTENTS ASSERTION 6). Reads Prometheus through the apiserver service proxy.
   run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=count%20by%20(server_version)%20(etcd_server_version)'
   expect_matches: ^\{"status":"success","data":\{"resultType":"vector","result":\[\{"metric":\{"server_version":"3\.7\.[0-9]+"\},"value":\[[0-9.]+,"3"\]\}\]\}\}$
-- id: etcd-wal-fsync-p99-below-50ms-10m
-  why: 'HARD etcd-quiet gate (new 2026-11-16): the WORST member''s 10-minute WAL fsync p99 is below 50 ms. Shared consumer NVMe (etcd + Longhorn + images) spikes 23-110 ms on busy days (2026-11-16: 88 ms on .11 over 5 m earlier; re-read 07:00Z over 10 m: 25.5 / 24.9 / 14.8 ms, passes; LIVE 2026-11-27: 0.02659 = 26.6 ms, passes). Scalar via `jq -r` since 2026-11-27: histogram_quantile over an unscraped/empty histogram prints NaN or `null`: neither matches, so it fails closed. Regex dry-tested: "0.0318", "0.0499", "0.0265854335260115" pass; "0.0880", "0.05", "0.1", "NaN", "null" fail.'
-  run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(histogram_quantile(0.99,sum%20by%20(le,instance)(rate(etcd_disk_wal_fsync_duration_seconds_bucket%5B10m%5D))))' | jq -r '.data.result[0].value[1]'
+- id: etcd-wal-fsync-p99-below-50ms-24h
+  why: 'SUSTAINED-shift detector (restated 2026-12-08, section 1.0b): the WORST member''s WAL fsync p99 over 24 h is below 50 ms. It replaces the 10-minute premise, which is a window-moment reading and failed a static check at random (52 burst episodes of 5-30 min in 7 d, so a single 10-min read fails about 1 time in 20, 1 in 5 at 23Z). The 10-minute < 50 ms HARD gate is NOT relaxed: it is section 2.1a line 4 and `etcdquiet.py` (section 2.2) at the GO, twice at window start and before EVERY drain. Measured 2026-12-08 over 7 d at 15-min steps (673 points): 24.1-28.0 ms, never failing; live 0.02652. It CAN fail: the same expression over 1 h read 0.071-0.105 on 2026-12-04 23:06-23:56Z, and a disk whose tail moved into the 32-64 ms bucket for a day prints 0.05+. NaN / null (unscraped histogram) match nothing and fail closed. Regex unchanged from the 10-min premise (dry-tested: "0.0265", "0.0499" pass; "0.0529", "0.05", "0.1189", "NaN", "null" fail).'
+  run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(histogram_quantile(0.99,sum%20by%20(le,instance)(rate(etcd_disk_wal_fsync_duration_seconds_bucket%5B24h%5D))))' | jq -r '.data.result[0].value[1]'
   expect_matches: ^0\.0[0-4]\d*$
 - id: factory-publishes-schematic-v1.14.7
   why: 'The Image Factory serves the OCI index for our schematic at v1.14.7 and its linux/amd64 entry is the digest measured 2026-11-27 (sha256:2db295cf...e8fd; the first request after a release builds the image on demand and can take minutes, so a premise timeout (60 s) on a COLD factory is a retry-once, not a NO-GO; section 3.1 is the hard gate with the v9.9.9 -> 404 control, re-run 2026-11-27: v1.14.7 HTTP 200, v9.9.9 HTTP 404). Content-pinned: an intercepting middlebox answering every path, or a silently re-published tag, fails it.'
@@ -211,9 +186,7 @@ sops_refs:
 - docs/sops/monitoring.md
 - docs/sops/unifi-device-firmware.md
 - docs/sops/maintenance-windows.md
-generated: '2026-11-16'   # re-planned in place 2026-12-04 (see 1.0a); earlier 2026-11-27 (upgrade-planner, nightly window Step 0.5): v1.14.6 -> v1.14.7, premises -> scalars, Phase K deferred
-needs_replan: "premise-fail: etcd-wal-fsync-p99-below-50ms-10m: got '0.0529047272727267', want match /^0\\.0[0-4]\\d*$/"
-needs_replan_since: "2026-12-07"
+generated: '2026-11-16'   # re-planned in place 2026-12-08 (see 1.0b: fsync premise restated, status blocked on etcd churn); 2026-12-04 (see 1.0a); earlier 2026-11-27 (upgrade-planner, nightly window Step 0.5): v1.14.6 -> v1.14.7, premises -> scalars, Phase K deferred
 ---
 
 # Talos Linux node roll — v1.14.1 → v1.14.7 (retargeted in place from v1.14.6, 2026-11-27); Kubernetes Phase K DEFERRED
@@ -236,6 +209,62 @@ needs_replan_since: "2026-12-07"
 > **v1.14.5 → v1.14.6 per-commit reading** (§1.2); (5) the verdict on **stacking `etcd-timeouts-5000-500`** (§1.4: do not).
 
 ## 1) Summary & why held
+
+### 1.0b Re-plan 2026-12-08 (upgrade-planner, premise-fail flag on the fsync premise): gate kept at 50 ms, premise restated, plan BLOCKED on etcd churn
+
+**Why the flag fired.** `plan-refine` read `etcd-wal-fsync-p99-below-50ms-10m` at 0.0529 (2026-12-07) and 0.0596 (2026-12-08); a third read
+during this re-plan (02:05Z) printed 0.1189. Measured 2026-12-08 ~02:05Z through the apiserver service proxy, `histogram_quantile(0.99, sum by
+(le,instance)(rate(etcd_disk_wal_fsync_duration_seconds_bucket[10m])))`. Control: 15 bucket series per member x 3 members, 1.63-1.69 million
+fsyncs per member in 24 h, so no member is blind.
+
+| Member | 10-min p99, 24 h (min / median / p90 / max) | share of reads < 50 ms, 24 h | same, 7 d (median / max / share) | p99 over the whole 24 h / 7 d | p50 |
+|---|---|---|---|---|---|
+| `.11` | 15.9 / 24.4 / 27.3 / 125 ms | 99.3 % | 23.6 / 195 ms / 99.2 % | 25.1 / 24.0 ms | 3.7 ms |
+| `.12` | 15.9 / 24.1 / 31.3 / 428 ms | 94.8 % | 23.3 / 596 ms / 95.7 % | 26.5 / 26.3 ms | 3.8 ms |
+| `.13` | 14.0 / 14.9 / 16.0 / 60 ms | 99.3 % | 14.8 / 84 ms / 99.5 % | 15.2 / 15.1 ms | 3.6 ms |
+
+- **Not a constant shift.** The worst-member median is 24-26 ms on every one of the last 8 days and the 24 h p99 has stayed inside 24.1-28.0 ms
+  for 7 d. The histogram's buckets double (16, 32, 64 ms ...), so 52.9 and 59.6 ms are interpolations inside the 32-64 ms bucket: a 10-minute
+  window in which a little over 1 % of fsyncs were slow.
+- **It is bursts.** 52 episodes in 7 d (about 7 a day) in which some member's 10-min p99 is >= 50 ms, each 5-30 min, peaks 52-596 ms.
+  `.12` is in 47 of the 52, `.11` in 12, `.13` in 6. Worst-member reads pass 93.8 % (24 h) and 95.3 % (7 d) of the time.
+- **Time of day: one weak pattern, otherwise none.** A burst starts at 23:01-23:11Z on 6 of the last 7 nights (the Longhorn
+  `daily-backup-all-volumes` job, 23:00 UTC); 23Z passes 79 % and 22Z 88 % of reads against 93-100 % for every other hour. The other ~45
+  episodes are spread over all hours, including 08-12Z (the `sun-attended` hours: 43-48 of 48 reads pass on each of the last 7 days; Sunday
+  2026-12-06 44/48, max 225 ms). No hour is burst-free across the week, so "schedule the roll for an hour where it holds" is not available.
+- **Was the fsync leg of the start gate satisfiable?** Yes, most of the time: two reads 15 min apart both < 50 ms hold at 1833 of 2017
+  five-minute start points in 7 d (91 %). A burst is a wait-and-re-read at window start, not a NO-GO for the day (rule in 2.1a).
+- **Not a saturated disk, as far as node metrics can show.** NVMe busy fraction 12-16 % averaged over 24 h (worst 5 min 25-43 %), iowait
+  0.006-0.013 cores, backend commit p99 15-20 ms. `.12` writes the most (13.3 MB/s against 5.8 on `.11` and 9.9 on `.13`) and carries load15
+  14.5. SMART / NVMe wear was NOT read (no read path used in this re-plan), so a failing drive on `.12` is not excluded.
+
+**Decision: the 50 ms gate is kept as it is; only the place it is checked changed.** A 10-minute reading is a statement about the moment a
+node is drained. As a static `premises:` entry it fails about 1 run in 20 for reasons that say nothing about whether the plan's facts are
+stale, which is the class of the three gates moved out on 2026-12-04. So:
+1. The 10-minute < 50 ms check is now line 4 of section 2.1a, and stays enforced by `etcdquiet.py` (section 2.2, unchanged): at the GO, twice
+   >= 15 min apart at window start, and in node mode before EVERY drain. Nothing about when a node may be drained got easier.
+2. `premises:` carries `etcd-wal-fsync-p99-below-50ms-24h` instead: same expression, same 50 ms, 24 h window. It answers the question a
+   premise can answer (has the disk tail shifted for a day?) and it would have caught a sustained shift, which the measurements above rule out
+   for now. Premise count stays 19.
+3. Raising the threshold was considered and rejected. `docs/sops/talos-upgrade.md` section 14 records the 2026-09-27 roll: each drain put
+   fdatasync stalls on the two SURVIVORS, and its pre-start line is the same < 50 ms. With one member down a 3-member etcd has no spare, so a
+   survivor stalling in a burst is exactly the case the gate exists for; the bursts above are a reason to keep it, not to widen it.
+
+**Why the plan is `status: blocked` and not `draft`.** The fsync premise was a plan defect and is repaired. The plan still cannot run:
+- **etcd churn is far over the NO-GO line and got worse.** Leader changes per member: 46 / 46 / 47 in 24 h, 167 / 171 / 182 in 7 d, 4 in the
+  last 2 h (limits: <= 5.5 and 0). Per day: 12-01 5, 12-02 20, 12-03 20, 12-04 6, 12-05 43, 12-06 46, 12-07 45. The 24 h line held at 21 of 169
+  hourly reads in 7 d, none after 2026-12-02; the 2 h line at 288 of 673. Heartbeat send failures 222-286 per member in 24 h. Sunday
+  2026-12-06 was therefore a NO-GO and Sunday 2026-12-13 is one too unless the churn stops first. Owner: F-27a3f024 / F-33873912.
+- `depends_on: [longhorn-1.13.0]` is still unexecuted (plan `draft`, HelmRelease `longhorn` chart 1.12.2 Ready).
+
+**Target re-checked: stays v1.14.7.** `gh api repos/siderolabs/talos/releases` 2026-12-08: newest stable 1.14.x is v1.14.7 (2026-11-24);
+v1.13.13 is another line. PR #248 reads `v1.14.1 -> v1.14.7` (node image line in `talconfig.yaml`); PR #247 is the talosctl CLI pin and runs
+last. Nodes 3 x Talos v1.14.1 / 6.18.51 / kubelet v1.36.0; `talosVersion: v1.14.1`, `kubernetesVersion: v1.36.0`.
+
+**Premises 2026-12-08 02:1xZ.** 17 of the 19 old premises passed. Besides the 10-min fsync premise, `build-info-scraped-12` printed `9`;
+a re-read minutes later printed 12 (3 each for apiserver, kubelet, scheduler, controller-manager; all 12 targets `up`), and a 3-day range shows
+one other dip (11 at 2026-12-06 01:37Z). It is a scrape gap of one job, coinciding with the elections of that hour, not a version change. The
+premise is left as it is: it is doing its job as a blind-instrument check, and it will stop flapping when the churn does.
 
 ### 1.0a Re-plan 2026-12-04 (upgrade-planner, premise-fail flag): target stays v1.14.7, window-start gates moved out of `premises:`
 
@@ -489,17 +518,23 @@ PRE-roll world (`nodes-on-v1.14.1`, etcd `3.7.1` x3, `kubelets-on-1.36.0`) and s
 (Earlier the same day `etcd-elections-last-2h-zero` and `etcd-wal-fsync-p99-below-50ms-10m` also failed; by 07:00Z both read clean, which is
 why section 2.2 demands two reads 15 minutes apart.) The factory premise can take > 60 s on a cold tag: retry ONCE; a second failure is NO-GO.
 
-### 2.1a Window-start-only hard gates (moved out of `premises:` on 2026-12-04; run at the operator GO and at window start, NEVER mid-roll)
+### 2.1a Window-start-only hard gates (moved out of `premises:` on 2026-12-04, fsync line 4 on 2026-12-08; run at the operator GO and at window start, NEVER mid-roll)
 
 ```bash
 Q='/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query='
 kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))" | jq -r '.data.result[0].value[1]'   # PASS: value <= 5.5 (same limit etcdquiet.py enforces; NOT merely < 6) ; FAIL (NO-GO): 12.0042 on 2026-12-04, null (no data) also fails
 kubectl get --raw "${Q}max(increase(etcd_server_leader_changes_seen_total%5B2h%5D))" | jq -r '.data.result[0].value[1]'    # PASS: exactly 0 ; FAIL: any non-zero float or null
 kubectl get pods -n backup --field-selector=status.phase=Running -o name | grep -c offsite                                 # PASS: exactly 0 ; FAIL: 1 on 2026-12-04 (offsite-backup-core-29939080)
+kubectl get --raw "${Q}max(histogram_quantile(0.99,sum%20by%20(le,instance)(rate(etcd_disk_wal_fsync_duration_seconds_bucket%5B10m%5D))))" | jq -r '.data.result[0].value[1]'   # line 4 (moved from premises 2026-12-08): PASS: value < 0.05 ; FAIL: 0.0529 / 0.0596 / 0.1189 on 2026-12-07..08, NaN or null (no data) also fails
 ```
-Any FAIL = NO-GO for the day (not a waiver). These are the former premises `etcd-elections-24h-below-6`, `etcd-elections-last-2h-zero` and
+**Line 4 is the former premise `etcd-wal-fsync-p99-below-50ms-10m`, same expression, same 50 ms (section 1.0b).** It differs from lines 1-3 in
+one way: a fsync burst lasts 5-30 min, so a FAIL on line 4 alone at window start means wait and re-read, and the start is allowed only after
+two consecutive PASS reads >= 15 min apart (that is `etcdquiet.py` start mode, section 2.2). No pair of passing reads by 60 min after window
+start = NO-GO for the day. Before a drain (node mode) a FAIL is a hold on that drain until it passes, and the PROC 3.11 split rule decides
+whether the roll stops part-rolled. The limit itself is never waived or widened on the day.
+Any FAIL on lines 1-3 = NO-GO for the day (not a waiver). These are the former premises `etcd-elections-24h-below-6`, `etcd-elections-last-2h-zero` and
 `offsite-restic-seed-not-running`, verbatim. The 24 h and 2 h reads are also what `etcdquiet.py` start mode (2.2) reports per member.
-**Execution hook (2026-12-04 review): the window agent runs all three 2.1a lines at the GO and again at window start, and section 3.1 item 1 re-runs them before the canary; any FAIL = NO-GO. 2.1a is prose by design: the scripted enforcement is 2.2 (`etcdquiet.py`) and 2.3 (`offsite_fence.py`).**
+**Execution hook (2026-12-04 review): the window agent runs all four 2.1a lines at the GO and again at window start, and section 3.1 item 1 re-runs them before the canary; any FAIL = NO-GO. 2.1a is prose by design: the scripted enforcement is 2.2 (`etcdquiet.py`) and 2.3 (`offsite_fence.py`).**
 
 ### 2.2 The etcd-quiet HARD gate (new; reads Prometheus through the apiserver service proxy, no port-forward to die)
 

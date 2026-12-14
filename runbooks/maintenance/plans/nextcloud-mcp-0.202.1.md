@@ -50,10 +50,10 @@ rollback_class: git-revert            # no PVC, no volumes, no DATABASE_URL/TOKE
 finding_refs: [F-9af9baf7, F-80459b23] # F-9af9baf7 = version finding (title names 0.202.1, last seen 2026-10-27). F-80459b23 =
                                       # security finding. Carried from nextcloud-mcp-0.201.2 (superseded by this plan).
 review: null
-status: blocked                       # Planner 2026-10-27: §2.7 STOP fires (7A=2 live, 7B count=1 at v0.202.1 and master).
+status: superseded   # 2026-12-14 final scheduler: RETIRED superseded by nextcloud-mcp-0.263.0; live is the fork 0.233.0-fix1 (a3a7d5755), target would be a downgrade; PR #258 merged+reverted
                                       # The operator decision of 2026-10-23 ("wait for upstream", §1.6 A) is NOT satisfied
                                       # by 0.202.1 -> stays `blocked` with the same unblock condition.
-window: null                          # BLOCKED (operator decision 2026-10-23: wait for upstream). Unblock condition (carried from
+window: null   # 2026-12-14: retired, no window
                                       # 0.201.2): an upstream tag whose calendar.py no longer does `unquote(calendar_name)` in
                                       # _get_calendar_url AND §2.7 passes live. Then: attended slot only (sat/sun), never nightly.
 premises:

@@ -25,12 +25,11 @@ touches:
                                                # does not change.
 depends_on: []
 conflicts_with:                       # none of these name a paperclip image, but each either
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): postgres-digest-refresh-2026-11, paperclip-postgresql-18.6
   # 2026-10-25: pruned dead refs kube-prometheus-stack-92.11.0 (executed/retired)
                                       # re-renders every HelmRelease incl. helmrelease/paperclip or
                                       # snapshots workloads incl. deploy/paperclip; a same-night
                                       # paperclip roll would make their gates unattributable.
-  - postgres-digest-refresh-2026-11   # reciprocal, added 2026-11-08 (DB-restart plan; sun-attended:2026-12-20)
-  - paperclip-postgresql-18.6         # suspends/scales HelmRelease paperclip to 0: serialize
   - helm-drift-detection              # adds spec.driftDetection to every HR incl. paperclip
   - flux-oci-chart-sources            # may rewrite paperclip's chart source (bjw-s app-template)
   - flux-reconciler-impersonation     # exclusive; changes the identity that applies ai/
@@ -77,9 +76,9 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/vulnerability-disclosure.md
 review: null
-status: blocked
+status: blocked   # 2026-12-14 final scheduler: BLOCKED: no ubuntu 26.04 digest scans 0 HIGH/CRIT (best a8417def = 3); unblock = upstream re-push or operator relative trigger at the AR-101 renewal (due 2026-12-27); premises stale (live pin 168a88cc), target digest must be re-chosen
 unblock_condition: "a 26.04 (resolute) digest that scans at 0 HIGH/CRITICAL at go time; re-scan on each sweep; then re-pin that digest and re-review"
-window: null
+window: null   # 2026-12-14: blocked, no window
 generated: "2026-09-29"
 refreshed: "2026-10-23"       # premises re-run PASS 5/5; dead conflict ref app-template-5.2.1 pruned
 ---

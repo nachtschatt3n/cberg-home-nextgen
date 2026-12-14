@@ -1,1109 +1,1281 @@
 ---
 plan_id: bitnamilegacy-exit-nextcloud-db
-component: nextcloud
-pr: null                               # archived registry — no upstream tag can fix it
-kind: chart                            # HelmRelease values + new sibling manifests + storage
-current: "bundled bitnamilegacy/mariadb:latest (server 11.8.2-MariaDB) on PVC nextcloud-mariadb"
-target: "mariadb:11.8.8 (Docker Official Image) as deployment/nextcloud-db on a NEW volume nextcloud-db-data"
-# 11.8 is the LTS line and 11.8.8 is its newest tag (verified 2026-08-19); the
-# only newer tags are 12.x short-term releases, so do NOT "fix" a CVE finding on
-# this target by jumping majors. The residual finding is accepted as AR-105,
-# whose needle `mariadb:11.8.` lapses the moment we leave the LTS line.
-update_type: major                     # datastore replacement (image lineage + datadir + uid)
-risk: high                             # the household's primary file server; occ migrations
-est_duration_min: 80
+component: nextcloud-mariadb                     # NOT `nextcloud`: that key collided with the app's own
+                                                 # version stream (held PR #731, 35.0.3 -> 35.0.4) and the
+                                                 # scheduler filed this plan STALE against now_target 35.0.4.
+pr: null                                         # no Renovate PR can deliver this: bitnamilegacy/mariadb is an
+                                                 # archived registry and Renovate is disabled for it (2377ab55f)
+kind: chart                                      # HelmRelease values + new sibling manifests + storage
+current: "bitnamilegacy/mariadb:11.8.3@sha256:ada2a782b0bdd7885bda684af7fb1fdaa57929c35e639f7cbbf3f724a1735a31 (server 11.8.3-MariaDB) on PVC nextcloud-mariadb"
+target: "mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24 (Docker Official Image) as deployment/nextcloud-db on a NEW volume nextcloud-db-data"
+# Docker Hub tags API, read 2026-12-12: 11.8.10 (published 2026-12-02) is the newest
+# 11.8.x and `11.8` points at the same index digest. `lts` now points at 12.3.4 and
+# `latest` at 13.1.2. Stay on 11.8: Nextcloud 35 supports MariaDB 11.8 or 12.3 only
+# (2377ab55f), and a 12.3 move is a server-major datadir step that belongs in its own
+# plan. 11.8.3 -> 11.8.10 is a patch move inside one series (no system-table major).
+update_type: migration                           # datastore replatform: image lineage + datadir + uid
+risk: high                                       # the household's file server; one-way after maintenance-off
+est_duration_min: 90                             # 1053 MB schema; itemised in section 6
 needs_reboot: false
-capability_change: false
-rollback_class: backup-restore       # HUMAN-GATED regardless: touches.shared includes
-                                     # storage, which forbid_shared excludes from any
-                                     # unattended class — and no backup_gate is named
+exclusive: true                                  # 90 min fills a sat-attended slot; nothing else may be in
+                                                 # flight while Nextcloud is down and the DB is cut over
+capability_change: false                         # same app, same schema, same server series; no new feature,
+                                                 # route, permission or exposure
+rollback_class: backup-restore                   # free revert until maintenance-off (step 10); after that a
+                                                 # dump of nextcloud-db restored into the old server (section 5)
+backup_gate: "Step 6: utf8mb4 logical dump of the nextcloud schema streamed from the LIVE nextcloud-mariadb-0 to
+  ~/db-dumps (0600 in 0700), gated fail-closed on client rc, the `Dump completed` trailer, exactly 215 CREATE TABLE,
+  a size floor, a scanner positive control and a 4-byte canary (oc_reactions 4-byte INSERT lines == the source
+  multi-byte row count, 6 on 2026-12-12; proven to read 0 on a dump taken without --default-character-set=utf8mb4).
+  Second line: the 23:00 UTC Longhorn backup of volume nextcloud-mariadb, gated at WINDOW TIME by pre-check 2c
+  (must be under 24h old then; it read 2026-12-13T23:06Z on 2026-12-14). Third: the retained nextcloud-mariadb
+  volume itself."
+restore_proof: "Step 8, with Nextcloud at 0 replicas and BOTH servers live: the dump restored into nextcloud-db
+  must give (1) a silent diff of exact count(*) for all 215 tables, (2) a silent diff of CHECKSUM TABLE for all
+  215 tables against the source, (3) the target oc_reactions multi-byte count equal to the source (6), with a
+  negative control on the target (a transcoded temporary copy must change the checksum and drop the canary to 0).
+  Any difference is a NO-GO before the cutover commit."
 touches:
-  namespaces: [office]
+  namespaces: [office, storage, backup]
   resources:
-    - helmrelease/nextcloud                     # mariadb.enabled:false + externalDatabase.host
+    - helmrelease/nextcloud                      # A0: replicaCount 0 + cron suspend; A1: mariadb.enabled false,
+                                                 # externalDatabase.host, wait-for-mariadb, worker MYSQL_HOST
+    - kustomization/nextcloud                    # A0: dependsOn nextcloud-db-volume
+    - "new: kustomization/nextcloud-db-volume (office) + longhorn volume/nextcloud-db-data (storage)"
+    - "new: pv/nextcloud-db-data + pvc/nextcloud-db-data"
     - "new: deployment/nextcloud-db + service/nextcloud-db"
-    - "new: pvc/nextcloud-db-data + pv/nextcloud-db-data + longhorn volume nextcloud-db-data (manual apply)"
-    - statefulset/nextcloud-mariadb             # REMOVED by the chart
-    - deployment/nextcloud                      # full restart; loses the mariadb-isalive initContainer
-    - deployment/nextcloud-notify-push          # restarts with the stack
-    - deployment/nextcloud-metrics              # restarts with the stack
-    - pvc/nextcloud-mariadb                     # orphaned, Retain — the rollback data
-  shared: [storage]                             # allocates a new 2-replica Longhorn volume
-depends_on: [bitnamilegacy-exit-nextcloud-redis, bitnamilegacy-exit-paperless-db]
-                                                # RESOLVED 2026-08-19:
-                                                # bitnamilegacy-exit-nextcloud-redis EXECUTED
-                                                # (d6070b82) — dependency satisfied
-conflicts_with: [bitnamilegacy-exit-paperless-db, bitnamilegacy-exit-nextcloud-redis, paperless-db-13.0.2, redis-fleet-8.10.3]   # 2026-09-26: nextcloud-34.0.4 executed + retired, ref removed
-                                                # paperless-db-12.3.3 -> paperless-db-13.0.2, 2026-09-21.
-                                                # The old ref RESOLVED, so --validate never flagged it, but
-                                                # that plan is status `executed` and will never be scheduled
-                                                # again: the guard could not fire. The live collision is with
-                                                # its successor, and it is real on every axis - same namespace
-                                                # `office`, both risk: high, both rollback_class:
-                                                # backup-restore, both one-way MariaDB datadir operations,
-                                                # and 80 + 60 = 140 min against a 70-min schedulable
-                                                # Saturday budget. paperless-db-13.0.2 already names THIS
-                                                # plan in its own conflicts_with, so the pair was one-sided
-                                                # in the direction that mattered least; it is mutual now.
-                                                # Same stale-guard class as the talos-1.14.0 refs repointed
-                                                # earlier today: a ref that resolves is not the same as a
-                                                # guard that can act.
-                                                # nextcloud-34.0.4 added 2026-09-15 (review): reciprocal of
-                                                # that draft's declaration — same helmrelease.yaml, same
-                                                # deployment/nextcloud restart, and it dumps the very DB
-                                                # this plan replatforms. maintenance-plan.py --validate
-                                                # checks only that refs resolve, not reciprocity, so the
-                                                # guard was one-directional. If both are ever live, run
-                                                # nextcloud-34.0.4 first and start this plan from 34.0.4;
-                                                # drop the ref when that plan executes and is deleted.
-                                                # paperless-db-12.3.3 added 2026-09-05: both claim
-                                                # sat-attended:2026-09-12, both risk:high, and
-                                                # 80 + 60 = 140 min does not fit the 90-min slot.  # RESOLVED 2026-09-05: dead ref 'longhorn-1.12.1-engine' removed — that plan was EXECUTED 2026-08-29 (34abe2bb) and its file deleted. Verified complete: 94/94 volumes on longhorn-engine v1.12.1, single engine image deployed. There is no engine upgrade left to collide with, so this guard protected nothing.
-                                                # nextcloud-redis EXECUTED 2026-08-19; the only
-                                                # residual coupling is the shared HelmRelease
-security_ref: F-cb42f390                        # see also F-90dd1a52 (same image, fixable class)
-status: blocked                                 # ROLLED BACK 2026-08-19 (revert d1dbbdd1).
-                                                # Root cause + required fix in 3c. Do not
-                                                # re-run until the dump is proven to carry
-                                                # 4-byte characters.
-window: null                                    # RELEASED 2026-09-05. This plan is `blocked` — rolled
-                                                # back 2026-08-19, and must not re-run until the dump is
-                                                # proven to carry 4-byte characters (§3c). A blocked plan
-                                                # cannot use a slot, but while it CLAIMED
-                                                # sat-attended:2026-09-12 the scheduler reported a
-                                                # permanent OVER-TIME (140m of work in a 90m window) and
-                                                # an INTERFERENCE with paperless-db-12.3.3 over the
-                                                # `office` namespace. A standing false warning is how a
-                                                # real future collision gets ignored, so the phantom
-                                                # booking is released. Status is UNCHANGED — this is not
-                                                # an unblocking. Give it a window again when §3c is
-                                                # proven; the conflicts_with guard with
-                                                # paperless-db-12.3.3 stays in place for when it is.
-                                      # (7 windows/week, was 4). Deliberate soaks are
-                                      # preserved, not compressed — see the windows YAML.
-                                                # how to pull this forward — 2 months on an
-                                                # archived registry is the cost of waiting
-# auto_execute RETIRED 2026-08-26 (P2.1b) — execution class is now DERIVED
-# from capability_change/rollback_class per runbooks/autonomy-policy.yaml.
-# (original rationale: *mariadb* AND *nextcloud* are both deny-listed)
+    - secret/nextcloud-config                    # A0: new key nextcloud-db-root-password (SOPS)
+    - statefulset/nextcloud-mariadb              # A1: REMOVED by the chart
+    - service/nextcloud-mariadb                  # A1: removed by the chart
+    - pvc/nextcloud-mariadb                      # kept Bound, no consumer, Retain: the rollback floor
+    - deployment/nextcloud                       # held at 0, then restarted; loses initContainer mariadb-isalive
+    - cronjob/nextcloud-cron                     # suspended A0 -> B
+    - deployment/nextcloud-notify-push           # restarted after the dbhost change (reads config.php)
+    - cronjob/db-dump-nextcloud-mariadb          # A1: DB_HOST -> nextcloud-db, password key -> db-password
+    - "pvc/nextcloud-config (config.php dbhost literal, in-pod via occ)"
+  shared: [storage, monitoring]                  # new 2-replica Longhorn volume + ~1 GB restore write burst on
+                                                 # the NVMe that etcd shares; verification reads Prometheus alerts
+depends_on: []                                   # 2026-12-12: both former deps (nextcloud-redis, paperless-db
+                                                 # exits) EXECUTED and their files are retired
+conflicts_with: [longhorn-1.13.0, longhorn-priority-class-critical, talos-linux-1.14.6, etcd-timeouts-5000-500, flux-fleet-0.65.0, flux-oci-chart-sources, helm-drift-detection, kube-prometheus-stack-94.7.1, redis-fleet-8.12.2, nextcloud-mcp-0.263.0, nextcloud-notify-push-35.0.4]
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5, paperless-ngx-fleet-3.5.0, nocodb-2026.10.1
+security_ref: F-8a63e22f                         # detail on the finding record, never here
+finding_refs: [F-8a63e22f, F-46ece679, F-6c00d4c6]   # F-8a63e22f security row, F-46ece679 version row,
+                                                 # F-6c00d4c6 security row accepted under AR-029; all three on
+                                                 # bitnamilegacy/mariadb:11.8.3 and open (policy-cli finding list,
+                                                 # 2026-12-14). Close-out resolves all three once the image is gone.
+review: needs-fix@2026-12-14   # plan-reviewer 2026-12-14: needs-fix (see status note)
+status: draft   # 2026-12-14 final scheduler: NEEDS-FIX (premises 13/13 PASS): R2 and R3 run the dbhost occ exec while the app is held at 0 replicas; reset dbhost (with read-back) BEFORE the hold/revert, restart notify-push after the app is back
+                                                 # (Verification b and g gates). Needs a plan-reviewer pass before vetting.
+window: null   # 2026-12-14: needs-fix, not slotted
+premises:
+  - id: source-is-bitnamilegacy-11.8.3
+    why: >-
+      `current:` and every source-side command (password FILE, /bitnami datadir) assume the bitnami StatefulSet on
+      this exact pin. A different image means the plan is stale or already applied.
+    run: kubectl get sts nextcloud-mariadb -n office -o jsonpath='{.spec.template.spec.containers[0].image}'
+    expect_exact: "docker.io/bitnamilegacy/mariadb:11.8.3@sha256:ada2a782b0bdd7885bda684af7fb1fdaa57929c35e639f7cbbf3f724a1735a31"
+  - id: no-nextcloud-db-deployment-yet
+    why: >-
+      Step 4 creates deployment/nextcloud-db on an EMPTY datadir. A leftover deployment means an earlier attempt
+      ran and the restore target is not empty.
+    run: kubectl get deploy nextcloud-db -n office --ignore-not-found -o name | wc -l
+    expect_exact: "0"
+  - id: no-nextcloud-db-volume-yet
+    why: >-
+      The 2026-08-19 volume held a LOSSY restore and was removed 2026-08-20. If one exists again, find out what it
+      holds before creating anything.
+    run: kubectl get volumes.longhorn.io nextcloud-db-data -n storage --ignore-not-found -o name | wc -l
+    expect_exact: "0"
+  - id: source-pv-retain-longhorn-static
+    why: >-
+      The retained source volume is the rollback floor; it must survive the StatefulSet removal in step 9.
+    run: kubectl get pv nextcloud-mariadb -o jsonpath='{.spec.persistentVolumeReclaimPolicy}/{.spec.storageClassName}'
+    expect_exact: "Retain/longhorn-static"
+  - id: source-volume-healthy
+    why: "The dump is read from this volume and its Longhorn backup is the second line."
+    run: kubectl get volumes.longhorn.io nextcloud-mariadb -n storage -o jsonpath='{.status.robustness}'
+    expect_exact: "healthy"
+  - id: chart-is-9.4.6
+    why: >-
+      The edit anchors, the render facts in section 1 and the hold keys (replicaCount, cronjob.cronjob.suspend)
+      were verified on chart 9.4.6. A chart move invalidates them.
+    run: kubectl get helmrelease nextcloud -n office -o jsonpath='{.spec.chart.spec.version}'
+    expect_exact: "9.4.6"
+  - id: app-image-is-35.0.3
+    why: >-
+      This window must not carry an app bump (occ migrations). If PR #731 (35.0.4) landed first, the baselines
+      and the occ expectations here are stale: re-verify before running.
+    run: kubectl get deploy nextcloud -n office -o jsonpath='{.spec.template.spec.containers[0].image}'
+    expect_contains: "nextcloud:35.0.3@sha256:8b59ac6b"
+  - id: helmrelease-ready
+    why: "Do not stack a datastore replatform on a failing release."
+    run: kubectl get helmrelease nextcloud -n office -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+    expect_exact: "True"
+  - id: chart-cron-not-suspended
+    why: >-
+      Step 4 suspends cronjob/nextcloud-cron through values and step 10 releases it. Already suspended means
+      someone else holds it; find out why first.
+    run: kubectl get cronjob nextcloud-cron -n office -o jsonpath='{.spec.suspend}'
+    expect_exact: "false"
+  - id: new-root-key-absent
+    why: >-
+      Step 4 adds nextcloud-db-root-password to the SOPS secret. If it exists, the rotation already happened.
+      (Counts bytes only, prints no value.)
+    run: kubectl get secret nextcloud-config -n office -o jsonpath='{.data.nextcloud-db-root-password}' | wc -c
+    expect_exact: "0"
+  - id: hr-edit-anchor-replicacount
+    why: "The step-4 edit script replaces exactly this line; zero or two matches abort it."
+    run: "git show HEAD:kubernetes/apps/office/nextcloud/app/helmrelease.yaml | grep -c '^    replicaCount: 1$'"
+    expect_exact: "1"
+  - id: hr-edit-anchor-wait-for-mariadb
+    why: "The step-9 edit script rewrites this initContainer host."
+    run: "git show HEAD:kubernetes/apps/office/nextcloud/app/helmrelease.yaml | grep -c 'until nc -z nextcloud-mariadb 3306'"
+    expect_exact: "1"
+  - id: db-dump-cron-on-old-host
+    why: >-
+      Step 9 repoints DB_HOST and the password key of the nightly dump. Three `value: nextcloud-mariadb` lines
+      (INSTANCE x2, DB_HOST) is the state the edit expects.
+    run: "git show HEAD:kubernetes/apps/backup/db-dumps/office/cronjob-nextcloud-mariadb.yaml | grep -c 'value: nextcloud-mariadb'"
+    expect_exact: "3"
+# auto_execute RETIRED 2026-08-26 (P2.1b) - execution class is DERIVED from
+# capability_change/rollback_class per runbooks/autonomy-policy.yaml. This plan is
+# HUMAN-GATED regardless: touches.shared includes storage (SD-11 floor), risk high.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/mariadb-major-upgrade.md
   - docs/sops/backup.md
   - docs/sops/storage-safety.md
   - docs/sops/longhorn.md
-generated: "2026-08-15"
+  - docs/sops/longhorn-rwo-multi-attach.md
+  - docs/sops/verification-contents-not-shape.md
+generated: "2026-12-12"
 ---
 
-# bitnamilegacy exit, phase 4/5 — Nextcloud off the bundled Bitnami MariaDB
+# bitnamilegacy exit, last phase: Nextcloud off the bundled Bitnami MariaDB
 
 ## 1) Summary & why held
 
-Phase 4 of 5 (the last of the four office phases), and the last `bitnamilegacy` image in the cluster once
-`superset-pg-decommission` has also run. Same operation as phase 3, on a bigger
-and far more consequential database: **206 tables, ~1.2 GB, the household's
-files, shares, calendars, contacts and mail accounts.** Phase 3 exists so this
-one is a repeat, not a first attempt.
+Nextcloud's database still runs in the chart-bundled StatefulSet `nextcloud-mariadb` on
+`docker.io/bitnamilegacy/mariadb:11.8.3@sha256:ada2a782…`. The same image also runs as the
+`mariadb-isalive` initContainer on `deployment/nextcloud`. `bitnamilegacy` is Bitnami's
+**archived** catalog: no updates and no patches, ever. `docker.io/bitnami/mariadb` publishes
+digests only, with no semver stream. No version bump can fix this. The only remedy is to
+leave the registry. That was confirmed again when `nextcloud-12.0.2` was closed with
+"remedy stays bitnamilegacy-exit-nextcloud-db", and Renovate is disabled for the package
+(2377ab55f).
 
-**Why this is held and can never be auto-applied — two independent deny rules.**
-`runbooks/auto-update-policy.yaml` denies both `*mariadb*` and `*nextcloud*`:
+This plan moves the data with a **logical dump and restore** into the Docker Official Image
+`mariadb:11.8.10` (`deployment/nextcloud-db`, new `longhorn-static` volume
+`nextcloud-db-data`), then turns the bundled subchart off.
 
-> `*mariadb*` — "A DB-engine bump is never unattended-safe. The bitnami
-> entrypoint can SKIP `mariadb-upgrade` on a server-major roll while reporting
-> Ready and the right `SELECT VERSION()` — leaving old-format system tables under
-> the new binary."
+**Why it is held, two deny rules** (`runbooks/auto-update-policy.yaml`): `*mariadb*` (a
+DB-engine change is never unattended-safe) and `*nextcloud*` (occ migrations, the Mail
+custom_app / stuck-maintenance trap, operator-supervised only).
+
+> **Security driver: detail withheld from this public repo.**
+> Tracked as **F-8a63e22f** (security), **F-46ece679** (version) and **F-6c00d4c6**
+> (security, accepted under AR-029), all on `bitnamilegacy/mariadb:11.8.3`. Counts, identifiers and exposure live on the finding
+> records. CLI: `runbooks/policy-cli.py finding show F-8a63e22f`.
+> See `docs/sops/vulnerability-disclosure.md` before adding any vulnerability detail here.
+> The old ref F-cb42f390 is **resolved** (2026-08-16) and no longer cited.
 >
-> `*nextcloud*` — "chart+image must bump together and run occ migrations (Mail
-> custom_app / stuck-maintenance trap) — operator-supervised only."
+> **AR-105** (needle `mariadb:11.8.`) is **disabled** (2026-09-28, verified 2026-12-12 with
+> `policy-cli.py risk show AR-105`). Do NOT re-enable it as written. The needle is a
+> substring, so it would ALSO match the title of F-8a63e22f
+> (`bitnamilegacy/mariadb:11.8.3` contains `mariadb:11.8.`) and silently suppress the
+> finding this plan exists to close. After the cutover, the scanner rates
+> `mariadb:11.8.10` on its own. Any residual acceptance is a NEW, operator-reviewed AR
+> whose needle is previewed with `risk match` first.
 
-**Why no version bump can fix this.** The HelmRelease pins
-`docker.io/bitnamilegacy/mariadb:latest`. `bitnamilegacy` is Bitnami's
-**archived** catalog: the free images were moved there on 2025-08-28 and nothing
-has been published since; it exists "solely to help with migration" and receives
-no updates or patches, ever. `latest` there is a frozen tag pretending to be a
-rolling one — the pod runs **11.8.2-MariaDB** and always will.
-`docker.io/bitnami/mariadb` is not a fallback (digest-only, no semver stream for
-Renovate). The only remediation is to leave the registry.
-
-> **Security driver — detail withheld from this public repo.**
-> Tracked as **F-cb42f390** and **F-90dd1a52** (both `bitnamilegacy/mariadb:latest`).
-> Counts, CVE identifiers and exposure live on the finding records — they are
-> deliberately not reproduced here.
->
-> - Dashboard: `https://sweep.<DOMAIN>/findings/F-cb42f390`
-> - CLI: `runbooks/policy-cli.py finding show F-cb42f390`
->
-> See `docs/sops/vulnerability-disclosure.md` before adding any vulnerability
-> detail to a committed file.
-
-### A second bitnamilegacy container hides on the Nextcloud pod itself
-
-`deployment/nextcloud` currently runs an initContainer **`mariadb-isalive`** on
-`docker.io/bitnamilegacy/mariadb:latest` — emitted by nextcloud chart 9.2.5's
-`templates/deployment.yaml` whenever `mariadb.enabled` is true. It disappears
-automatically with `mariadb.enabled: false`; no manual edit is needed, but the
-window agent should expect the Nextcloud pod's init list to shrink by one, and
-Verification asserts it is gone.
-
-### What actually changes, and what deliberately does not
+### What changes, and what deliberately does not (measured live 2026-12-12)
 
 | | now | after |
 |---|---|---|
-| image | `bitnamilegacy/mariadb:latest` | `mariadb:11.8.8` (Docker Official Image) |
-| **server version** | **11.8.2** | **11.8.8 — same LTS series** |
-| datadir | `/bitnami/mariadb/data` | `/var/lib/mysql` |
-| runtime uid | 1001 (bitnami) | 999 (mysql) |
-| volume | `nextcloud-mariadb` (kept, untouched) | `nextcloud-db-data` (new) |
-| server charset | `utf8mb3` / `utf8mb3_general_ci` | **pinned to the same** |
-| nextcloud image | `nextcloud:34.0.2` | **unchanged — deliberately** |
-| chart version | 9.2.5 | **unchanged — deliberately** |
+| image | `bitnamilegacy/mariadb:11.8.3@sha256:ada2a782…` | `mariadb:11.8.10@sha256:f9c8e149…` |
+| server | 11.8.3-MariaDB (datadir marker reads **11.3.2**: the bitnami entrypoint never ran mariadb-upgrade; irrelevant here because only the `nextcloud` schema moves, into a fresh 11.8.10 datadir) | 11.8.10, marker 11.8.10 |
+| datadir / uid | `/bitnami/mariadb/data` / 1001 | `/var/lib/mysql` / 999 |
+| volume | `nextcloud-mariadb` 5Gi, 1.5G used (kept, Retain) | `nextcloud-db-data` 10Gi (new) |
+| server defaults | utf8mb3 / utf8mb3_general_ci, REPEATABLE-READ, max_connections 151, file_per_table 1, binlog off | **pinned identical** (charset args; the other values are the image defaults) |
+| schema | 215 tables, all `utf8mb4_bin`, 1053 MB; schema default utf8mb3; 0 views/routines/triggers/events | identical (restored) |
+| root password | shared with 3 other keys | own key `nextcloud-db-root-password` |
+| Nextcloud image / chart | `nextcloud:35.0.3@sha256:8b59ac6b…` / 9.4.6 | **unchanged, deliberately** |
 
-**The Nextcloud image and chart do not move in this window.** That is the single
-most important scoping decision here: the deny-list reason for `*nextcloud*` is
-occ migrations, and the recorded failure mode (memory
-`project_nextcloud_upgrade_mailapp`) is an image bump running occ migrations that
-break the Mail custom_app and stick maintenance mode. By holding image and chart
-still, this window contains **zero** schema migrations — it is a byte-for-byte
-logical restore of the same schema under a different server binary. Any occ
-schema work is a separate, later plan.
+**The Nextcloud image and chart do not move in this window.** The window must contain zero
+occ schema migrations. The open Renovate PR #731 (`renovate/nextcloud-35.0.x`, 35.0.3 ->
+35.0.4) is a separate, deny-listed app bump (section 6).
 
-**This is also not a MariaDB major upgrade** — 11.8.2 → 11.8.8 is a patch move
-inside the 11.8 LTS series. The risk is the replatform (datadir layout, uid,
-dump/restore), not a system-table format transition.
+The previous plan pinned `READ-COMMITTED` and `max-connections=200`. The live server runs
+REPEATABLE-READ and 151, so both args are **dropped**. This window changes the image and
+nothing else.
 
-### The verification trap that must not be skipped
+### Wiring facts the steps depend on (verified 2026-12-12)
 
-`docs/sops/mariadb-major-upgrade.md` is explicit that **every signal an operator
-normally trusts can lie**: `Ready=True`, a correct `SELECT VERSION()` and a
-running pod are all compatible with old-format system tables underneath, because
-the entrypoint can log *"This installation is already upgraded"* and move on. So
-Verification checks the **datadir marker** (`/var/lib/mysql/mariadb_upgrade_info`)
-and runs `mariadb-check --all-databases`, not just `SELECT VERSION()`. If a
-manual upgrade is ever needed it must run **over the socket**
-(`mariadb-upgrade --protocol=socket --skip-ssl`) — the SOP records that the
-default TLS/TCP loopback resets mid-run, half-applies the privilege migration and
-emits hundreds of misleading `server has gone away` errors; two runs failing at
-*different* script lines is the tell that it is transport, not a bad statement.
-
-### The charset trap
-
-Read on the live cluster 2026-08-15:
-
-```
-@@character_set_server = utf8mb3      @@collation_server = utf8mb3_general_ci
-schema `nextcloud`     = utf8mb3 / utf8mb3_general_ci     (206 tables)
-@@innodb_file_per_table = 1           @@log_bin = 0
-```
-
-MariaDB 11.5+ changed the default server collation; the official 11.8 image
-initialises a fresh datadir as `utf8mb4` with a `uca1400` collation. Unpinned,
-the entrypoint would create `nextcloud` as utf8mb4 while the dump restores
-utf8mb3 tables into it — a silently mixed schema, and Nextcloud is *particularly*
-unforgiving here (it reports 4-byte support and index-length behaviour off the
-schema). The new Deployment therefore pins
-`--character-set-server=utf8mb3 --collation-server=utf8mb3_general_ci` so this
-window changes the **image and nothing else**. Converting Nextcloud to utf8mb4
-(`occ db:convert-mysql-charset`) is a real improvement and a **separate** plan.
-
-### One thing phase 3 needed and this one does not
-
-Nextcloud's credentials already live in our own SOPS secret. `nextcloud-config`
-carries `db-username`, `db-password`, `mariadb-root-password`,
-`mariadb-password` and `mariadb-replication-password`, and
-`externalDatabase.existingSecret` already points the app at `db-username` /
-`db-password`. **No SOPS edit is required in this window** — the chart-generated
-secret problem that phase 3 had does not exist here.
+- **`dbhost` is persisted in `config.php`**, not read from the environment. On the live pod
+  `config.php` holds `'dbhost' => 'nextcloud-mariadb'` and `'mysql.utf8mb4' => true`. The
+  chart's `autoconfig.php` writes `$AUTOCONFIG['dbhost'] = getenv('MYSQL_HOST')`, and
+  `$AUTOCONFIG` is used **at install only**. Changing `externalDatabase.host` alone would
+  leave the app pointing at a Service the chart has just deleted. Step 10 sets the literal
+  with `occ`. No other config file defines `dbhost` (grep of `/var/www/html/config/`), so the
+  plain `config:system:set` writes it. The redis overlay no-op trap does not apply here.
+- `helm template` of chart 9.4.6 with the real values, `mariadb.enabled=false` and
+  `externalDatabase.host=nextcloud-db`: `mariadb-isalive` and every bundled mariadb object
+  (StatefulSet, Services, ConfigMap, NetworkPolicy, PDB, ServiceAccount) disappear, and the
+  main container's and `nextcloud-cron`'s `MYSQL_HOST` become `nextcloud-db`. The `worker`
+  sidecar keeps a **hard-coded** `MYSQL_HOST=nextcloud-mariadb` (helmrelease.yaml:296-297),
+  and step 9 edits it.
+- The hold keys render as intended: `replicaCount: 0` gives `replicas: 0` (strategy stays
+  `Recreate`), and `cronjob.cronjob.suspend: true` gives `nextcloud-cron` `suspend: true`.
+- `nextcloud-notify-push` parses `config.php` directly (`notify-push.yaml`), so it needs a
+  restart after the `dbhost` change.
+- The nightly `office/db-dump-nextcloud-mariadb` CronJob (21:51 UTC) dumps from
+  `DB_HOST=nextcloud-mariadb` with key `mariadb-password`. Step 9 repoints it, otherwise the
+  first night after the cut fails `DbDumpInstanceFailed`. `INSTANCE` stays
+  `nextcloud-mariadb` on purpose: the NAS dump directory, the 50%-shrink comparison and the
+  `dbinstance` metric series continue unbroken.
 
 ## 2) Pre-checks
 
+The executor runs zsh on the Mac mini. Every artefact goes to `~/db-dumps`, never `/tmp`
+(section 3b). The path is written out literally in every block, because the plan runs in
+separate blocks and a fresh shell would resolve an unset variable to `/`.
+
 ```bash
-cd /Users/mu/code/cberg-home-nextgen
+cd /Volumes/MacOffload/code/cberg-home-nextgen && eval "$(mise env -s zsh 2>/dev/null)"
+.venv/bin/python3 runbooks/plan-premises.py bitnamilegacy-exit-nextcloud-db --require-premises   # all PASS, no REFUSED
 
-# a) phases 2 and 3 have landed
-mise exec -- kubectl get deploy -n office nextcloud-redis paperless-db \
-  -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image
-# redis:8.10.0-alpine and mariadb:11.8.8 — phase 3 is the rehearsal for this one.
-# If phase 3 was rolled back, DO NOT run this plan.
+# a) GO/NO-GO: etcd. The restore writes ~1 GB onto Longhorn, on the NVMe that etcd shares.
+#    Do not start while etcd is already stalling (EtcdLeaseRenewalErrorsHigh, etcd-alerts.yaml).
+PORT=$((20000 + RANDOM % 10000))
+kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus $PORT:9090 >/dev/null 2>&1 & PF=$!; sleep 3
+curl -s "http://localhost:$PORT/api/v1/alerts" | python3 -c "
+import sys,json
+a=[x['labels']['alertname'] for x in json.load(sys.stdin)['data']['alerts'] if x['state']=='firing']
+print('firing alerts:',len(a))
+assert 'Watchdog' in a, 'NO-GO: Watchdog not firing - alert reader is blind'
+bad=[n for n in a if n in ('EtcdLeaseRenewalErrorsHigh','LonghornVolumeDegraded','LonghornVolumeFaulted','DbDumpRunFailed','DbDumpInstanceFailed')]
+print('NO-GO:' if bad else 'GO: none of the blocking alerts firing', bad)"
+kill $PF 2>/dev/null
+#    Positive control: Watchdog fires permanently, so an empty or rule-less alert list now
+#    FAILS with "AssertionError: NO-GO: Watchdog not firing - alert reader is blind" instead
+#    of printing GO (proven 2026-12-14 on '{"data":{"alerts":[]}}' and on a list holding only
+#    a non-Watchdog alert; live the same day: "firing alerts: 4" + GO). A broken forward
+#    raises a JSON error rather than a GO, so it also fails closed. Only a printed GO line
+#    is a GO.
 
-# b) current state of the source DB
-mise exec -- kubectl get sts -n office nextcloud-mariadb \
-  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'   # bitnamilegacy/mariadb:latest
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- mariadb --version
+# b) Flux is clean and nothing else is mid-change in office
+flux get kustomizations -A | awk 'NR==1 || $5 != "True"'
+flux get helmreleases -A   | awk 'NR==1 || $5 != "True"'
 
-# c) RECORD THE BASELINE.
-#    Every artefact this plan writes goes to ~/db-dumps, NOT /tmp — see 3b.
-#    The row-count baselines are load-bearing (they are diffed before the app is
-#    allowed up) and /tmp on a multi-user Mac is world-readable. The path is
-#    written out literally rather than held in a shell variable, because this
-#    plan is executed in separate blocks and a fresh shell would silently
-#    resolve an unset variable to / .
+# c) Longhorn backup of the source is fresh (the second line under the logical dump)
+kubectl get volumes.longhorn.io -n storage nextcloud-mariadb nextcloud-config \
+  -o 'custom-columns=NAME:.metadata.name,STATE:.status.state,ROBUST:.status.robustness,LASTBACKUP:.status.lastBackupAt'
+#    nextcloud-mariadb LASTBACKUP must be < 24h old (the 23:00 UTC daily-backup-all-volumes run).
+#    If not, trigger one and WAIT (docs/sops/backup.md):
+#      kubectl create job --from=cronjob/daily-backup-all-volumes pre-nextcloud-db-$(date +%Y%m%d) -n storage
+#      kubectl wait --for=condition=complete job/pre-nextcloud-db-$(date +%Y%m%d) -n storage --timeout=3600s
+
+# d) the target tag still resolves to the planned digest (index digest, registry HEAD read).
+#    Not the Docker Hub tags API: it returned HTTP 429 on 2026-12-14 (KeyError 'digest'),
+#    which fails closed but would stop a window for nothing. A manifest HEAD is not rate-counted.
+T=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/mariadb:pull" | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
+curl -sI -H "Authorization: Bearer $T" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+  https://registry-1.docker.io/v2/library/mariadb/manifests/11.8.10 | grep -i docker-content-digest \
+  | grep -qi 'sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24' \
+  && echo "DIGEST OK" || echo "DIGEST MOVED - STOP"
+#    live 2026-12-14: "docker-content-digest: sha256:f9c8e149...afc24" -> DIGEST OK.
+#    Known-bad proven the same day: the same read on tag 11.8.3 returns sha256:ae611971...
+#    -> "DIGEST MOVED - STOP"; a failed token fetch sends an empty bearer, gets no digest
+#    header, and also prints STOP. Only "DIGEST OK" is a GO.
+
+# e) the persisted DB host and charset flag the steps assume
+kubectl exec -n office deploy/nextcloud -c nextcloud -- \
+  sh -c "grep -h \"'dbhost'\\|'mysql.utf8mb4'\\|'maintenance'\" /var/www/html/config/config.php"
+#    expect: 'dbhost' => 'nextcloud-mariadb', 'mysql.utf8mb4' => true, 'maintenance' => false
+
+# f) APPLICATION baseline: the numbers section 4 must reproduce
 umask 077 && mkdir -p ~/db-dumps && chmod 700 ~/db-dumps
-#
-#    Note the root password is delivered as a FILE here
-#    (MARIADB_ROOT_PASSWORD_FILE), not an env var — that is why every command
-#    below uses "$(cat $MARIADB_ROOT_PASSWORD_FILE)".
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-  'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" -N -e "
-     select @@version, @@character_set_server, @@collation_server, @@innodb_file_per_table, @@log_bin;
-     select table_schema, count(*) from information_schema.tables group by 1;
-     select schema_name, default_character_set_name, default_collation_name from information_schema.schemata;
-     select count(*) from mysql.user;"' | tee ~/db-dumps/nextcloud-db-baseline.txt
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-  'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" -N -e "
-     select table_name, table_rows, table_collation from information_schema.tables
-     where table_schema=\"nextcloud\" order by table_name;"' | tee ~/db-dumps/nextcloud-db-tables-before.txt
-wc -l ~/db-dumps/nextcloud-db-tables-before.txt        # expect 206 rows
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c \
+  'php occ status; php occ user:list | wc -l; php occ app:list' > ~/db-dumps/nextcloud-app-baseline.txt
+grep -c 'openclaw_mail' ~/db-dumps/nextcloud-app-baseline.txt      # >= 1 and listed under Enabled
+grep -i 'version' ~/db-dumps/nextcloud-app-baseline.txt | head -3  # 35.0.3
 
-#    *** EXACT row counts for ALL 206 tables — the binding acceptance test ***
-#    `table_rows` above is an InnoDB ESTIMATE; it is fine for the table LIST and
-#    the collations and useless as evidence that data arrived. Generate one
-#    count(*) per table and keep the output:
-#    (single-quoted body: everything runs INSIDE the pod, so the password never
-#     enters kubectl argv, the API-server audit log or your shell history.
-#     MYSQL_PWD rather than -p"$P" so it is not in the in-pod process argv
-#     either — `-p<value>` is visible to `ps` inside that PID namespace, and
-#     these loops fork ~206 short-lived clients.)
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
-  export MYSQL_PWD=$(cat "$MARIADB_ROOT_PASSWORD_FILE")
-  for T in $(mariadb -uroot -N -B -e "select table_name from information_schema.tables where table_schema=\"nextcloud\" and table_type=\"BASE TABLE\" order by table_name"); do
-    printf "%s=%s\n" "$T" "$(mariadb -uroot -N -B nextcloud -e "select count(*) from \`$T\`")"
-  done' > ~/db-dumps/nextcloud-rows-before.txt
-wc -l ~/db-dumps/nextcloud-rows-before.txt            # expect 206
-awk -F= '{s+=$2} END {print "total rows:", s}' ~/db-dumps/nextcloud-rows-before.txt
-#    Record that total. It is the number the restore must reproduce.
+# g) nobody is mid-upload
+kubectl logs -n office deploy/nextcloud -c nextcloud --since=10m | grep -ciE 'PUT /remote.php'
 
-# d) SIZE THE WORK — this decides whether 85 min is right
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-  'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" -N -e "
-     select round(sum(data_length+index_length)/1024/1024) as mb
-     from information_schema.tables where table_schema=\"nextcloud\";"'
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- df -h /bitnami/mariadb
-# If the schema is much over ~2 GB, re-estimate the window BEFORE starting.
-# `oc_filecache` and `oc_activity` dominate and grow without bound.
-
-# e) APPLICATION baseline — the numbers Verification must reproduce exactly
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ status' | tee ~/db-dumps/nextcloud-app-baseline.txt
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ user:list | wc -l; php occ app:list | head -60' \
-  | tee -a ~/db-dumps/nextcloud-app-baseline.txt
-# `occ app:list` MUST show openclaw_mail under Enabled — that is the custom app
-# whose loss is the documented Nextcloud-upgrade failure mode.
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-  'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" -N -e "
-     select (select count(*) from nextcloud.oc_filecache),
-            (select count(*) from nextcloud.oc_users),
-            (select count(*) from nextcloud.oc_share),
-            (select count(*) from nextcloud.oc_mail_accounts);"' | tee -a ~/db-dumps/nextcloud-app-baseline.txt
-
-# f) Longhorn backup of the source volume — the disaster floor. The logical dump
-#    in step 2 is the WORKING rollback; this is the layer beneath it.
-#    The storage/backup-of-all-volumes CronJob runs nightly at 03:00, so in a
-#    09:00 window there is normally already a backup ~6h old:
-mise exec -- kubectl get volume -n storage nextcloud-mariadb nextcloud-main nextcloud-data \
-  -o custom-columns=NAME:.metadata.name,STATE:.status.state,ROBUST:.status.robustness,LASTBACKUP:.status.lastBackupAt
-# nextcloud-mariadb's lastBackupAt must be within the last 24h. If it is not,
-# trigger one and WAIT — but budget for it, a full-cluster backup run can take a
-# long time (docs/sops/backup.md §Pre-Upgrade Backup Procedure):
-#   mise exec -- kubectl create job --from=cronjob/backup-of-all-volumes \
-#     pre-nextcloud-db-$(date +%Y%m%d) -n storage
-#   mise exec -- kubectl wait --for=condition=complete job/pre-nextcloud-db-$(date +%Y%m%d) \
-#     -n storage --timeout=3600s
-
-# g) the old volume is Retain and there is room for a new one
-mise exec -- kubectl get pv nextcloud-mariadb \
-  -o custom-columns=NAME:.metadata.name,RECLAIM:.spec.persistentVolumeReclaimPolicy,SC:.spec.storageClassName
-# MUST read Retain / longhorn-static. If not, STOP — docs/sops/storage-safety.md.
-mise exec -- kubectl get nodes.longhorn.io -n storage \
-  -o custom-columns=NAME:.metadata.name,READY:.status.conditions[?\(@.type==\"Ready\"\)].status
-
-# h) the target tag exists
-curl -s "https://hub.docker.com/v2/repositories/library/mariadb/tags?page_size=100&ordering=last_updated&name=11.8" \
-  | python3 -c "import sys,json;print([t['name'] for t in json.load(sys.stdin)['results']][:12])"   # 11.8.8 present
-
-# i) nobody is mid-upload. 09:00 Saturday is NOT 05:00 — check for active sessions.
-mise exec -- kubectl logs -n office deploy/nextcloud --since=10m | grep -iE 'PUT|upload' | tail
-mise exec -- flux get kustomizations -A | awk 'NR==1 || $5!="True"'
+# h) BASELINE for Verification (f): the exact same read, BEFORE step 3, while the bundled
+#    server and the app's mariadb-isalive init container still exist.
+kubectl get pods -n office -o json | python3 -c "
+import sys, json
+h=[(p['metadata']['name'],c['image']) for p in json.load(sys.stdin)['items'] for c in p['spec'].get('containers',[])+p['spec'].get('initContainers',[]) if 'bitnamilegacy' in c['image']]
+print('bitnamilegacy containers in office:', len(h), h)
+assert len(h)>=1, 'STOP: baseline 0 - the query is blind'"
+#    MUST read >= 1 (3 on 2026-12-14: the nextcloud pod init mariadb-isalive plus
+#    nextcloud-mariadb-0 x2). 0 here means the query is blind, so STOP. Record the number in
+#    the execution record. Known-bad proven 2026-12-14: the same read against a namespace
+#    with no bitnamilegacy image (flux-system) prints 0 and raises the AssertionError.
 ```
 
-## 3a) SEQUENCING ENFORCEMENT — added 2026-08-19, read before §3
+## 3a) Sequencing: three commits, two Flux-native holds, both servers live while verifying
 
-**The single most important finding of the 2026-08-19 window**, learned the hard
-way on the paperless sibling (`bitnamilegacy-exit-paperless-db`, commit
-`4604c711`) and confirmed independently during an unrelated containment the same
-day:
+Learned on the paperless sibling and in attempt 1 (2026-08-19): **`kubectl scale --replicas=0`
+does not hold**, because the next Helm upgrade restores `replicas`. The hold must be the
+**desired state**.
 
-> **`kubectl scale ... --replicas=0` DOES NOT HOLD. Flux drift-corrects it back.**
+| Commit | Content | State after reconcile |
+|---|---|---|
+| **A0, hold + standup** | HR `replicaCount: 0` + `cronjob.cronjob.suspend: true`; new `nextcloud-db` Deployment/Service, PV/PVC, `nextcloud-db-volume` Flux Kustomization with the Longhorn Volume; SOPS key `nextcloud-db-root-password` | app at 0, cron suspended, **old server untouched and live**, new server live and empty |
+| (dump, restore, binding verification) | | source and target compared **side by side**, both live, nothing writing |
+| **A1, cutover** | HR `mariadb.enabled: false`, `externalDatabase.host`, wait-for-mariadb + worker host; db-dump CronJob repointed; 3 docs | bundled StatefulSet removed, PVC `nextcloud-mariadb` kept Bound with no consumer, app still at 0 |
+| **B, release** | undo exactly the two A0 holds | app up **in maintenance mode** (persisted), then `dbhost` set, then maintenance OFF = **point of no return** |
 
-This plan already says the right thing in prose — quiesce, dump, replatform,
-restore, *then* bring the app up. But the mechanism it uses to hold the app down
-(`kubectl scale --replicas=0`) is a manual override of a Flux-managed field, and
-Flux reverts it on its next reconcile. Worse, **the reconcile is not incidental:
-step 6 pushes a commit and deliberately waits for Flux to apply it.** That same
-reconcile restores `replicas: 1`.
+This is the corollary in `plans/README.md`: the contents comparison runs **before** the
+repoint, while the old source is still authoritative and rollback is free.
 
-The resulting sequence is the failure:
+**Why config.php is untouched until step 10:** before maintenance-off, every rollback is
+`git revert` with no app-config repair. The cost is one boot of the app with a dead
+`dbhost`. That is harmless because `'maintenance' => true` is persisted in `config.php`, so
+Apache serves the maintenance page, `cron.php` exits on maintenance, and `status.php` does
+not touch the DB.
 
-```
-scale to 0  ->  push replatform commit  ->  Flux applies it
-            ->  Flux ALSO restores replicas: 1
-            ->  Nextcloud boots against the EMPTY new datadir
-            ->  it runs its own migrations / init
-            ->  ONLY THEN does step 7's restore run
-```
+## 3b) Sensitive artefacts
 
-On paperless this was survivable **only** because `mysqldump --add-drop-table`
-drops every table before recreating it, so the restore steam-rollered whatever
-the app had just created. **Do not rely on that here.** Nextcloud is materially
-worse than paperless in this shape:
-
-- its entrypoint runs schema migrations and can treat an empty database as a
-  **fresh install**;
-- it persists identity and state (`instanceid`, `secret`, `maintenance`) into
-  `config.php` **on the PVC**, which no database restore reverts — the same
-  config-on-PVC trap that bit `notify_push` during the redis cutover
-  (`d6070b82`);
-- a fresh-install path can therefore leave the PVC and the restored database
-  disagreeing about which instance this is, which a row-count check will not
-  detect.
-
-### Required: make `replicas: 0` the DESIRED state, not an override
-
-Preferred, because it is GitOps-native and cannot race:
-
-1. Set the app's replica count to **0 in the HelmRelease values** in the SAME
-   commit as the replatform (step 6). Flux then converges *to* 0; its reconcile
-   becomes harmless instead of hostile.
-
-   Verified available 2026-08-19: `kubernetes/apps/office/nextcloud/app/helmrelease.yaml`
-   carries `replicaCount: 1` at **line 36** (the app's own value — *not* the
-   `replicaCount` further down, which belongs to a subchart), and chart 9.2.5's
-   `templates/deployment.yaml` renders `replicas: {{ .Values.replicaCount }}`
-   directly from it. So `replicaCount: 0` is a one-line, Flux-native hold.
-2. Do the restore (step 7) and run Verification (a)-(d) with the app still down.
-3. Only then, a SECOND commit restores the replica count to 1 (step 8).
-
-Acceptable alternative (kept only as a fallback — the value above IS exposed,
-so prefer it): `flux
-suspend helmrelease -n office nextcloud` **and** `flux suspend kustomization -n
-office nextcloud` before scaling to 0, resuming only after (a)-(d) pass. Note
-this was verified today: suspending the Kustomization alone is **not** enough —
-the HelmRelease-owned Deployment is reconciled back independently, so **both**
-must be suspended. It is the weaker option because a suspended HelmRelease also
-blocks step 6's own apply, so the suspend must be timed around it.
-
-### Verify the hold actually held
-
-Before running the restore, confirm the app did not come up in the gap:
-
-```bash
-mise exec -- kubectl get deploy -n office nextcloud -o jsonpath='{.spec.replicas} {.status.replicas}{"\n"}'   # 0 0
-mise exec -- kubectl get pods -n office -l app.kubernetes.io/component=app        # no pods
-# and prove it never briefly ran against the empty DB:
-mise exec -- kubectl get events -n office --field-selector involvedObject.name=nextcloud --sort-by=.lastTimestamp | tail -20
-```
-
-If the app DID start against the empty datadir, do **not** simply carry on
-because the restore will drop the tables anyway. Stop, and check `config.php` on
-the PVC for a regenerated `instanceid`/`secret` before continuing.
-
-Row counts alone will not catch this class of failure — see
-`docs/sops/verification-contents-not-shape.md`, which this plan already applies
-to the restore itself. The same principle applies to the *ordering*: a correct
-final row count does not prove the app never touched the database first.
-
-## 3b) SENSITIVE ARTEFACTS — what this plan writes to disk, and where it goes
-
-Added 2026-08-19 after a security review of the plan files. The handling below is
-now an explicit decision; previously it was simply unexamined.
-
-**What the dump contains.** A `mysqldump` of the `nextcloud` database includes
-`oc_users`, whose `password` column holds every user's password hash. It also
-carries app credential and token tables. This is not an ordinary data export —
-treat the file as a credential store.
-
-**Decision: the dump is RETAINED as the recovery floor.** §5 Rollback step 1
-depends on it, and `docs/sops/mariadb-major-upgrade.md` is explicit that the
-logical dump is the only rollback that works for this class of change. So it is
-deliberately kept, not deleted at the end of the window.
-
-Because it is retained, its handling is stated rather than left implicit:
+The dump holds `oc_users` password hashes and app tokens. Treat it as a credential store.
 
 | | |
 |---|---|
-| **Location** | `~/db-dumps/nextcloud-<date>.sql` on the operator's Mac — **never** a git-tracked path, never inside a container image, never a shared `/tmp` |
-| **Created with** | `umask 077`, in a directory pre-created `chmod 700`, file `chmod 600` (already in step 2 — keep it) |
-| **Copied into the pod** | **Never.** Step 7 streams it over stdin; no second copy exists |
-| **Removed when** | the migration has soaked and the new volume has its own verified Longhorn backup — i.e. after the first successful nightly `daily-backup-all-volumes` run covering `nextcloud-db-data`, confirmed present. Until then it is the only floor and must not be deleted |
-| **Removed how** | `rm -P ~/db-dumps/nextcloud-<date>.sql` (overwrite before unlink), then confirm the directory is empty |
+| **Location** | `~/db-dumps/nextcloud-<date>.sql` on the operator's Mac, never a git path, never `/tmp` |
+| **Mode** | `umask 077`, directory `0700`, file `0600` |
+| **Into the pod** | never; step 7 streams it over stdin |
+| **Removed when** | after the first nightly Longhorn backup of `nextcloud-db-data` and the first good `db-dump` of `nextcloud-db` are both confirmed (section 4, i) |
+| **Removed how** | `rm -P ~/db-dumps/nextcloud-*.sql ~/db-dumps/nextcloud-*.txt`, then `ls ~/db-dumps` |
 
-**Do not** move it to cloud storage, attach it to an issue, or paste any part of
-it into a report. If it must be inspected, `grep` for schema/structure only.
+Do not paste any part of it into a report; inspect it with structural greps only.
 
-**Also note the baseline files.** Steps in §2 and §4 `tee` several artefacts to
-the operator's `/tmp` — `nextcloud-db-baseline.txt`, `nextcloud-db-tables-*.txt`,
-`nextcloud-rows-*.txt`, `nextcloud-app-baseline.txt`. These hold row counts and
-schema names, **not** credentials, so they are a much lower grade of exposure —
-but `/tmp` on a multi-user Mac is world-readable, and these must be diffed
-before the app comes up, so they are load-bearing for the window. **The plan's
-commands have been changed to write them under `~/db-dumps/`** alongside the
-dump (already `chmod 700`) rather than `/tmp`; remove them with the dump. The
-path is written out literally in each command rather than held in a shell
-variable, because this plan is run in separate blocks and an unset variable in a
-fresh shell would silently resolve to `/`.
+## 3c) The 2026-08-19 blocker: lossy dump, RESOLVED and proven 2026-12-12
 
-> This is a recurring shape in this repo, not a one-off: the same review found
-> an SOP instructing operators to decode an Elasticsearch superuser password to
-> `/tmp` with no cleanup step. When a procedure writes a secret to disk, the
-> location, the mode, and the removal all belong in the procedure.
+Attempt 1 (`c01b71e2`, reverted `d1dbbdd1`) was rolled back mid-restore, before the app came
+up, and no data was lost. **Root cause:** `mariadb-dump` ran without
+`--default-character-set`, so the connection negotiated the server default `utf8mb3`.
+Every table is `utf8mb4_bin`, so 4-byte characters were transcoded to `?` on the way out.
+It was caught only because two `oc_reactions` rows that differed in one emoji collided on a
+UNIQUE index. Without that index, the restore would have passed every row-count check.
 
-## 3b-bis) THE ATTEMPT-1 STANDUP WAS REMOVED 2026-08-20 — Phase A starts clean
+**Proof the fix works (read-only, live, 2026-12-12)**, `oc_reactions` only, streamed to a local
+pipe and nothing written:
 
-`db-pv.yaml`, `db-pvc.yaml`, `db-deployment.yaml` and `db-longhorn-volume.yaml`
-were deleted from the app, and the Longhorn volume `nextcloud-db-data` was
-removed. They had sat parked at `replicas: 0` since the rollback, and the
-volume still held the restore this plan rejected as **lossy** — a parked
-deployment pointed at corrupted data is a trap for whoever picks this up next.
+- with `--default-character-set=utf8mb4 --skip-extended-insert`, `LC_ALL=C /usr/bin/grep -c $'[\xf0-\xf4]'`
+  counts **6** INSERT lines with 4-byte lead bytes, equal to the source's
+  `char_length(reaction) <> octet_length(reaction)` count of **6**;
+- **without** the flag the same count is **0**, so the known-bad case reproduces and the gate
+  can fail;
+- the simulated transcode `convert(convert(reaction using utf8mb3) using utf8mb4)` drops the
+  target-side canary query to **0**, so the restore canary can fail too;
+- the nightly `db-dump-*` CronJobs already dump with `--default-character-set=utf8mb4 --hex-blob`
+  (`kubernetes/apps/backup/db-dumps/base/db-dump.sh:187`).
 
-**Consequences for attempt 2:**
+Required and now built into the steps: (1) the utf8mb4 flag on dump **and** restore; (2) the
+4-byte canary on the dump, with a positive control for the scanner; (3) the canary and the
+CHECKSUM TABLE diff on the target; (4) **rotate the reused credential** (operator decision
+2026-08-19). Four keys in `nextcloud-config` still share one value (re-checked 2026-12-12
+by hash comparison, no value printed). The new server gets its **own root key**. The
+`mariadb-*` keys are deliberately left alone, because the rollback StatefulSet's probes
+authenticate with them. Rotating the **app** password (`db-password`) is out of scope: it
+is persisted as `dbpassword` in `config.php` and needs its own change. The Nextcloud admin
+login is the operator's and is never rotated by an agent.
 
-- Phase A must **recreate** the standup manifests; do not assume they exist.
-  Nothing about the procedure changes, only the starting point.
-- This is an improvement, not a setback: attempt 2 has to restore into a clean
-  schema anyway, and it now cannot accidentally inherit attempt 1's data.
-- Nextcloud was never affected at any point — it runs on the bundled
-  `nextcloud-mariadb`, verified live (`MYSQL_HOST=nextcloud-mariadb`) before
-  and after the removal.
-- Storage was checked before deleting: `driver.longhorn.io` (not a CIFS class,
-  so the catastrophic-share rule does not apply), `reclaim=Retain`, detached,
-  zero consumers, and its source DB live — so nothing unique was destroyed.
-
-## 3c) WHY THIS PLAN IS BLOCKED — the dump was lossy (2026-08-19)
-
-Attempt 1 was **rolled back mid-restore, before the app was allowed up**
-(replatform `c01b71e2`, revert `d1dbbdd1`). Nextcloud is serving from the
-untouched bundled volume. **No data was lost** — the app never came up against
-the new server, so nothing was written anywhere but the new, otherwise-unused
-volume.
-
-### Root cause
-
-`mariadb-dump` was invoked without `--default-character-set`. The connection
-therefore negotiated the **server default**, `utf8mb3`. But the server default
-is not what the data is stored in:
-
-- all 206 tables are **`utf8mb4_bin`**
-- only the **server and schema DEFAULTS** are `utf8mb3`
-
-So the server transcoded **every 4-byte character to `?` on its way out** into
-the dump. Filenames, comments, calendar and contact fields containing emoji or
-any other 4-byte codepoint would have been permanently flattened.
-
-### Why it was caught — and how nearly it wasn't
-
-The restore failed with a **duplicate-key error on `oc_reactions`**: two rows
-differing only in a 4-byte character had both become `?` and collided on a
-UNIQUE index. That error is also the *proof* of corruption — a running server
-cannot hold rows that violate its own unique index, so the dump could not have
-been a faithful copy.
-
-**Had `oc_reactions` carried no unique index, the restore would have completed
-and passed every check this plan defines**: 206/206 tables, 1,816,443/1,816,443
-rows, matching per-table collations, `occ status` clean. The corruption is
-invisible to row counts *because the rows are all there* — only their contents
-are damaged, and the source would then have been decommissioned.
-
-This is the contents-not-shape failure class
-(`docs/sops/verification-contents-not-shape.md`) one level deeper than row
-counts: **a correct row count, on a correct table count, with correct
-collations, over silently transcoded content.**
-
-### The plan's own check pointed the wrong way
-
-Step 2 previously asserted `CREATE DATABASE` in the dump "must carry utf8mb3 /
-utf8mb3_general_ci". That is the schema *default*, and it is exactly what a
-lossy utf8mb3 dump looks like — the check confirmed the bug instead of catching
-it. It has been removed and replaced with a 4-byte round-trip assertion.
-
-### Required before attempt 2
-
-1. `--default-character-set=utf8mb4` on the dump (now in step 2).
-2. The 4-byte round-trip assertion (now in step 2): count source rows where
-   `char_length <> octet_length`, and confirm the dump still contains real
-   `\xf0-\xf4` lead bytes. On 2026-08-19 the source had **6** such rows in
-   `oc_reactions` alone; a dump with zero 4-byte sequences is lossy.
-3. Re-verify after restore that those same rows still differ in
-   `char_length` vs `octet_length` on the TARGET — not just that they exist.
-4. The new volume `nextcloud-db-data` and `deploy/nextcloud-db` (scaled to 0)
-   are left in place from attempt 1. **Do not delete them** (storage safety);
-   attempt 2 should reuse or explicitly re-initialise them, and must not assume
-   an empty datadir. A detach alert for that volume is silenced until
-   2026-08-24 — the expiry is deliberate, so the decision cannot rot.
-5. **Rotate the reused database credential as part of attempt 2** (operator
-   decision, 2026-08-19). Four keys in the nextcloud secret share a single
-   value, `mariadb-replication-password` among them. It is **not** present in
-   public git history, which is what makes it materially less urgent than the
-   paperless placeholder rotated the same day — so it was deliberately NOT given
-   its own window. Attempt 2 already stands up a fresh server and re-issues the
-   application account, so it is the cheap moment to stop the reuse: give each
-   key its own generated value. Note the entrypoint will not re-apply a password
-   to an existing datadir, so any account that already exists needs an explicit
-   `ALTER USER` after the Secret lands — the same ordering the paperless
-   rotation used.
-   *Not* in scope: the Nextcloud **admin login** credential. That is the
-   operator's own sign-in, recorded as a finding for them to action, and it must
-   not be rotated by an agent.
-
-### What did work, and should be kept
-
-The two guards added earlier the same day both held: the Flux-native replica
-hold (§3a) kept the app at `0 0` through the reconcile, and the
-contents-before-shape discipline is what turned a silent corruption into a
-loud, attributable failure at the safest possible moment.
+The attempt-1 standup (deployment, PV/PVC, volume `nextcloud-db-data`) was removed on
+2026-08-20, and the premises assert that it is still absent.
 
 ## 3) Steps
 
-1. **Marker + silence.** Nextcloud is fully down for most of this window:
-   ```bash
-   runbooks/update-marker.sh add nextcloud office 3 "mariadb: bitnamilegacy 11.8.2 -> official mariadb:11.8.8"
-   ```
-   Silence `namespace=office` rollout alerts for 4h per
-   `docs/sops/application-update.md` §4 Step 1. Tell the household — this is a
-   user-visible outage of files, calendars, contacts and mail.
+1. **Marker, silence, household notice.** Files, calendars, contacts and mail are down for
+about 60 minutes.
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen && eval "$(mise env -s zsh 2>/dev/null)"
+runbooks/update-marker.sh add nextcloud office 3 "mariadb: bitnamilegacy 11.8.3 -> official mariadb:11.8.10"
+```
+Silence `namespace=office` rollout alerts for 3h per `docs/sops/application-update.md`.
 
-2. **Maintenance mode ON, then quiesce, then dump.** Maintenance mode first so
-   clients stop writing while the app is still able to serve them a clean answer:
-   ```bash
-   mise exec -- kubectl exec -n office deploy/nextcloud -- \
-     su -s /bin/sh www-data -c 'php occ maintenance:mode --on'
-   mise exec -- kubectl exec -n office deploy/nextcloud -- \
-     su -s /bin/sh www-data -c 'php occ status'          # maintenance: true
-   mise exec -- kubectl scale deploy/nextcloud -n office --replicas=0
-   mise exec -- kubectl wait --for=delete pod -n office -l app.kubernetes.io/component=app --timeout=300s
-   ```
-   Take the logical dump — per `docs/sops/mariadb-major-upgrade.md` step 2 this is
-   **the only rollback that works**, and it must be protected:
-   ```bash
-   umask 077 && mkdir -p ~/db-dumps && chmod 700 ~/db-dumps
-   D=~/db-dumps/nextcloud-$(date +%F).sql
-   mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-     'mariadb-dump -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" \
-        --default-character-set=utf8mb4 \
-        --single-transaction --routines --triggers --events \
-        --databases nextcloud' > "$D"
-   chmod 600 "$D"
-   ls -l "$D"                       # must NOT be zero bytes
-   tail -1 "$D"                     # must read "-- Dump completed"
-   grep -c 'CREATE TABLE' "$D"      # expect 206
+2. **Run section 2 (a)-(h).** Any NO-GO, STOP or AssertionError stops here. Record the
+(h) baseline count: Verification (f) is read against it.
 
-   # *** THE CHECK THAT MATTERS — see 3c. Row counts cannot see this. ***
-   # Every table is utf8mb4_bin; only the server/schema DEFAULTS are utf8mb3.
-   # Without --default-character-set=utf8mb4 the connection negotiates utf8mb3
-   # and the server transcodes every 4-byte character to '?' ON THE WAY OUT.
-   # Prove the dump round-trips 4-byte data before you trust it:
-   SRC4=$(mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-     'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" --default-character-set=utf8mb4 -N -B nextcloud -e \
-        "select count(*) from oc_reactions where char_length(reaction) <> octet_length(reaction);"')
-   echo "source rows with multi-byte data: $SRC4"     # 2026-08-19: 6
-   # the dump must still contain real multi-byte bytes, not '?'
-   LC_ALL=C grep -c $'[\xf0-\xf4]' "$D" || echo "NO 4-BYTE SEQUENCES IN DUMP — ABORT"
-   #    ^ if SRC4 > 0 and this is 0, the dump is LOSSY. Do not restore it.
-   ```
-   We dump **only the `nextcloud` schema**, not `mysql` — the new server's
-   entrypoint creates the user from `MARIADB_USER`/`MARIADB_PASSWORD`, and a
-   `mysql`-schema dump would carry `mysql.global_priv` password hashes. Keep the
-   file `0600` in a `0700` directory and **do not commit it**.
+3. **Maintenance mode ON** while the app can still answer cleanly:
+```bash
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ maintenance:mode --on'
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ status' | grep -i maintenance   # true
+```
 
-3. **Add the storage manifests**, per `docs/sops/longhorn.md`: a `longhorn-static`
-   volume with a **speaking name** used identically in the Longhorn `Volume` CR,
-   the `PV` name, the PV `volumeHandle`, the PVC name and the PVC's `volumeName`
-   — `nextcloud-db-data`. Size **10Gi** (the retiring volume is 5Gi at 25% but
-   `oc_filecache`/`oc_activity` grow), `numberOfReplicas: 2`,
-   `persistentVolumeReclaimPolicy: Retain`, `storageClassName: longhorn-static`.
-   New files: `kubernetes/apps/office/nextcloud/app/db-pv.yaml`, `db-pvc.yaml`,
-   `db-longhorn-volume.yaml`.
+4. **Commit A0: hold + standup + root key.**
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+# 4.1 new root key (strong, generated, never echoed). sops set re-indents the file to 4 spaces:
+#     expected diff = whitespace + one new ENC key + mac/lastmodified (dry-tested on a copy 2026-12-12).
+sops set kubernetes/apps/office/nextcloud/app/secrets.sops.yaml '["stringData"]["nextcloud-db-root-password"]' \
+  "\"$(openssl rand -base64 48 | tr -d '/+=\n' | cut -c1-40)\""
+sops -d --extract '["stringData"]["nextcloud-db-root-password"]' kubernetes/apps/office/nextcloud/app/secrets.sops.yaml | wc -c   # 40
+```
+4.2 Holds in the HelmRelease. The script aborts unless each anchor matches exactly once.
+Dry-tested on a copy, and the resulting diff is `replicaCount: 1` -> a HOLD comment +
+`replicaCount: 0`, plus a HOLD comment + `suspend: true` under `schedule: "*/5 * * * *"`:
+```bash
+python3 - kubernetes/apps/office/nextcloud/app/helmrelease.yaml <<'EOF'
+import sys, pathlib
+hr = pathlib.Path(sys.argv[1]); t = hr.read_text()
+def once(t, old, new, what):
+    n = t.count(old)
+    if n != 1: sys.exit(f"ABORT {what}: expected 1 match, found {n}")
+    return t.replace(old, new)
+t = once(t, "    replicaCount: 1\n    nextcloud:\n",
+            "    # HOLD (plan bitnamilegacy-exit-nextcloud-db): 0 while the DB is replatformed.\n    replicaCount: 0\n    nextcloud:\n", "replicaCount")
+t = once(t, '        schedule: "*/5 * * * *"\n',
+            '        schedule: "*/5 * * * *"\n        # HOLD (plan bitnamilegacy-exit-nextcloud-db): no cron.php during the cut.\n        suspend: true\n', "cron suspend")
+hr.write_text(t); print("OK A0: replicaCount 0 + cronjob suspend true")
+EOF
+```
+4.3 New manifests. Volume Kustomization pattern of 2026-12-03 (`ai/phonon-tts`): the
+Longhorn `Volume` is owned by its own Flux Kustomization with no `targetNamespace` and
+`prune: disabled`, and the app Kustomization `dependsOn` it. Nothing is applied by hand.
+```bash
+D=kubernetes/apps/office/nextcloud
+mkdir -p $D/volume
+cat > $D/volume/kustomization.yaml <<'EOF'
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# No `namespace:` here on purpose: the Volume carries namespace: storage.
+resources:
+  - ./volume.yaml
+EOF
+cat > $D/volume/volume.yaml <<'EOF'
+---
+# Longhorn Volume for the official-image Nextcloud MariaDB (plan
+# bitnamilegacy-exit-nextcloud-db). Owned by its OWN Flux Kustomization
+# (nextcloud-db-volume, ../ks.yaml) WITHOUT targetNamespace: the app
+# Kustomization's targetNamespace (office) would rewrite `namespace: storage`
+# and create a broken duplicate Longhorn ignores. prune is disabled so removing
+# this file from git can never delete the data.
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: nextcloud-db-data
+  namespace: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  size: "10737418240"  # 10Gi in bytes
+  numberOfReplicas: 2
+  staleReplicaTimeout: 30
+  dataEngine: v1
+  accessMode: rwo
+  frontend: blockdev
+  migratable: false
+  encrypted: false
+EOF
+cat > $D/app/db-pv.yaml <<'EOF'
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nextcloud-db-data
+spec:
+  capacity:
+    storage: 10Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: longhorn-static
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeAttributes:
+      numberOfReplicas: "2"
+      staleReplicaTimeout: "30"
+    volumeHandle: nextcloud-db-data
+EOF
+cat > $D/app/db-pvc.yaml <<'EOF'
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nextcloud-db-data
+  namespace: office
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: longhorn-static
+  volumeName: nextcloud-db-data
+EOF
+cat > $D/app/db-deployment.yaml <<'EOF'
+---
+# Official MariaDB image replacing the chart-bundled bitnamilegacy mariadb
+# (archived registry; security driver F-8a63e22f). Plan
+# bitnamilegacy-exit-nextcloud-db. Plain Deployment + Service, same shape as
+# office/paperless-db.
+#
+# Replatform, not an upgrade: bitnamilegacy 11.8.3 -> official 11.8.10 stays
+# inside the 11.8 series (Nextcloud 35 supports MariaDB 11.8 or 12.3 only;
+# never 13.x here). Data came across as a utf8mb4 logical dump into the fresh
+# volume nextcloud-db-data; the retired volume nextcloud-mariadb is kept
+# (Retain) as the rollback floor.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nextcloud-db
+  namespace: office
+  labels:
+    app: nextcloud-db
+spec:
+  replicas: 1
+  # Recreate: single replica on an RWO Longhorn PVC; RollingUpdate would surge
+  # a second pod and deadlock on Multi-Attach (docs/sops/longhorn-rwo-multi-attach.md).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nextcloud-db
+  template:
+    metadata:
+      labels:
+        app: nextcloud-db
+    spec:
+      containers:
+      - name: mariadb
+        image: mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+        imagePullPolicy: IfNotPresent
+        # Server defaults PINNED to what the retired server ran (measured
+        # 2026-12-12: utf8mb3 / utf8mb3_general_ci; REPEATABLE-READ and 151
+        # connections are the image defaults, so not repeated). Every nextcloud
+        # TABLE is utf8mb4_bin and config.php sets mysql.utf8mb4=true; only the
+        # server/schema DEFAULTS are utf8mb3. Changing them is a separate plan.
+        args:
+        - --character-set-server=utf8mb3
+        - --collation-server=utf8mb3_general_ci
+        - --innodb-file-per-table=1
+        env:
+        # The official entrypoint runs mariadb-upgrade only when this is set
+        # (docs/sops/mariadb-major-upgrade.md, official-image path).
+        - name: MARIADB_AUTO_UPGRADE
+          value: "1"
+        - name: MARIADB_DATABASE
+          value: nextcloud
+        - name: MARIADB_USER
+          valueFrom:
+            secretKeyRef:
+              name: nextcloud-config
+              key: db-username
+        - name: MARIADB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: nextcloud-config
+              key: db-password
+        # Own key: ends the four-key password reuse for root. The mariadb-* keys
+        # stay untouched: the rollback (bitnami STS) authenticates with them.
+        - name: MARIADB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: nextcloud-config
+              key: nextcloud-db-root-password
+        ports:
+        - containerPort: 3306
+          name: mariadb
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 2Gi
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/mysql
+        readinessProbe:
+          exec:
+            command:
+            - healthcheck.sh
+            - --connect
+            - --innodb_initialized
+          initialDelaySeconds: 30
+          timeoutSeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          exec:
+            command:
+            - healthcheck.sh
+            - --connect
+            - --innodb_initialized
+          initialDelaySeconds: 45
+          timeoutSeconds: 5
+          periodSeconds: 10
+          failureThreshold: 6
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: nextcloud-db-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nextcloud-db
+  namespace: office
+  labels:
+    app: nextcloud-db
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3306
+    targetPort: 3306
+    protocol: TCP
+    name: mariadb
+  selector:
+    app: nextcloud-db
+EOF
+```
+4.4 Register them: the app `dependsOn` the volume Kustomization, and the stale
+"standup was removed" comment in `app/kustomization.yaml` is replaced. Dry-tested
+2026-12-12. The diff is one `dependsOn` line plus the appended Kustomization in
+`ks.yaml`, and the 8-line comment becomes 3 comment lines plus `db-pv/db-pvc/db-deployment`
+in `kustomization.yaml`.
+```bash
+python3 - kubernetes/apps/office/nextcloud/ks.yaml kubernetes/apps/office/nextcloud/app/kustomization.yaml <<'EOF'
+import sys, pathlib
+ks, kz = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+def once(t, old, new, what):
+    n = t.count(old)
+    if n != 1: sys.exit(f"ABORT {what}: expected 1 match, found {n}")
+    return t.replace(old, new)
+t = ks.read_text()
+t = once(t, "  dependsOn:\n    - name: longhorn\n      namespace: storage\n",
+            "  dependsOn:\n    - name: longhorn\n      namespace: storage\n    - name: nextcloud-db-volume\n", "app dependsOn")
+t += """---
+# The Longhorn Volume for nextcloud-db lives in namespace `storage`, so it needs
+# a Kustomization WITHOUT targetNamespace (see volume/volume.yaml).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app nextcloud-db-volume
+  namespace: office
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: longhorn
+      namespace: storage
+  path: ./kubernetes/apps/office/nextcloud/volume
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+"""
+ks.write_text(t)
+z = kz.read_text()
+old = z[z.index("  # The replacement-database standup"):z.index("  - ./helmrelease.yaml\n")]
+z = once(z, old,
+         "  # Official-image Nextcloud MariaDB (plan bitnamilegacy-exit-nextcloud-db).\n"
+         "  # Its Longhorn Volume is NOT listed here: it is owned by the separate\n"
+         "  # nextcloud-db-volume Flux Kustomization (../volume, see ../ks.yaml).\n"
+         "  - ./db-pv.yaml\n  - ./db-pvc.yaml\n  - ./db-deployment.yaml\n", "standup comment")
+kz.write_text(z); print("OK ks.yaml + kustomization.yaml")
+EOF
+```
 
-   The Longhorn `Volume` CR must be applied **by hand** and must **not** be in
-   `kustomization.yaml` — the app Kustomization's `targetNamespace: office` would
-   override its `namespace: storage` and create a broken duplicate Longhorn
-   ignores (`CLAUDE.md` §Longhorn):
-   ```bash
-   mise exec -- kubectl apply -f kubernetes/apps/office/nextcloud/app/db-longhorn-volume.yaml
-   mise exec -- kubectl get volume -n storage nextcloud-db-data
-   ```
+4.5 Validate, commit, then push ONLY after the subject and file list are yours (shared
+worktree). `git commit --only` cannot see untracked files, so the five new files get
+`git add -N` first. Otherwise the whole commit fails with "pathspec did not match".
+Each line is chained, so a failed render or validation commits nothing:
+```bash
+kubectl kustomize kubernetes/apps/office/nextcloud/app >/dev/null \
+  && kubectl kustomize kubernetes/apps/office/nextcloud/volume | grep -c 'namespace: storage' \
+  && kubeconform -summary -exit-on-error -ignore-missing-schemas kubernetes/apps/office/nextcloud \
+  && git add -N kubernetes/apps/office/nextcloud/volume/kustomization.yaml kubernetes/apps/office/nextcloud/volume/volume.yaml \
+       kubernetes/apps/office/nextcloud/app/db-pv.yaml kubernetes/apps/office/nextcloud/app/db-pvc.yaml \
+       kubernetes/apps/office/nextcloud/app/db-deployment.yaml \
+  && git commit --only kubernetes/apps/office/nextcloud/ks.yaml \
+       kubernetes/apps/office/nextcloud/volume/kustomization.yaml kubernetes/apps/office/nextcloud/volume/volume.yaml \
+       kubernetes/apps/office/nextcloud/app/kustomization.yaml kubernetes/apps/office/nextcloud/app/helmrelease.yaml \
+       kubernetes/apps/office/nextcloud/app/secrets.sops.yaml kubernetes/apps/office/nextcloud/app/db-pv.yaml \
+       kubernetes/apps/office/nextcloud/app/db-pvc.yaml kubernetes/apps/office/nextcloud/app/db-deployment.yaml \
+       -m "feat(nextcloud): hold app + stand up official mariadb:11.8.10 nextcloud-db (plan bitnamilegacy-exit-nextcloud-db A0)" \
+  && git log -1 --format=%s && git show --stat HEAD
+# subject must be the A0 subject and the stat exactly these 9 files; amend before pushing if not. Then:
+git push
+```
+4.6 **Verify the holds and the standup reconciled.** Do not proceed on a guess.
+```bash
+for i in $(seq 1 90); do R=$(kubectl get deploy nextcloud -n office -o jsonpath='{.spec.replicas}/{.status.replicas}'); [ "$R" = "0/" ] && break; sleep 10; done
+[ "$R" = "0/" ] && echo "HOLD LANDED: $R" || echo "NO-GO: hold not landed after 15 min (reads $R) - STOP"
+#   bounded at 90 x 10 s; only "HOLD LANDED: 0/" is a GO. Known-bad proven 2026-12-14 against
+#   the live (un-held) app: "NO-GO: hold not landed (reads 1/1) - STOP".
+kubectl get pods -n office -l app.kubernetes.io/component=app --no-headers | wc -l              # 0
+kubectl get cronjob nextcloud-cron -n office -o jsonpath='{.spec.suspend}{"\n"}'                # true
+kubectl get pods -n office --no-headers | grep -c '^nextcloud-cron-.*Running'                    # 0 running cron pods
+kubectl get volumes.longhorn.io nextcloud-db-data -n storage -o jsonpath='{.metadata.namespace} {.status.robustness}{"\n"}'   # storage healthy
+kubectl get pvc nextcloud-db-data -n office -o jsonpath='{.status.phase}{"\n"}'                 # Bound
+kubectl rollout status deploy/nextcloud-db -n office --timeout=600s
+kubectl get sts nextcloud-mariadb -n office -o jsonpath='{.status.readyReplicas}{"\n"}'         # 1 - source untouched
+```
+If `spec.replicas` never reaches `0`, the hold did not land: stop and read
+`flux get hr -n office nextcloud`. **Do not dump while the app can still write.**
 
-4. **Add the MariaDB manifests** in
-   `kubernetes/apps/office/nextcloud/app/db-deployment.yaml` — Deployment +
-   Service `nextcloud-db`, modelled on the `paperless-db` manifests phase 3
-   already proved:
-   - image `mariadb:11.8.8`, `strategy: Recreate`, `replicas: 1`
-   - env from `nextcloud-config`:
-     `MARIADB_ROOT_PASSWORD` ← `mariadb-root-password`,
-     `MARIADB_USER` ← `db-username`,
-     `MARIADB_PASSWORD` ← `db-password`;
-     plain: `MARIADB_DATABASE: nextcloud`
-   - **charset pin — do not omit:**
-     ```yaml
-     args:
-       - --character-set-server=utf8mb3
-       - --collation-server=utf8mb3_general_ci
-       - --innodb-file-per-table=1
-       - --transaction-isolation=READ-COMMITTED
-       - --max-connections=200
-     ```
-     (`READ-COMMITTED` is Nextcloud's documented recommendation for MySQL/MariaDB;
-     confirm against the retiring server in pre-check (c) and match whatever it
-     actually ran rather than assuming.)
-   - PVC `nextcloud-db-data` mounted at `/var/lib/mysql`
-   - liveness/readiness `healthcheck.sh --connect --innodb_initialized`,
-     `initialDelaySeconds: 45`
-   - resources: requests 100m/512Mi, limits 1000m/2Gi (the subchart had
-     100m/334M request, 1Gi limit — Nextcloud's DB is the busier of the two)
-   - Service `nextcloud-db`, port 3306, ClusterIP
-   Register `db-pv.yaml`, `db-pvc.yaml`, `db-deployment.yaml` in
-   `kustomization.yaml` `resources:` (**not** the Longhorn Volume CR).
+5. **Source baselines with nothing writing** (app 0, cron suspended):
+```bash
+umask 077
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb -uroot -N -B -e "select @@character_set_server, @@collation_server, @@innodb_file_per_table, @@transaction_isolation, @@max_connections;
+    select default_character_set_name, default_collation_name from information_schema.schemata where schema_name=\"nextcloud\";
+    select table_collation, count(*) from information_schema.tables where table_schema=\"nextcloud\" group by 1;
+    select collation_name, count(*) from information_schema.columns where table_schema=\"nextcloud\" group by 1 order by 1;"' \
+  > ~/db-dumps/nextcloud-vars-before.txt
+cat ~/db-dumps/nextcloud-vars-before.txt
+#   live 2026-12-14: utf8mb3 utf8mb3_general_ci 1 REPEATABLE-READ 151 / utf8mb3 utf8mb3_general_ci /
+#   utf8mb4_bin 215 / NULL 792 / utf8mb4_bin 832 (the last two are COLUMN collations: table_collation
+#   alone misses column-level drift; a one-column change was simulated on a copy and the diff reports it)
+# table integrity baseline on the source. stderr is captured, so an auth/connect failure lands in the file
+# as a non-OK line and the OK count drops to 0 (proven 2026-12-14 with a wrong password: 0 OK, 1 non-OK).
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb-check --protocol=socket --databases nextcloud -uroot 2>&1' > ~/db-dumps/nextcloud-check-before.txt
+grep -c ' OK$' ~/db-dumps/nextcloud-check-before.txt                             # MUST be 215
+grep -v ' OK$' ~/db-dumps/nextcloud-check-before.txt | grep -cv '^$'             # MUST be 0
+# exact row counts, all base tables (table_rows is an estimate and does not count)
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  for T in $(mariadb -uroot -N -B -e "select table_name from information_schema.tables where table_schema=\"nextcloud\" and table_type=\"BASE TABLE\" order by table_name"); do
+    printf "%s=%s\n" "$T" "$(mariadb -uroot -N -B nextcloud -e "select count(*) from \`$T\`")"
+  done' > ~/db-dumps/nextcloud-rows-before.txt
+wc -l < ~/db-dumps/nextcloud-rows-before.txt                                     # 215
+grep -c '=$' ~/db-dumps/nextcloud-rows-before.txt                                # 0 (an empty count = a failed query)
+# content checksums, all base tables
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb -uroot -N -B -e "select concat(\"CHECKSUM TABLE nextcloud.\", table_name, \";\") from information_schema.tables where table_schema=\"nextcloud\" and table_type=\"BASE TABLE\" order by table_name" | mariadb -uroot -N -B' \
+  > ~/db-dumps/nextcloud-checksum-before.txt
+wc -l < ~/db-dumps/nextcloud-checksum-before.txt                                 # 215
+grep -ci 'null\|error' ~/db-dumps/nextcloud-checksum-before.txt                  # 0
+# the 4-byte canary
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb -uroot -N -B nextcloud -e "select count(*) from oc_reactions where char_length(reaction) <> octet_length(reaction)"' \
+  > ~/db-dumps/nextcloud-canary-before.txt
+cat ~/db-dumps/nextcloud-canary-before.txt      # 6 on 2026-12-12; must be > 0 or the canary cannot fail
+```
 
-5. **Edit `kubernetes/apps/office/nextcloud/app/helmrelease.yaml`**:
-   - `externalDatabase:` — add the host (everything else there is already
-     correct: `enabled: true`, `type: mysql`, `database: nextcloud`,
-     `existingSecret` → `nextcloud-config` / `db-username` / `db-password`):
-     ```yaml
-         externalDatabase:
-           enabled: true
-           type: mysql
-           host: nextcloud-db
-           database: nextcloud
-           ...
-     ```
-     From chart 9.2.5 `templates/_helpers.tpl`, `MYSQL_HOST` comes from
-     `.Values.externalDatabase.host` only once `mariadb.enabled` is false —
-     until then the `{{- else if .Values.mariadb.enabled }}` branch wins and the
-     host is templated from the subchart. Both edits must be in the same commit.
-   - Replace the whole `mariadb:` values block (around line 464) with:
-     ```yaml
-         # Bundled Bitnami mariadb retired 2026-XX-XX: bitnamilegacy is an
-         # ARCHIVED registry (last push 2025-08-28, no future security fixes) and
-         # docker.io/bitnami/mariadb publishes no semver tags (digest-only).
-         # Security driver tracked as F-cb42f390. Nextcloud now uses the official
-         # mariadb image deployed by db-deployment.yaml in this folder, reached
-         # via externalDatabase.host above. Disabling this ALSO removes the
-         # chart's `mariadb-isalive` initContainer, which was the last
-         # bitnamilegacy container on the nextcloud pod itself.
-         # Server charset is PINNED to utf8mb3/utf8mb3_general_ci to match the
-         # retired server — see the plan; utf8mb4 is a separate migration.
-         mariadb:
-           enabled: false
-     ```
-   - Update the `wait-for-mariadb` initContainer (around line 214) to
-     `until nc -z nextcloud-db 3306; do` and fix its echo string. Leave
-     `wait-for-redis` and `install-openclaw-mail` untouched.
+6. **Dump + fail-closed gate** (this is the `backup_gate`). Under `pipefail`, a failed
+`kubectl exec` is not masked:
+```bash
+setopt pipefail 2>/dev/null || set -o pipefail
+umask 077; D=~/db-dumps/nextcloud-$(date +%F).sql; FAIL=0
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb-dump -uroot --default-character-set=utf8mb4 --hex-blob \
+    --single-transaction --routines --triggers --events --databases nextcloud' > "$D" \
+  || { echo "GATE FAIL: dump client exit status"; FAIL=1; }
+chmod 600 "$D"; ls -l "$D"
+tail -1 "$D" | grep -q 'Dump completed' || { echo "GATE FAIL: no 'Dump completed' trailer"; FAIL=1; }
+[ "$(grep -c '^CREATE TABLE' "$D")" = "215" ] || { echo "GATE FAIL: CREATE TABLE count != 215"; FAIL=1; }
+[ "$(stat -f%z "$D")" -gt 104857600 ] || { echo "GATE FAIL: dump under 100 MB (nightly gzip alone is ~113 MB)"; FAIL=1; }
+# scanner positive control: the grep below MUST see a real 4-byte character
+[ "$(printf '\xf0\x9f\x98\x80\n' | LC_ALL=C /usr/bin/grep -c $'[\xf0-\xf4]')" = "1" ] || { echo "GATE FAIL: 4-byte scanner is blind"; FAIL=1; }
+# the canary: oc_reactions, one row per INSERT line, must carry every multi-byte row
+SRC4=$(cat ~/db-dumps/nextcloud-canary-before.txt)
+DUMP4=$(kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c '
+  export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+  mariadb-dump -uroot --default-character-set=utf8mb4 --hex-blob --single-transaction --skip-extended-insert \
+    --no-create-info --skip-comments nextcloud oc_reactions' | LC_ALL=C /usr/bin/grep -c $'[\xf0-\xf4]')
+echo "source multi-byte rows=$SRC4  oc_reactions 4-byte INSERT lines=$DUMP4"
+[ "$SRC4" -gt 0 ] && [ "$DUMP4" = "$SRC4" ] || { echo "GATE FAIL: 4-byte canary mismatch - dump is LOSSY"; FAIL=1; }
+[ "$(LC_ALL=C /usr/bin/grep -c $'[\xf0-\xf4]' "$D")" -gt 0 ] || { echo "GATE FAIL: full dump has no 4-byte sequences"; FAIL=1; }
+[ "$FAIL" = 0 ] && echo "DUMP GATE PASS" || echo "DUMP GATE FAIL - STOP. Do not restore. Rollback R1."
+```
+How each line fails: on 2026-12-12 the canary without `--default-character-set=utf8mb4`
+read **0** against a source count of 6. A truncated stream has no trailer. A partial
+schema has fewer than 215 `CREATE TABLE`. A `/usr/bin/grep` that cannot see bytes fails
+the positive control. Use `/usr/bin/grep` with `LC_ALL=C` and do not replace it with a
+GNU grep from mise.
 
-6. **Validate, commit, push** (on `main`, stage only the files you touched):
-   ```bash
-   mise exec -- kubeconform -summary -exit-on-error -ignore-missing-schemas \
-     kubernetes/apps/office/nextcloud
-   git add kubernetes/apps/office/nextcloud/app/db-deployment.yaml \
-           kubernetes/apps/office/nextcloud/app/db-pv.yaml \
-           kubernetes/apps/office/nextcloud/app/db-pvc.yaml \
-           kubernetes/apps/office/nextcloud/app/db-longhorn-volume.yaml \
-           kubernetes/apps/office/nextcloud/app/kustomization.yaml \
-           kubernetes/apps/office/nextcloud/app/helmrelease.yaml
-   git commit -m "feat(nextcloud): replatform mariadb from archived bitnamilegacy to official mariadb:11.8.8"
-   git push
-   ```
-   Flux reconciles: the new MariaDB initialises an empty datadir and the bundled
-   StatefulSet is removed. Nextcloud is still scaled to 0 — keep it there.
+7. **Restore into nextcloud-db over stdin.** No copy lands on the pod filesystem. The
+client's exit status is checked:
+```bash
+setopt pipefail 2>/dev/null || set -o pipefail
+D=~/db-dumps/nextcloud-$(date +%F).sql
+NEW=$(kubectl get pods -n office -l app=nextcloud-db -o jsonpath='{.items[0].metadata.name}')
+kubectl exec -i -n office "$NEW" -- sh -c 'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; mariadb -uroot --default-character-set=utf8mb4' \
+  < "$D" > ~/db-dumps/nextcloud-restore.log 2>&1
+RC=$?; echo "restore rc=$RC"; tail -20 ~/db-dumps/nextcloud-restore.log
+[ "$RC" = 0 ] && ! grep -q '^ERROR' ~/db-dumps/nextcloud-restore.log && echo "RESTORE OK" || echo "RESTORE FAILED - STOP. Rollback R1."
+kubectl exec -n office "$NEW" -- sh -c 'ls /tmp/*.sql 2>/dev/null || echo "no dump on pod fs (expected)"'
+```
+(The dump's own `/*!40101 SET NAMES utf8mb4 */` header also sets the session. The client
+flag is belt and braces.)
 
-   > **"Keep it there" is not self-enforcing. See §3a — the commit you just
-   > pushed is exactly what brings the app back up against the empty datadir.**
-   > Do not proceed past this point until `replicas: 0` is the state Flux is
-   > actively converging TO, not a manual override it is about to undo.
+8. **Run Verification (a)-(d) now, with the app at 0 and both servers live.** Every gate
+must pass, otherwise Rollback R1. This is the `restore_proof`.
 
-7. **Restore into the new server** before letting Nextcloud near it.
+9. **Commit A1: cutover.** Each anchor must match exactly once. Dry-tested 2026-12-12; the
+diff is `# host:` -> `host: nextcloud-db`, `wait-for-mariadb` host and echo ->
+`nextcloud-db`, worker `MYSQL_HOST` -> `nextcloud-db`, the whole bundled `mariadb:` block
+-> the retirement comment + `enabled: false`, and in the CronJob `DB_HOST` ->
+`nextcloud-db` and `key: mariadb-password` -> `key: db-password`. The value is the same
+today (hash-compared). `db-password` is the key the new server actually provisions the
+user from.
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+python3 - kubernetes/apps/office/nextcloud/app/helmrelease.yaml kubernetes/apps/backup/db-dumps/office/cronjob-nextcloud-mariadb.yaml <<'EOF'
+import re, sys, pathlib
+hr, cj = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+def once(t, old, new, what):
+    n = t.count(old)
+    if n != 1: sys.exit(f"ABORT {what}: expected 1 match, found {n}")
+    return t.replace(old, new)
+t = hr.read_text()
+t = once(t, "      ## Database host\n      # host:\n", "      ## Database host\n      host: nextcloud-db\n", "externalDatabase.host")
+t = once(t, '              until nc -z nextcloud-mariadb 3306; do\n                echo "waiting for nextcloud-mariadb:3306..."\n',
+            '              until nc -z nextcloud-db 3306; do\n                echo "waiting for nextcloud-db:3306..."\n', "wait-for-mariadb")
+t = once(t, "            - name: MYSQL_HOST\n              value: nextcloud-mariadb\n",
+            "            - name: MYSQL_HOST\n              value: nextcloud-db\n", "worker MYSQL_HOST")
+if t.count("## MariaDB chart configuration") != 1: sys.exit("ABORT mariadb block header not found exactly once")
+m = re.search(r"    ##\n    ## MariaDB chart configuration\n.*?(?=\n    cronjob:\n)", t, re.S)
+if not m: sys.exit("ABORT mariadb block not delimited by the cronjob: key")
+t = t[:m.start()] + """    # Bundled Bitnami mariadb retired (plan bitnamilegacy-exit-nextcloud-db):
+    # bitnamilegacy is an ARCHIVED registry and docker.io/bitnami/mariadb has no
+    # semver tags. Security driver: F-8a63e22f. Nextcloud now uses the official
+    # mariadb image in db-deployment.yaml (this folder), reached via
+    # externalDatabase.host above AND the `dbhost` literal persisted in
+    # config.php on the nextcloud-config PVC (chart env MYSQL_HOST is read
+    # only at install). Disabling this also drops the chart's mariadb-isalive
+    # initContainer. The retained volume nextcloud-mariadb (Retain) is the
+    # rollback floor until the decommission follow-up.
+    mariadb:
+      enabled: false
+""" + t[m.end():]
+hr.write_text(t)
+c = cj.read_text()
+c = once(c, "                - name: DB_HOST\n                  value: nextcloud-mariadb\n",
+            "                - name: DB_HOST\n                  value: nextcloud-db\n", "db-dump DB_HOST")
+c = once(c, "                      name: nextcloud-config\n                      key: mariadb-password\n",
+            "                      name: nextcloud-config\n                      key: db-password\n", "db-dump password key")
+cj.write_text(c); print("OK A1: 4 helmrelease edits + 2 db-dump edits")
+EOF
+```
 
-   **Stream the dump over stdin — do NOT `kubectl cp` it into the pod.** See
-   §3b: this dump contains `oc_users` password hashes, and streaming means no
-   plaintext copy is ever written to a second disk, so there is no file to
-   permission and none to forget to delete.
-   ```bash
-   mise exec -- kubectl rollout status deploy/nextcloud-db -n office --timeout=900s
-   NEW=$(mise exec -- kubectl get pods -n office -l app=nextcloud-db -o jsonpath='{.items[0].metadata.name}')
+Repo corrections in the same commit (the three docs that still name the retired server;
+dry-tested 2026-12-12, 4 lines):
+```bash
+python3 - <<'EOF'
+import sys, pathlib
+def once(p, old, new):
+    p = pathlib.Path(p); t = p.read_text(); n = t.count(old)
+    if n != 1: sys.exit(f"ABORT {p}: expected 1 match, found {n}")
+    p.write_text(t.replace(old, new))
+once("docs/sops/backup.md",
+     "| nextcloud-mariadb | office | MariaDB 11.8 | mariadb-dump per database | app user (ALL on its own database) |",
+     "| nextcloud-db (CronJob/label still `nextcloud-mariadb` for dump continuity) | office | MariaDB 11.8 (official image) | mariadb-dump per database | app user (ALL on its own database) |")
+once("docs/sops/container-dependencies.md", "- `office/nextcloud` (nextcloud-mariadb, nextcloud-redis)",
+     "- `office/nextcloud` (nextcloud-db, nextcloud-redis)")
+once("docs/sops/container-dependencies.md", "- `nextcloud` waits for `nextcloud-mariadb` + `nextcloud-redis`",
+     "- `nextcloud` waits for `nextcloud-db` + `nextcloud-redis`")
+once("docs/sops/total-loss-recovery.md", "+ `nextcloud-mariadb` volume or dump |", "+ `nextcloud-db-data` volume or dump |")
+print("OK docs: 4 lines")
+EOF
+```
+Commit only if BOTH scripts printed `OK` (an `ABORT` writes nothing). Push only after the
+subject and file check:
+```bash
+git diff --stat -- kubernetes/apps/office/nextcloud/app/helmrelease.yaml kubernetes/apps/backup/db-dumps/office/cronjob-nextcloud-mariadb.yaml docs/sops | tail -1
+#   expect "5 files changed"; anything less means a script aborted - STOP
+kubeconform -summary -exit-on-error -ignore-missing-schemas kubernetes/apps/office/nextcloud kubernetes/apps/backup/db-dumps/office \
+  && git commit --only kubernetes/apps/office/nextcloud/app/helmrelease.yaml \
+       kubernetes/apps/backup/db-dumps/office/cronjob-nextcloud-mariadb.yaml \
+       docs/sops/backup.md docs/sops/container-dependencies.md docs/sops/total-loss-recovery.md \
+       -m "feat(nextcloud): cut over to official mariadb nextcloud-db, retire bundled bitnamilegacy (plan bitnamilegacy-exit-nextcloud-db A1)" \
+  && git log -1 --format=%s && git show --stat HEAD
+git push   # only after the subject/stat above are exactly yours
+```
+Then confirm the cut landed and the rollback floor survived:
+```bash
+until ! kubectl get sts nextcloud-mariadb -n office >/dev/null 2>&1; do sleep 10; done; echo "bundled STS removed"
+kubectl get hr nextcloud -n office -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'   # True
+kubectl get deploy nextcloud -n office -o jsonpath='{.spec.replicas}{"\n"}'                              # still 0
+kubectl get pvc nextcloud-mariadb -n office -o jsonpath='{.status.phase}{"\n"}'                          # Bound (kept)
+kubectl get pv nextcloud-mariadb -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'               # Retain
+```
 
-   # -i streams $D into the client's stdin; nothing lands on the pod filesystem.
-   mise exec -- kubectl exec -i -n office $NEW -- sh -c \
-     'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"' < "$D" 2>&1 | tail -30
-   # Read every warning. Grant/definer warnings are benign; ERROR lines are not.
+10. **Commit B: release the holds, repoint `dbhost`, leave maintenance.**
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+python3 - kubernetes/apps/office/nextcloud/app/helmrelease.yaml <<'EOF' \
+  && git commit --only kubernetes/apps/office/nextcloud/app/helmrelease.yaml \
+       -m "feat(nextcloud): release replatform holds (plan bitnamilegacy-exit-nextcloud-db B)" \
+  && git log -1 --format=%s && git show --stat HEAD
+import sys, pathlib
+hr = pathlib.Path(sys.argv[1]); t = hr.read_text()
+def once(t, old, new, what):
+    n = t.count(old)
+    if n != 1: sys.exit(f"ABORT {what}: expected 1 match, found {n}")
+    return t.replace(old, new)
+t = once(t, "    # HOLD (plan bitnamilegacy-exit-nextcloud-db): 0 while the DB is replatformed.\n    replicaCount: 0\n",
+            "    replicaCount: 1\n", "replicaCount")
+t = once(t, "        # HOLD (plan bitnamilegacy-exit-nextcloud-db): no cron.php during the cut.\n        suspend: true\n", "", "cron suspend")
+hr.write_text(t); print("OK B: replicaCount 1, suspend line removed")
+EOF
+git push   # only after the subject/stat above are exactly yours (an ABORT commits nothing)
+kubectl rollout status deploy/nextcloud -n office --timeout=900s
+```
+If this times out because the probes fail against the dead dbhost, do not roll back. Run the
+dbhost repoint below (occ or the in-pod sed fallback) as soon as the `nextcloud` container is
+Running. The startup probe allows 60s + 10x30s before a restart (live 2026-12-14:
+`initialDelaySeconds: 60, periodSeconds: 30, failureThreshold: 10` on `/status.php`).
 
-   # prove nothing was left behind by an earlier/aborted attempt:
-   mise exec -- kubectl exec -n office $NEW -- sh -c 'ls -l /tmp/*.sql 2>/dev/null || echo "no dump on pod fs (expected)"'
-   ```
-   > **Fallback, only if streaming is impractical** (very large dump timing out
-   > the exec): copy it, but then the file is your responsibility —
-   > ```bash
-   > mise exec -- kubectl cp "$D" office/$NEW:/tmp/restore.sql
-   > mise exec -- kubectl exec -n office $NEW -- chmod 600 /tmp/restore.sql
-   > # ... restore ...
-   > mise exec -- kubectl exec -n office $NEW -- rm -f /tmp/restore.sql
-   > mise exec -- kubectl exec -n office $NEW -- sh -c 'ls /tmp/restore.sql 2>/dev/null && echo "STILL PRESENT — remove it" || echo removed'
-   > ```
-   > `kubectl cp` does not guarantee a restrictive mode, so `chmod` explicitly,
-   > and **verify** the removal rather than assuming the `rm` ran — if the
-   > restore errors or you abort between the two commands, the file survives.
-   > Note the pod filesystem is ephemeral (a restart discards it), which limits
-   > but does not eliminate the exposure.
-   **Run Verification (a)–(d) here, with Nextcloud still at 0 replicas.** Do not
-   bring the app up onto an unverified restore.
+The app boots in maintenance mode (persisted) with the old `dbhost`. Repoint it, then
+read back the **literal**, not the merged value:
+```bash
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ config:system:set dbhost --value=nextcloud-db'
+kubectl exec -n office deploy/nextcloud -c nextcloud -- sh -c "grep -h \"'dbhost'\" /var/www/html/config/config.php"
+#   MUST print: 'dbhost' => 'nextcloud-db',   (prints 'nextcloud-mariadb' if the write did not happen)
+```
+If `occ` refuses because of maintenance mode, use the CLAUDE.md in-pod exception for
+app config on a PVC with no GitOps path. Back up first, then edit, lint and read back:
+```bash
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c '
+  cd /var/www/html/config && B=config.php.backup.$(date +%Y%m%d_%H%M%S) && cp -p config.php "$B" &&
+  sed -i "s/'"'"'dbhost'"'"' => '"'"'nextcloud-mariadb'"'"'/'"'"'dbhost'"'"' => '"'"'nextcloud-db'"'"'/" config.php &&
+  php -l config.php && grep -h "'"'"'dbhost'"'"'" config.php && echo "backup: $B"'
+```
+Then restart the one consumer that parses `config.php` itself, and check before
+opening the doors:
+```bash
+kubectl rollout restart deploy/nextcloud-notify-push -n office
+kubectl rollout status deploy/nextcloud-notify-push -n office --timeout=300s
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ status'
+#   installed: true, version 35.0.3.2, needsDbUpgrade: false. If it ASKS for an upgrade, the restore
+#   is wrong: STOP and run Rollback R2. Never `occ upgrade` / `db:add-missing-*` / `maintenance:repair` here.
+```
+**POINT OF NO RETURN, next command.** From here Nextcloud writes to `nextcloud-db`, and
+a `git revert` back to the bundled server silently drops every write since this moment
+(section 5, R3):
+```bash
+date -u +%FT%TZ | tee ~/db-dumps/nextcloud-cutover-at.txt
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ maintenance:mode --off'
+```
 
-8. **Bring Nextcloud back and leave maintenance mode**:
-   ```bash
-   mise exec -- kubectl scale deploy/nextcloud -n office --replicas=1
-   mise exec -- kubectl rollout status deploy/nextcloud -n office --timeout=900s
-   mise exec -- kubectl exec -n office deploy/nextcloud -- \
-     su -s /bin/sh www-data -c 'php occ maintenance:mode --off'
-   mise exec -- kubectl exec -n office deploy/nextcloud -- \
-     su -s /bin/sh www-data -c 'php occ status'          # maintenance: false
-   ```
-   **Do NOT run `occ upgrade`, `occ db:add-missing-*` or
-   `occ maintenance:repair` in this window.** The schema is a byte-for-byte
-   restore of a schema Nextcloud 34.0.2 was already happy with; running migration
-   helpers here is the exact move that sticks maintenance mode and breaks the
-   Mail custom_app (memory `project_nextcloud_upgrade_mailapp`). If `occ status`
-   *asks* for an upgrade, something is wrong with the restore — stop and roll
-   back rather than migrating forward.
+11. **Run Verification (e)-(i).**
 
-9. Clear the marker and drop the silence on success:
-   `runbooks/update-marker.sh clear nextcloud`.
+12. **Clear the marker** on success: `runbooks/update-marker.sh clear nextcloud`. Remove the
+silence.
 
 ## 4) Verification
 
 ```bash
-cd /Users/mu/code/cberg-home-nextgen
-DOM=$(mise exec -- kubectl get secret -n flux-system cluster-secrets -o jsonpath='{.data.SECRET_DOMAIN}' | base64 -d)
-NEW=$(mise exec -- kubectl get pods -n office -l app=nextcloud-db -o jsonpath='{.items[0].metadata.name}')
+cd /Volumes/MacOffload/code/cberg-home-nextgen && eval "$(mise env -s zsh 2>/dev/null)"
+NEW=$(kubectl get pods -n office -l app=nextcloud-db -o jsonpath='{.items[0].metadata.name}')
+```
 
-# --- run (a)-(d) with nextcloud still at 0 replicas ---
+**(a)-(d) run at step 8: app at 0, both servers live, before the cutover commit.**
 
-# a) the release reconciled and the old objects are gone
-mise exec -- kubectl get hr -n office nextcloud \
-  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.lastAppliedRevision}{"\n"}'   # True 9.2.5
-mise exec -- kubectl get sts -n office | grep -i nextcloud || echo "bundled mariadb StatefulSet gone (expected)"
-mise exec -- kubectl get deploy -n office nextcloud-db \
-  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'      # mariadb:11.8.8
-mise exec -- kubectl get pvc -n office nextcloud-db-data             # Bound
-mise exec -- kubectl get volume -n storage nextcloud-db-data \
-  -o custom-columns=NAME:.metadata.name,STATE:.status.state,ROBUST:.status.robustness
+```bash
+# a) the standup is what the plan says
+kubectl get deploy nextcloud-db -n office -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+#   mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+kubectl get volumes.longhorn.io nextcloud-db-data -n storage -o jsonpath='{.status.state} {.status.robustness}{"\n"}'   # attached healthy
 
-# b) *** THE MARIADB TRAP — version alone is NOT sufficient ***
-mise exec -- kubectl exec -n office $NEW -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N -e "select version();"'
-mise exec -- kubectl exec -n office $NEW -- cat /var/lib/mysql/mariadb_upgrade_info
-#    ^ CORRECTED 2026-08-19 from phase 3's execution: MariaDB 11.8 writes the marker
-#      as `mariadb_upgrade_info`. The old `mysql_upgrade_info` path does not exist on
-#      this image, so `cat` exits 1 — which reads exactly like the trap this check is
-#      meant to catch, and will send you chasing a non-existent problem. Cross-check
-#      with `mariadb-upgrade ... --check-if-upgrade-is-needed`, which prints
-#      "already upgraded to <version>" and exits 1 when nothing is due.
-#    ^ MUST show 11.8.8. If it lags, run the upgrade BY HAND OVER THE SOCKET:
-#        mise exec -- kubectl exec -n office $NEW -- sh -c \
-#          'mariadb-upgrade --protocol=socket --skip-ssl -uroot -p"$MARIADB_ROOT_PASSWORD"'
-#      Expect all 8 phases. NEVER over the default TLS/TCP loopback — it resets
-#      mid-run and half-applies the privilege migration.
-mise exec -- kubectl exec -n office $NEW -- sh -c \
-  'mariadb-check --protocol=socket --all-databases -uroot -p"$MARIADB_ROOT_PASSWORD"' | grep -v ' OK$' | head
-#    ^ every table must be OK; the grep should print (almost) nothing.
+# b) datadir marker + table integrity (version alone is not sufficient: SOP mariadb-major-upgrade)
+kubectl exec -n office "$NEW" -- cat /var/lib/mysql/mariadb_upgrade_info; echo     # 11.8.10-MariaDB...
+kubectl exec -n office "$NEW" -- sh -c 'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; mariadb-check --protocol=socket --databases nextcloud -uroot 2>&1' \
+  > ~/db-dumps/nextcloud-check-after.txt
+grep -c ' OK$' ~/db-dumps/nextcloud-check-after.txt                                  # MUST be 215
+grep -v ' OK$' ~/db-dumps/nextcloud-check-after.txt | grep -cv '^$'                  # MUST be 0
+#   Both numbers are binding. The positive count of 215 is what lets this fail on a check that never ran:
+#   measured 2026-12-14 against the source with a deliberately wrong password, the OLD form (stderr not
+#   captured) printed 0 non-OK lines = a false PASS; this form captures "mariadb-check: Got error: 1045:
+#   Access denied ..." and reads 0 OK / 1 non-OK. A corrupt/unreadable table prints its name + "error"
+#   lines, so the non-OK count goes > 0 and the OK count < 215. Line shape (live, one empty table):
+#   `nextcloud.oc_talk_reminders                        OK`. Compare with ~/db-dumps/nextcloud-check-before.txt.
+#   If the marker lags, upgrade over the SOCKET only: mariadb-upgrade --protocol=socket --skip-ssl (never TLS/TCP loopback).
 
-# c) charset did NOT drift
-mise exec -- kubectl exec -n office $NEW -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N -e "
-  select @@version, @@character_set_server, @@collation_server, @@innodb_file_per_table, @@transaction_isolation;
-  select schema_name, default_character_set_name, default_collation_name
-    from information_schema.schemata where schema_name=\"nextcloud\";"'
-# MUST read utf8mb3 / utf8mb3_general_ci — compare to ~/db-dumps/nextcloud-db-baseline.txt.
+# c) server defaults did not drift (compare to ~/db-dumps/nextcloud-vars-before.txt)
+kubectl exec -n office "$NEW" -- sh -c 'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; mariadb -uroot -N -B -e "
+  select @@character_set_server, @@collation_server, @@innodb_file_per_table, @@transaction_isolation, @@max_connections;
+  select default_character_set_name, default_collation_name from information_schema.schemata where schema_name=\"nextcloud\";
+  select table_collation, count(*) from information_schema.tables where table_schema=\"nextcloud\" group by 1;
+  select collation_name, count(*) from information_schema.columns where table_schema=\"nextcloud\" group by 1 order by 1;"' \
+  > ~/db-dumps/nextcloud-vars-after.txt
+diff ~/db-dumps/nextcloud-vars-before.txt ~/db-dumps/nextcloud-vars-after.txt && echo "VARS IDENTICAL"
+#   Any diff output is a NO-GO (R1). The last query is per-COLUMN collation: a column that came back
+#   with a different collation changes a count here even when every table_collation still reads utf8mb4_bin.
 
-# d) THE load-bearing check — the restore is COMPLETE, not merely "successful".
-#    *** CONTENTS ASSERTION: exact row counts for ALL 206 tables, diffed against
-#    the pre-check baseline, BEFORE nextcloud is allowed back up. ***
-#    This is the check the paperless-db incident (2026-08-19) did not have: a
-#    brand-new database with all 74 tables and ZERO rows passed pod-Ready,
-#    schema-present and HTTP 200 while 714 documents were invisible. Nextcloud
-#    behaves identically — it starts happily on a complete, empty schema and
-#    simply shows you no files. See docs/sops/verification-contents-not-shape.md.
-#    Same form as pre-check (c). NOTE the password source differs between the
-#    two pods: the OLD bitnami STS delivers it as a FILE
-#    ($MARIADB_ROOT_PASSWORD_FILE); the NEW official image as an ENV VAR.
-mise exec -- kubectl exec -n office $NEW -- sh -c '
+# d) CONTENTS - the binding gate (restore_proof). Same commands as step 5, against the target.
+kubectl exec -n office "$NEW" -- sh -c '
   export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
   for T in $(mariadb -uroot -N -B -e "select table_name from information_schema.tables where table_schema=\"nextcloud\" and table_type=\"BASE TABLE\" order by table_name"); do
     printf "%s=%s\n" "$T" "$(mariadb -uroot -N -B nextcloud -e "select count(*) from \`$T\`")"
   done' > ~/db-dumps/nextcloud-rows-after.txt
-wc -l ~/db-dumps/nextcloud-rows-after.txt                                  # 206
-diff ~/db-dumps/nextcloud-rows-before.txt ~/db-dumps/nextcloud-rows-after.txt \
-  && echo "ALL 206 TABLE COUNTS IDENTICAL — restore is complete"
-# `diff` MUST be silent. ANY output: STOP, do not bring nextcloud up, roll back
-# (§5). An all-zero right-hand side is the paperless signature — a perfect,
-# empty schema. A silent diff over 206 tables is what makes every later check
-# meaningful; without it they are all shape.
-awk -F= '{s+=$2} END {print "total rows:", s}' ~/db-dumps/nextcloud-rows-after.txt
-#   must equal the pre-check total, and must not be ~0.
+diff ~/db-dumps/nextcloud-rows-before.txt ~/db-dumps/nextcloud-rows-after.txt && echo "ROWS: 215/215 IDENTICAL"
+kubectl exec -n office "$NEW" -- sh -c '
+  export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+  mariadb -uroot -N -B -e "select concat(\"CHECKSUM TABLE nextcloud.\", table_name, \";\") from information_schema.tables where table_schema=\"nextcloud\" and table_type=\"BASE TABLE\" order by table_name" | mariadb -uroot -N -B' \
+  > ~/db-dumps/nextcloud-checksum-after.txt
+diff ~/db-dumps/nextcloud-checksum-before.txt ~/db-dumps/nextcloud-checksum-after.txt && echo "CHECKSUMS: 215/215 IDENTICAL"
+kubectl exec -n office "$NEW" -- sh -c 'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; mariadb -uroot -N -B nextcloud -e "
+  select count(*) from oc_reactions where char_length(reaction) <> octet_length(reaction)"' > ~/db-dumps/nextcloud-canary-after.txt
+diff ~/db-dumps/nextcloud-canary-before.txt ~/db-dumps/nextcloud-canary-after.txt && echo "CANARY IDENTICAL ($(cat ~/db-dumps/nextcloud-canary-after.txt))"
+# negative control ON THE TARGET (ours, app at 0; temporary tables die with the session):
+kubectl exec -n office "$NEW" -- sh -c 'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; mariadb -uroot -N -B nextcloud -e "
+  create temporary table ctl_same as select * from oc_reactions;
+  create temporary table ctl_bad  as select * from oc_reactions;
+  update ctl_bad set reaction = convert(convert(reaction using utf8mb3) using utf8mb4);
+  select (select count(*) from ctl_bad where char_length(reaction) <> octet_length(reaction)) as canary_on_bad;
+  checksum table ctl_same, ctl_bad;"'
+#   canary_on_bad MUST be 0 and the two checksums MUST differ: this proves the canary and
+#   CHECKSUM TABLE both see a 4-byte transcode (the 2026-08-19 corruption class). If they are
+#   equal, the gate above is blind: STOP.
+```
 
-mise exec -- kubectl exec -n office $NEW -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N -e "
-  select table_name, table_rows, table_collation from information_schema.tables
-  where table_schema=\"nextcloud\" order by table_name;"' > ~/db-dumps/nextcloud-db-tables-after.txt
-diff ~/db-dumps/nextcloud-db-tables-before.txt ~/db-dumps/nextcloud-db-tables-after.txt
-# `table_rows` is an InnoDB ESTIMATE and will differ — the TABLE LIST and the
-# COLLATIONS must match exactly. 206 tables before, 206 after.
-mise exec -- kubectl exec -n office $NEW -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N -e "
-  select (select count(*) from nextcloud.oc_filecache),
-         (select count(*) from nextcloud.oc_users),
-         (select count(*) from nextcloud.oc_share),
-         (select count(*) from nextcloud.oc_mail_accounts);"'
-# MUST match ~/db-dumps/nextcloud-app-baseline.txt exactly. oc_filecache is the file
-# index — a short count here means a partial restore, and Nextcloud would happily
-# start and simply not show your files.
+CONTENTS ASSERTION: every one of the 215 `nextcloud` base tables holds the same rows with
+the same content on `nextcloud-db` as on the live source. This is measured by the exact
+`count(*)` diff, the `CHECKSUM TABLE` diff and the 4-byte canary (6 multi-byte rows in
+`oc_reactions`), each compared to the step-5 baseline taken with nothing writing. All three
+must be silent, and the negative control must show the checksum and the canary react to a
+transcode. **Any output from any diff is a NO-GO: Rollback R1.** If the checksum diff
+differs while row counts and canary match, the cause could also be a checksum algorithm
+difference between 11.8.3 and 11.8.10. It still fails closed. Investigate before deciding,
+and never proceed on an unexplained diff.
 
-# --- only now bring nextcloud up (step 8), then continue ---
+**(e)-(i) run after step 10.**
 
+```bash
 # e) the pod lost its bitnamilegacy initContainer and gained nothing else
-mise exec -- kubectl get deploy -n office nextcloud -o json | python3 -c "
+kubectl get deploy nextcloud -n office -o json | python3 -c "
 import sys, json
 s = json.load(sys.stdin)['spec']['template']['spec']
 for c in s.get('initContainers', []): print('INIT', c['name'], c['image'])
-for c in s['containers']:             print('MAIN', c['name'], c['image'])"
-# expect wait-for-mariadb / wait-for-redis / install-openclaw-mail /
-# init-redis-session-ini as INIT — NO mariadb-isalive, NO bitnamilegacy anywhere.
+for c in s['containers']: print('MAIN', c['name'], [e.get('value') for e in c.get('env', []) if e['name']=='MYSQL_HOST'])"
+#   expect INIT exactly wait-for-mariadb, wait-for-redis, install-openclaw-mail (the 9.4.6 render);
+#   NO mariadb-isalive; MYSQL_HOST nextcloud-db on BOTH nextcloud and worker.
+kubectl get deploy nextcloud -n office -o jsonpath='{.spec.template.spec.initContainers[0].command[2]}' | grep -c 'nc -z nextcloud-db 3306'   # 1
 
-# f) cluster-wide sweep: is any bitnamilegacy image left running at all?
-mise exec -- kubectl get pods -A -o json | python3 -c "
+# f) no bitnamilegacy container left in office
+kubectl get pods -n office -o json | python3 -c "
 import sys, json
-hits = 0
-for p in json.load(sys.stdin)['items']:
-    for cs in p['status'].get('containerStatuses', []) + p['status'].get('initContainerStatuses', []):
-        if 'bitnamilegacy' in cs['image']:
-            hits += 1; print(p['metadata']['namespace'], p['metadata']['name'], cs['image'])
-print('remaining bitnamilegacy containers:', hits)"
-# Expect ONLY the superset postgresql/redis pods, until the superset stages land.
-# Zero once superset-pg-decommission has also run.
+h=[(p['metadata']['name'],c['image']) for p in json.load(sys.stdin)['items'] for c in p['spec'].get('containers',[])+p['spec'].get('initContainers',[]) if 'bitnamilegacy' in c['image']]
+print('bitnamilegacy containers in office:', len(h), h)"                             # 0
+#   (baseline >= 1 from pre-check h; this 0 is only meaningful against that baseline:
+#   3 -> 0 is the pass, 0 -> 0 proves nothing and is a FAIL of this gate)
 
-# g) THE application check — "a database that starts but that its app cannot use
-#    is the failure worth catching" (SOP §Verification Tests)
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ status'                       # maintenance: false, no "upgrade needed"
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ user:list | wc -l; php occ app:list | head -60'
-# Diff against ~/db-dumps/nextcloud-app-baseline.txt. openclaw_mail MUST still be
-# Enabled — the install-openclaw-mail initContainer re-materializes it on every
-# boot, so a missing app means that initContainer failed, not the DB.
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ db:add-missing-indices --dry-run' 2>&1 | tail -20
-# DRY RUN only, as a read-only assertion that the schema is complete. It must
-# report nothing to add. DO NOT run it for real in this window.
-curl -s -o /dev/null -w 'nextcloud %{http_code}\n' --max-time 20 "https://drive.$DOM/status.php"
-curl -s --max-time 20 "https://drive.$DOM/status.php" | python3 -m json.tool
-# installed:true, maintenance:false, needsDbUpgrade:false, version 34.x
-mise exec -- kubectl logs -n office deploy/nextcloud --since=20m | grep -iE 'error|exception|sqlstate' | head -20
+# g) THE application check
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ status'   # maintenance false, needsDbUpgrade false, 35.0.3
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c \
+  'php occ status; php occ user:list | wc -l; php occ app:list' > ~/db-dumps/nextcloud-app-after.txt
+diff <(grep -v -i 'maintenance' ~/db-dumps/nextcloud-app-baseline.txt) <(grep -v -i 'maintenance' ~/db-dumps/nextcloud-app-after.txt) && echo "APP STATE IDENTICAL"
+#   user count, every app and its enabled/disabled state (openclaw_mail Enabled) must match the pre-check.
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ db:add-missing-indices --dry-run' 2>&1 | tail -5
+#   DRY RUN only - nothing to add. Never run it for real in this window.
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ notify_push:self-test'   # all checks green
+#   The APP STATE diff above is binding on its own: against an unreachable DB `occ status/user:list/app:list`
+#   error out, so the diff is non-empty and "APP STATE IDENTICAL" is not printed.
+# Log gate: Nextcloud logs to the FILE /var/www/html/data/nextcloud.log (config.php `logfile`, loglevel 2,
+# JSON lines, `time` ISO-8601 +00:00), NOT to stdout - `kubectl logs` shows Apache access lines only and
+# cannot see a stale-dbhost error. Read the file, keep entries at/after the cutover, match the whole entry:
+kubectl exec -n office deploy/nextcloud -c nextcloud -- tail -n 5000 /var/www/html/data/nextcloud.log | python3 -c '
+import sys, json, datetime as dt
+cut = dt.datetime.fromisoformat(open(sys.argv[1]).read().strip().replace("Z", "+00:00"))
+L = [json.loads(l) for l in sys.stdin if l.strip()]
+s = [x for x in L if dt.datetime.fromisoformat(x["time"].replace("Z", "+00:00")) >= cut]
+bad = [x for x in s if any(k in json.dumps(x).lower() for k in ("sqlstate", "getaddrinfo", "nextcloud-mariadb"))]
+print("lines read", len(L), "| entries since cut", len(s), "| db errors", len(bad))
+for x in bad[:3]: print("  ", x["time"], x.get("app"), str(x.get("message"))[:100])
+sys.exit(0 if L and not bad else 1)' ~/db-dumps/nextcloud-cutover-at.txt && echo "LOG GATE PASS" || echo "LOG GATE FAIL"
+#   PASS = "LOG GATE PASS": a NON-EMPTY read (lines read > 0) AND db errors == 0. "entries since cut" may be 0
+#   (loglevel 2 is quiet). Fails closed on: an empty read (missing file / failed exec), a non-JSON line, a
+#   missing cutover file. Dry-tested 2026-12-14 on the live file (5000 lines, 0 matches in the whole tail):
+#   live -> PASS; + one synthetic stale-dbhost entry ("SQLSTATE[HY000] [2002] ... getaddrinfo for
+#   nextcloud-mariadb failed") after the cut -> FAIL with db errors 1; same entry BEFORE the cut -> ignored;
+#   empty input -> FAIL; a garbage line -> FAIL. In R1/R2 there is no cutover file: write
+#   `date -u +%FT%TZ > ~/db-dumps/nextcloud-revert-at.txt` once the app is back and pass that file instead.
 
-# h) operator smoke test — the parts that fail SILENTLY:
-#    1. Log in via the web UI; confirm the file tree renders with real content
-#       (oc_filecache path) and a thumbnail loads.
-#    2. Upload a file, rename it, delete it, restore from trash (locking +
-#       filecache write path).
-#    3. Open the Mail app and confirm accounts still list and a folder loads
-#       (oc_mail_accounts) — see memory project_nextcloud_mail_account_quirks
-#       for which IMAP errors are benign.
-#    4. Open Calendar and Contacts.
-#    5. Confirm a desktop/mobile client syncs.
-#    6. Confirm the sidecars reconnected:
-mise exec -- kubectl logs -n office deploy/nextcloud-notify-push --since=15m | tail -10
-mise exec -- kubectl logs -n office deploy/nextcloud-metrics     --since=15m | tail -10
-mise exec -- kubectl logs -n office deploy/nextcloud-mcp         --since=15m | tail -10
-#    7. Confirm OpenClaw's draft route still works (openclaw_mail custom app).
+# h) operator smoke test - the paths that fail silently:
+#    1. web UI: file tree renders with real content, a thumbnail loads
+#    2. upload, rename, delete, restore from trash (locking + filecache writes)
+#    3. Mail: accounts list, a folder loads (benign IMAP errors: memory project_nextcloud_mail_account_quirks)
+#    4. Calendar and Contacts open; 5. a desktop/mobile client syncs
+#    6. sidecars reconnected:
+kubectl logs -n office deploy/nextcloud-notify-push --since=15m | tail -5
+kubectl logs -n office deploy/nextcloud-mcp --since=15m | tail -5
+#    7. OpenClaw's draft route (openclaw_mail custom app) still answers.
 
-# i) the old volume is untouched and still the rollback
-mise exec -- kubectl get pv nextcloud-mariadb \
-  -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,RECLAIM:.spec.persistentVolumeReclaimPolicy
-mise exec -- kubectl get volume -n storage nextcloud-mariadb \
-  -o custom-columns=NAME:.metadata.name,STATE:.status.state,LASTBACKUP:.status.lastBackupAt
-
-# j) no fixable criticals introduced by the new image
-mise exec -- trivy image mariadb:11.8.8 --severity CRITICAL --ignore-unfixed | tail -20
+# i) the backup chain covers the NEW server (next morning, before deleting the dump)
+kubectl get volumes.longhorn.io nextcloud-db-data -n storage -o jsonpath='{.metadata.labels.recurring-job-group\.longhorn\.io/default} {.status.lastBackupAt}{"\n"}'
+#   "enabled <timestamp after cutover>" - Longhorn adds the default group label itself (as on paperless-db-data)
+kubectl logs -n office -l app=db-dump-nextcloud-mariadb -c dump --tail=5 | grep -E 'host=nextcloud-db|OK   nextcloud|RESULT'
+#   host=nextcloud-db, "OK   nextcloud: <bytes>", RESULT ok. The 50%-shrink guard compares against the old server's
+#   dumps in the same directory, so a wrong/empty restore would also be quarantined as .suspect here.
 ```
 
-Success = **the 206-table exact row-count diff silent before nextcloud comes
-back up** (the binding contents assertion — everything below is the floor);
-HR Ready on chart 9.2.5 with `nextcloud:34.0.2` unchanged; no
-`bitnamilegacy` container on any `office` pod including the Nextcloud
-initContainer list; `nextcloud-db` Ready on `mariadb:11.8.8` with the datadir
-marker reading **11.8.8** and `mariadb-check` all-OK; charset still
-`utf8mb3_general_ci`; 206 tables with matching collations; `oc_filecache` /
-`oc_users` / `oc_share` / `oc_mail_accounts` counts identical to the baseline;
-`occ status` maintenance false with no upgrade pending; `db:add-missing-indices
---dry-run` clean; `status.php` `needsDbUpgrade:false`; `openclaw_mail` Enabled;
-upload/rename/delete/restore and Mail/Calendar/Contacts all working.
+CONTROL: alertname DbDumpInstanceFailed — must NOT fire for `dbinstance=nextcloud-mariadb`
+after the first 21:51 UTC run following the cut. It fires on login refused or host
+unreachable, which is exactly what a CronJob still aimed at the removed Service prints.
 
-### Persisted-config check — MANDATORY (learned 2026-08-19, phase 2b)
+CONTROL: alertname DbDumpRunFailed — must NOT fire for `database=nextcloud`. It fires on a
+failed or `.suspect` (under 50% of the previous) dump, which is what an empty or partial
+`nextcloud-db` would produce.
 
-**A green HelmRelease is not verification of a hostname change on this app.**
-Phase 2b renamed the redis Service and everything went green — HR Ready, pods
-Ready, `occ config:system:get redis` reporting the NEW host — while
-`nextcloud-notify-push` sat in a reconnect loop against the Service that had
-just been deleted.
+CONTROL: metric db_dump_last_success_timestamp_seconds — the
+`{dbinstance="nextcloud-mariadb",database="nextcloud"}` series must advance past
+`~/db-dumps/nextcloud-cutover-at.txt` within 36 h.
 
-Cause: Nextcloud persists backing-service hosts as literals in `config.php` on
-the `nextcloud-config` PVC. The chart's `*.config.php` overlay (a
-`getenv()`-guarded file) is loaded LATER and wins for the main container, which
-is why `occ` reports the correct value and the main app is unaffected.
-`notify_push` parses `config.php` directly and never sees the overlay, so it
-alone keeps the stale literal. This applies to `dbhost` exactly as it applied
-to the redis host.
+CONTROL: alertname LonghornVolumeDegraded — must NOT fire for `nextcloud-db-data` (new
+2-replica volume) or `nextcloud-mariadb` (the rollback floor).
 
-```bash
-# BEFORE and AFTER the host cut — read the persisted literal, not the merged value
-mise exec -- kubectl exec -n office deploy/nextcloud -c nextcloud -- \
-  sh -c "grep -A5 \"'dbhost'\" /var/www/html/config/config.php"
+CONTROL: alertname EtcdLeaseRenewalErrorsHigh — must not be firing at the pre-check 2a GO.
+If it starts firing mid-window, pause before the restore and before each commit.
 
-# If it still shows the retired host, refresh it. A plain
-# `occ config:system:set dbhost --value=...` is a NO-OP: it compares against the
-# MERGED value, which the overlay has already made correct. Nextcloud rewrites
-# config.php from the full merged config on ANY write, so use a throwaway key:
-mise exec -- kubectl exec -n office deploy/nextcloud -c nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ config:system:set zz_touch --value=1'
-mise exec -- kubectl exec -n office deploy/nextcloud -c nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ config:system:delete zz_touch'
-
-# then roll the consumers that parse config.php themselves, and verify:
-mise exec -- kubectl rollout restart deploy/nextcloud-notify-push -n office
-mise exec -- kubectl exec -n office deploy/nextcloud -c nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ notify_push:self-test'   # must be 6/6 green
-```
-
-Adding the env var to the notify-push container does NOT work — tried and
-disproven on the live pod in phase 2b (`853bf719`, reverted by `1dabbefd`).
+Success = the (d) diffs silent before A1; (e)-(g) as stated; no bitnamilegacy container in
+`office`; the dbhost literal `nextcloud-db`; the first nightly dump of `nextcloud-db` OK and
+the first Longhorn backup of `nextcloud-db-data` present (i), after which section 3b's
+dump removal may run.
 
 ## 5) Rollback
 
-**There is no in-place downgrade of a MariaDB datadir** — but this plan never
-upgraded one. The old server's volume was never opened by the new binary, so
-rollback is a revert plus a re-bind, with the logical dump as the belt.
+Three regimes, by how far the window got. Storage safety holds throughout:
+`nextcloud-mariadb` and `nextcloud-db-data` are `longhorn-static`, reclaim `Retain`, and not
+CIFS. **Delete neither in this window.** Before ANY PVC delete, run the pre-flight one-liner
+in `docs/sops/storage-safety.md`.
 
+**R1: before commit A1 (steps 4-8 failed).** The source was never touched.
 ```bash
-cd /Users/mu/code/cberg-home-nextgen
-mise exec -- kubectl scale deploy/nextcloud -n office --replicas=0
-
-git revert --no-edit <nextcloud-db-commit-sha>   # restores mariadb.enabled:true + externalDatabase.host
-git push
-
-# the bundled StatefulSet comes back and re-binds the UNTOUCHED nextcloud-mariadb PVC
-mise exec -- kubectl rollout status sts/nextcloud-mariadb -n office --timeout=900s
-mise exec -- kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c \
-  'mariadb -uroot -p"$(cat $MARIADB_ROOT_PASSWORD_FILE)" -N -e "
-     select version();
-     select count(*) from information_schema.tables where table_schema=\"nextcloud\";
-     select count(*) from nextcloud.oc_filecache;"'
-# expect 11.8.2, 206, and the baseline filecache count — nothing wrote to it.
-
-mise exec -- kubectl scale deploy/nextcloud -n office --replicas=1
-mise exec -- kubectl rollout status deploy/nextcloud -n office --timeout=900s
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ maintenance:mode --off; php occ status'
-DOM=$(mise exec -- kubectl get secret -n flux-system cluster-secrets -o jsonpath='{.data.SECRET_DOMAIN}' | base64 -d)
-curl -s --max-time 20 "https://drive.$DOM/status.php" | python3 -m json.tool
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+git revert --no-edit <A0-sha> && git log -1 --format=%s && git push
+#   Flux prunes deploy/svc nextcloud-db and the PV/PVC; the Longhorn Volume survives (prune: disabled) - leave it,
+#   record it, and remove it deliberately later. App back to 1 replica, cron unsuspended.
+kubectl rollout status deploy/nextcloud -n office --timeout=900s
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ maintenance:mode --off; php occ status'
 ```
+Confirmed back = `occ status` maintenance false on 35.0.3 and Verification (g) against the
+untouched source (log gate with `~/db-dumps/nextcloud-revert-at.txt`, see (g)).
 
-**If maintenance mode is stuck ON after the revert** (the documented Nextcloud
-trap), clear it at the config level rather than fighting occ:
+**R2: after A1, before maintenance-off (steps 9-10 failed).** Nothing has written to
+`nextcloud-db` and the source PVC was never opened by another binary.
 ```bash
-mise exec -- kubectl exec -n office deploy/nextcloud -- \
-  su -s /bin/sh www-data -c 'php occ config:system:set maintenance --value=false --type=boolean'
-mise exec -- kubectl exec -n office deploy/nextcloud -- su -s /bin/sh www-data -c 'php occ status'
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ maintenance:mode --on' 2>/dev/null   # if the app is up
+git revert --no-edit <B-sha-if-pushed> <A1-sha> && git log -1 --format=%s && git push
+#   reverting A1 brings the bundled StatefulSet back on the UNTOUCHED PVC nextcloud-mariadb, restores the
+#   worker/wait-for host, the db-dump host/key and the docs.
+kubectl rollout status sts/nextcloud-mariadb -n office --timeout=900s
+kubectl exec -n office nextcloud-mariadb-0 -c mariadb -- sh -c 'export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"; mariadb -uroot -N -B -e "
+  select version(); select count(*) from information_schema.tables where table_schema=\"nextcloud\";"'   # 11.8.3, 215
+# if step 10 already set dbhost, put it back (same command / same in-pod fallback as step 10):
+kubectl exec -n office deploy/nextcloud -c nextcloud -- su -s /bin/sh www-data -c 'php occ config:system:set dbhost --value=nextcloud-mariadb'
+kubectl rollout restart deploy/nextcloud-notify-push -n office
 ```
-See memory `project_nextcloud_upgrade_mailapp` for the full recovery recipe
-(including re-enabling the Mail custom_app).
+Then revert A0 as in R1 (app to 1, cron unsuspended, maintenance off). Confirmed back = the
+source row counts equal `~/db-dumps/nextcloud-rows-before.txt` and Verification (g)
+passes on 35.0.3 (log gate with `~/db-dumps/nextcloud-revert-at.txt`).
 
-**If `nextcloud-mariadb` is somehow damaged**, restore in this order:
-1. the logical dump from step 2 (`~/db-dumps/nextcloud-<date>.sql`) into a fresh
-   datadir on the previous image — `docs/sops/mariadb-major-upgrade.md`
-   §Rollback Plan;
-2. failing that, the Longhorn backup taken in pre-check (f), per
-   `docs/sops/backup.md` §"Restore from Backup" → §"Bind Restored Volume to
-   Application". Note `nextcloud-main` and `nextcloud-data` are **not** touched by
-   this plan — the files themselves are never at risk here, only the index.
+**R3: after maintenance-off (the point of no return).** Nextcloud has written to
+`nextcloud-db`. **A plain `git revert` silently drops every write since
+`~/db-dumps/nextcloud-cutover-at.txt`.** First decide whether to fix forward, which is the
+default for anything short of data damage. To go back:
+1. Maintenance ON, then a hold commit with the same edits as 4.2 (app 0, cron suspended).
+   Wait for 0 pods.
+2. Dump `nextcloud-db` the same way as step 6 (same 11.8 series, `--default-character-set=utf8mb4`,
+   same gate including the canary), to `~/db-dumps/nextcloud-postcut-<date>.sql`.
+3. Revert A1 (the bundled StatefulSet returns on the old PVC), then wait for `nextcloud-mariadb-0` Ready.
+4. Stream the post-cut dump into the OLD server. `--databases` + `DROP TABLE IF EXISTS`
+   replace every table:
+   `kubectl exec -i -n office nextcloud-mariadb-0 -c mariadb -- sh -c 'export MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"; mariadb -uroot --default-character-set=utf8mb4' < <postcut dump>`
+   and check rc and `^ERROR` exactly as in step 7.
+5. Re-run Verification (d) with source and target swapped (row counts, checksums, canary).
+6. `dbhost` back to `nextcloud-mariadb` (as in R2), restart notify-push, release the hold,
+   maintenance OFF.
 
-**Storage safety:** `nextcloud-mariadb` and `nextcloud-db-data` are
-`longhorn-static` with `reclaimPolicy: Retain` — neither is a CIFS/SMB class, so
-a PVC delete cannot reach a share (`docs/sops/storage-safety.md`). Run the
-pre-flight one-liner anyway before any PVC deletion. The Longhorn `Volume` CR for
-`nextcloud-db-data` was applied by hand and survives the revert; delete it
-deliberately only if abandoning.
+If `nextcloud-mariadb` itself is damaged: restore the step-6 dump into a fresh datadir on
+the previous image (`docs/sops/mariadb-major-upgrade.md` §Rollback Plan), or else the
+Longhorn backup from pre-check 2c (`docs/sops/backup.md` §Restore from Backup -> §Bind
+Restored Volume to Application). `nextcloud-config` and `nextcloud-data` are never touched
+by this plan except the `dbhost` line, and a backup copy of `config.php` exists if the
+fallback was used.
 
-**Do not delete `nextcloud-mariadb` in this window.** It is the rollback. Retire
-it in a later cleanup after a full week clean.
-
-Confirmed back = bundled StatefulSet Running on 11.8.2 with 206 tables and the
-baseline `oc_filecache` count, `status.php` `maintenance:false` /
-`needsDbUpgrade:false`, files visible, Mail app loading.
+**Stuck maintenance mode** after any regime: `occ config:system:set maintenance --value=false --type=boolean`
+(memory `project_nextcloud_upgrade_mailapp` has the Mail custom_app recovery).
 
 ## 6) Interference notes
 
-- **Window choice is the weakest part of this plan and the operator should
-  challenge it.** `sat-early:2026-10-24` is the **second** free 90-minute
-  no-reboot slot (phase 3 takes 10-17). `sat-early` is the only 90-min window
-  that is not reboot-reserved — `runbooks/maintenance-windows.yaml` explicitly
-  says "push every `needs_reboot:false` plan (kube-prom-stack, mariadb,
-  nextcloud\*) to Tue/Thu/Sat" — and 08-22 (kube-prometheus-stack), 08-29
-  (app-template-5.0), 09-05 (longhorn engine), 09-12 (superset-pg-cutover),
-  09-19 (paperless-ngx-3.0.5, solo), 09-26 (grafana-13-app), 10-03 and 10-10
-  (the media plans) are all taken with under 80 free minutes each. **That leaves
-  the household's file server on an archived registry for another ten weeks —
-  the single biggest cost in this whole programme, and it is a scheduling
-  constraint, not a technical one.** If that is unacceptable, the cheapest fix is
-  to re-slot *draft* plans rather than compress this one: `grafana-13-app`
-  (09-26) and `media-naming-p3` (10-10) are both `draft` and both lower-stakes
-  than an unpatched datastore. **Do not** move this to `sun-window`: that is the
-  only reboot-capable slot and the windows file reserves it deliberately.
-- **`conflicts_with: bitnamilegacy-exit-paperless-db`** and
-  **`depends_on:` it** — phase 3 is the same operation on a tenth of the data.
-  One MariaDB replatform per window, and never this one first. If phase 3 was
-  rolled back, this plan is invalid until phase 3 is re-planned. One window of
-  separation (10-17 → 10-24) is the minimum: phase 3's rollback volume must have
-  been observed clean before the same procedure is repeated here.
-- **`depends_on` / `conflicts_with: bitnamilegacy-exit-nextcloud-redis`** —
-  phase 2b EXECUTED 2026-08-19 (`d6070b82` + `1dabbefd`), so its
-  `redis.enabled: false` / `externalRedis:` wiring is settled and live. The
-  only residual coupling is that both plans edit the same HelmRelease: re-read
-  the current `redis:` and `externalRedis:` blocks before touching `mariadb:`,
-  and do NOT resurrect the subchart values. Note the trap phase 2b hit head-on
-  — `redis.auth.enabled: false` had to be RETAINED after disabling the
-  subchart, because `_helpers.tpl` still reads it to pick the URL form. Check
-  whether any `mariadb.*` value steers the parent chart the same way before
-  deleting that block.
-  > **RESOLVED 2026-09-05:** this conflict no longer applies — `longhorn-1.12.1-engine`
-  > was EXECUTED 2026-08-29 (34abe2bb) and its file deleted; 94/94 volumes verified on
-  > engine v1.12.1, single engine image deployed. Removed from `conflicts_with` in the
-  > frontmatter. Text around this note kept for provenance.
-- **`conflicts_with: longhorn-1.12.1-engine`** — this plan creates a new Longhorn
-  volume and depends on healthy replica scheduling. Never pair storage-engine
-  work with new-volume creation.
-- **`shared: [storage]`** — allocates a 2-replica `longhorn-static` volume. Do
-  not pair with another storage-touching plan.
-- **Nextcloud is DOWN, in maintenance mode, for most of this window**, and this
-  is a 09:00 Saturday slot, not 05:00. Files, calendars, contacts, mail and every
-  sync client are unavailable. Tell the household in advance. Downstream that
-  will log errors throughout: `nextcloud-notify-push`, `nextcloud-metrics`,
-  `nextcloud-mcp`, `nextcloud-whiteboard`, and OpenClaw's draft path through the
-  `openclaw_mail` custom app. None need a manual restart.
-- **Explicitly out of scope, and must stay out:** the Nextcloud image (34.0.2)
-  and chart (9.2.5) do not move; no `occ upgrade`, no `db:add-missing-*` for
-  real, no `maintenance:repair`; no utf8mb3 → utf8mb4 conversion; no MariaDB
-  major (11.8 → 12/13). Each is its own plan. Bundling any of them into this
-  window re-creates exactly the deny-list scenario the `*nextcloud*` rule exists
-  to prevent.
-- **After this plan, the only bitnamilegacy images left in the cluster are
-  Superset's**, retired by `superset-redis-official` (`thu-early:2026-08-20`) and
-  `superset-pg-standup` / `-cutover` / `-decommission`. Verification (f) asserts
-  this. Once both tracks finish, the `bitnamilegacy` findings can be closed and
-  the AR-029 acceptances covering them retired.
-- **Not covered by this phase set at all:** `ai/librechat`
-  (`bitnami/mongodb`, digest-pinned) and `databases/mariadb`
-  (`bitnami/mariadb`, digest-pinned). Those sit on the **paywalled current**
-  catalog, not the archived one — a different failure mode (a frozen digest with
-  no semver stream, which Renovate's `helm-values` manager cannot surface drift
-  on; `docs/sops/mariadb-major-upgrade.md` §Security Check). They need their own
-  plan and their own accepted-risk review date. Do not fold them in here.
+- **Duration, itemised (1053 MB schema, nightly dump of it takes 83 s server-side):**
+  pre-checks 10, maintenance + A0 + reconcile + image pull + datadir init 12, source baselines
+  (215 counts + 215 checksums + mariadb-check over 1 GB) 8, dump + gate 6, restore 12,
+  Verification (a)-(d) 12, A1 + reconcile 6, B + boot + dbhost + notify-push 8, (e)-(h) 8.
+  That is about 82, so
+  **90 minutes**. That fills `sat-attended` (09:00, 90 min) with no slack. `sun-attended`
+  (200 min) is the comfortable slot, and the plan is `exclusive: true` either way. Never
+  `nightly`: HUMAN-GATED, risk high, shared storage.
+- **Reachable slots (state 2026-12-14):** sat-attended 2026-12-19 is FULL
+  (`plex-1.43.6.11212` with operator GO, runs first, plus `helm-drift-detection`, already
+  est 100 of 90 min). sun-attended 2026-12-20 holds `flux-oci-chart-sources` (in
+  `conflicts_with`). sun-attended 2026-12-27 is exclusive (`longhorn-priority-class-critical`,
+  in `conflicts_with`). sat-attended 2026-12-26 fits only at 90 of 90 min with no slack.
+  **The first clean slot is sun-attended 2027-01-03.** (`mcpo-0.0.22` executed 2026-12-13;
+  its plan file is gone.)
+- **Open Renovate PR #731 `renovate/nextcloud-35.0.x` (35.0.3 -> 35.0.4)** is carried by the
+  draft plan **`nextcloud-notify-push-35.0.4`** (in `conflicts_with`; it lists this plan too).
+  It touches `helmrelease/nextcloud`, `deployment/nextcloud`, `deployment/nextcloud-notify-push`,
+  `statefulset/nextcloud-mariadb` and `pvc/nextcloud-mariadb`, runs forward-only `occ upgrade`,
+  and is deny-listed (`*nextcloud*`). It **must not share this window or land between A0 and
+  B**. Order: either may go first, but **whichever lands second must re-verify its premises
+  and baselines** before running. If #731 lands first, premise `app-image-is-35.0.3` fails and
+  this plan is re-verified against 35.0.4 (image anchor, occ `status` expectations, the (e)
+  initContainer list). If this plan lands first, the notify-push plan's
+  `statefulset/nextcloud-mariadb` / `pvc/nextcloud-mariadb` touches and its DB snapshot name
+  become stale (the DB is `deployment/nextcloud-db` on `nextcloud-db-data`). The rule that
+  the image and chart do not move in THIS window stands.
+- **etcd history:** `EtcdLeaseRenewalErrorsHigh` fired around 2026-12-12 (1,000-1,300 failed
+  lease calls per 6 h that week; etcd shares the NVMe with Longhorn). It has since calmed:
+  84 in the 6 h to 2026-12-14 ~09:00 against the alert's 500 threshold, alert `inactive`.
+  The restore is still a sustained ~1 GB Longhorn write onto 2 replicas, so the
+  pre-check 2a GO gate stays as written, as do the conflicts with `etcd-timeouts-5000-500`, `longhorn-1.13.0`,
+  `longhorn-priority-class-critical`, `talos-linux-1.14.6`, `cilium-1.20.5` and
+  `coredns-1.50.5` (the new Service name must resolve). The other entries are Flux changes
+  that would race the three-commit sequence (`flux-fleet-0.65.0`, `flux-oci-chart-sources`,
+  `helm-drift-detection`), the Prometheus instrument (`kube-prometheus-stack-94.7.1`), and
+  `office` plans that restart Nextcloud's neighbours or its redis (`redis-fleet-8.12.2`,
+  `nextcloud-mcp-0.263.0`, `paperless-ngx-fleet-3.5.0`, `nocodb-2026.10.1`), plus the PR #731
+  carrier `nextcloud-notify-push-35.0.4`. The scheduler honours these symmetrically.
+  `longhorn-1.13.0`, `helm-drift-detection`, `kube-prometheus-stack-94.7.1`,
+  `redis-fleet-8.12.2`, `nextcloud-mcp-0.263.0`, `paperless-ngx-fleet-3.5.0`,
+  `nocodb-2026.10.1` and `nextcloud-notify-push-35.0.4` also name this plan (checked
+  2026-12-14; `helm-drift-detection` and `kube-prometheus-stack-94.7.1` in prose only, not in
+  their `conflicts_with`). The other seven do not mention it.
+- **Longhorn `auto-delete-pod-when-volume-detached-unexpectedly` is TRUE since 2026-12-12.**
+  An unexpected detach of `nextcloud-db-data` mid-restore makes Longhorn delete the pod.
+  The restore then fails with a non-zero rc (gate in step 7). Re-run the restore into a
+  re-initialised datadir only after confirming the datadir is empty, or take R1.
+- **After the cut**, `nextcloud-mariadb` sits Bound with no consumer. `LonghornVolumeDetached`
+  does not fire for that (it joins on pod references), and it is the rollback floor.
+  Retire it in a follow-up decommission after 7 clean days. That follow-up also removes the
+  now-unused `mariadb-password` / `mariadb-replication-password` / `mariadb-root-password`
+  keys and the Renovate disable rule for `bitnamilegacy/mariadb`.
+- **Renovate will start tracking `mariadb:11.8.10`** in `db-deployment.yaml`. It proposes
+  11.8.x patches (deny-listed `*mariadb*`, so planned) and 12.x/13.x majors. Nextcloud 35
+  supports only 11.8 or 12.3. A 13.x proposal must never be taken, and 12.3 is its own
+  datadir-major plan (`docs/sops/mariadb-major-upgrade.md`, official-image path).
+- **Coverage will keep listing** `bitnamilegacy/mariadb 11.8.3 -> 12.0.2` under `needs_plan`
+  until the cut. That row is not deliverable by any plan, because the remedy removes the
+  image rather than bumping it. It disappears once the image is gone from the manifests.
+- Downstream noise while Nextcloud is down: `nextcloud-notify-push` (reconnect loop after
+  A1 until step 10), `nextcloud-metrics`, `nextcloud-mcp`, `nextcloud-whiteboard`, and
+  OpenClaw's draft path through `openclaw_mail`. No manual restarts are needed other than
+  notify-push in step 10.
+- **Out of scope, and must stay out:** the Nextcloud image/chart (35.0.3 / 9.4.6), any `occ`
+  migration helper, the utf8mb3 -> utf8mb4 server-default change, a MariaDB major
+  (12.3/13.x), rotating the app password (`db-password`, persisted in `config.php`), and
+  deleting `nextcloud-mariadb`. Each is its own plan.

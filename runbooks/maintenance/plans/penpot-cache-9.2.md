@@ -45,8 +45,8 @@ security_ref: null                    # no CVE driver; the valkey image-CVE regi
 capability_change: false
 rollback_class: git-revert            # no persistence: 9.2 writes no RDB/AOF a 9.1.2 could not read
 finding_refs: [F-fe71a06e]            # "penpot-cache: image valkey/valkey 9.1.2 → 9.2 (minor)"
-status: blocked                       # BLOCKED on premise target-is-a-fixed-ga-tag (see §1)
-window: null
+status: executed   # 2026-12-14 final scheduler: RETIRED executed: fixed GA pin reached via Renovate #615/#711 (b3a524388/bda25d3d7); valkey 9.2.2 live, 0 restarts
+window: null   # 2026-12-14: retired, no window
 premises:
   # Run 2026-09-25 while writing: 1, 2, 4 PASS; 3 FAILS BY DESIGN (the block).
   - id: live-image-still-9.1.2

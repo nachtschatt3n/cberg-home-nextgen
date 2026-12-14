@@ -41,19 +41,13 @@ depends_on: []
   # 2026-12-05: the predecessor talos-sysfs-power-caps is executed/retired (its soak gate and baselines are gone with it); no hard dependency.
   # Ordering vs the pending talos-linux-1.14.6 roll is in conflicts_with + section 1 (A/B runs AFTER that roll).
 conflicts_with:
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): talos-linux-1.14.5, talos-linux-1.14.4, intel-fleet-0.37.2, talos-linux-1.14.2, jellyfin-12.1, jellyfin-config-rwo-migration, k8s-1.36.5
   - talos-linux-1.14.6   # re-plan 2026-12-05: rolling reboot + kernel 6.18.51 -> 6.18.65; run the A/B AFTER that roll (renders, fact 1-7 and no-reboot verdict must be re-proven on the new kernel)
-  - talos-linux-1.14.5   # reciprocal, 2026-11-02 sweep 2ad957af
-  - talos-linux-1.14.4   # re-plan 2026-12-05: same node roll family, still open
   - longhorn-1.13.0      # re-plan 2026-12-05: replica rebuild / instance-manager load on 01/03 contaminates the CI timing A/B and the package-heat gates
-  - intel-fleet-0.37.2   # re-plan 2026-12-05: intel-gpu-plugin roll re-registers i915 on every node (same reason as helm-drift-detection)
   - intel-fleet-0.37.3   # re-plan 2026-12-05: same
   # 2026-10-25: pruned dead refs talos-sysfs-power-caps, kube-prometheus-stack-91.9.0, immich-machine-learning-3.2.4, nextcloud-fleet-35.0.1 (executed/retired)
-  - talos-linux-1.14.2                # rolling reboot; a reboot mid-A/B voids the variant and re-reads the card index
   - multus-macvlan-foundation         # also talosctl apply-config on the same nodes
-  - jellyfin-12.1                     # iGPU consumer on nuc14-01 (same reason)
-  - jellyfin-config-rwo-migration     # iGPU consumer on nuc14-01 (same reason)
   # - mariadb-28.1.1  # RESOLVED 2026-10-06: executed green now:2026-10-05, plan retired in 5af1e51f
-  - k8s-1.36.5                        # reciprocity (review-3): it names this plan
   - helm-drift-detection              # its P2 rolls intel-gpu-plugin (re-registers gpu.intel.com/i915 on every node)
 security_ref: null
 capability_change: true               # TRUE: the winner changes the CPU energy/performance bias (and for D the burst budget) of
@@ -66,8 +60,8 @@ backup_gate: "per node, before its FIRST forward apply: (1) $W/r-A0/kubernetes-k
 finding_refs:
   - F-6c7843e4                        # "decide PL2 40-45 W and/or shorter PL1 tau via a reviewed plan amendment ... CI +35 % from
                                       # EPP balance_power": this plan is that amendment, measured
-status: draft   # re-planned 2026-12-05; needs a fresh plan-reviewer pass (previous review lapsed 2026-11-06)
-window: null
+status: blocked   # 2026-12-14 final scheduler: BLOCKED: operator OI-1/OI-3 undecided; Talos roll (talos-linux-1.14.6) not executed; ab-run.sh CI_NOT_QUIET guard always trips on the warm ARC runner; §4.4 gates name non-existent alerts; add depends_on talos-linux-1.14.6 at re-plan
+window: null   # 2026-12-14: blocked, no window
 premises:
   - id: nodes-on-talos-1.14
     why: "Every render and dry-run below was measured on v1.14.1 (kernel 6.18). Another minor invalidates the renders and the no-reboot verdict."

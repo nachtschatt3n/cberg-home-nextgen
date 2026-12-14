@@ -49,25 +49,22 @@ touches:
                                       # gateway/envoy NOT perturbed: HTTPRoute and Gateways are not edited.
 depends_on: []
 conflicts_with:
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): intel-fleet-0.37.2, makemkv-26.12.1, frigate-reolink-go2rtc-flv, kube-prometheus-stack-94.5.0
   - media-naming-p3                   # renames files under cifs-plex-media and drives Plex
                                       # re-identification; G4 library counts would move for a reason
                                       # that is not the image.
-  - intel-fleet-0.37.2                # intel GPU device-plugin bump: the 0.37.2 roll once ZEROED i915
                                       # allocatable (memory: project_intel_device_plugin_operator_stale_ds);
                                       # our new pod is a GPU pod and G8 asserts the GPU. Attribution and
                                       # schedulability both break if they interleave. Kept while that
                                       # draft is open (0.37.3 is its successor).
   - intel-fleet-0.37.3                # open draft successor of 0.37.2; lists plex-1.43.6.11212
                                       # ("reciprocal moves here"). Same GPU-plugin roll hazard.
-  - makemkv-26.12.1                   # open draft; lists plex-1.43.6.11212: same nuc14-01 i915 pool and
                                       # same media namespace; its GPU probes and G8 would confuse each other.
   - helm-drift-detection              # adds driftDetection to every HR incl. media/plex; its P2
                                       # intel-gpu-plugin roll means NEW GPU pods cannot schedule ~1 min/node.
   - flux-oci-chart-sources            # premise-lists the plex GitRepository and baselines Plex; interleaving
                                       # breaks attribution.
-  - frigate-reolink-go2rtc-flv        # shares igpu-i915 (frigate is a GPU consumer); a same-window GPU
                                       # change on either side confuses G8.
-  - kube-prometheus-stack-94.5.0      # §4 G9 reads Prometheus (the window's instrument is shared infra).
                                       # Open plan (now targeting 94.6.0); lists plex-1.43.6.11212 back.
                                       # 93.3.0 is status: superseded (applied at 94.4.0).
   - talos-linux-1.14.6                # exclusive node roll (GPU node, CIFS remounts).

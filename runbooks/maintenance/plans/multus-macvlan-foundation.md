@@ -31,8 +31,8 @@ touches:
   shared: [cni-adjacent]            # do NOT co-schedule with any Cilium/Talos plan
 depends_on: []                      # independent of the EG migration
 conflicts_with:                       # ADDED 2026-10-05 (F-c688c50f close-out): reciprocity -- both name us already
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): talos-linux-1.14.2
   # 2026-10-25: pruned dead refs talos-sysfs-power-caps (executed/retired)
-  - talos-linux-1.14.2                # the "next talos-* plan" the note below asks to re-point at; node-reboot roll
 status: reference                     # was 'scheduled' with window:null — a contradiction:
                                       # a plan that believes it is scheduled but names no slot
                                       # silently never runs. 'reference' is the honest state:

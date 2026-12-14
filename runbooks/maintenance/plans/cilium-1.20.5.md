@@ -46,6 +46,7 @@ touches:
                                       # 15 since 2026-11-25: +monitoring/edot-collector-syslog .19 (e6b6c1dfe)
     - "15 cilium-l2announce-* Leases in kube-system — ALL RENAMED by 1.20.5 (<ns>-<svc> -> <ns>.<svc>, §1.4)"
     - "7 CiliumNetworkPolicies (6 egress L7 DNS + toFQDNs; 1 L3/L4 ingress: monitoring/edot-collector-ingress)"
+    - "7 k8s NetworkPolicies enforced by the agent (newest: media/memory-machine, ingress from envoy-internal + default-deny egress, 2026-11-27)"
   shared:
     - cilium                          # the CNI itself
     - cni                             # pod networking, kube-proxy replacement, policy enforcement
@@ -120,9 +121,9 @@ premises:                             # Every run: checked against plan-premises
     run: kubectl get ds -n kube-system cilium -o jsonpath='{.status.desiredNumberScheduled} {.status.numberReady}'
     expect_exact: "3 3"
   - id: etcd-leader-changes-24h-below-6
-    why: "etcd base-rate rule (docs/sops/etcd.md: >=6 leader changes/24h = already unstable = NO-GO). Reads the RAW worst-member 24h increase and matches a value below 6 (0..5.999). Re-planned 2026-11-27: the old form (`< bool 6` piped to grep -c for value 1) printed '0' for BOTH 'churning' and 'not scraped', so the failure line said nothing. Now the got-value IS the measurement. FAILS on: >=6 (e.g. '6.0', '11.0038'), an empty result list (etcd not scraped: no value field), an API/proxy error. MEASURED 2026-11-27: 11.0 (per member 9.0/11.0/10.0) -> this premise FAILS TODAY, open findings F-33873912/F-6938f5a1. That is the gate working: not runnable until churn subsides. Never relax it."
-    run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))'
-    expect_matches: "\"value\":\\[[0-9.]+,\"[0-5](\\.[0-9]+)?\"\\]"
+    why: "etcd base-rate rule (docs/sops/etcd.md: >=6 leader changes/24h = already unstable = NO-GO). Prints the BARE worst-member 24h increase (jq extracts .data.result[0].value[1]) and matches a value below 6 (0..5.999). Re-planned 2026-11-30: the 11-27 form matched a regex over the raw Prometheus JSON, so the refiner's failure line showed a JSON blob instead of the number. FAILS on: >=6 (e.g. '6.0', '11.003820771101076'), etcd not scraped / empty result (jq prints 'null', measured with a non-existent metric 2026-11-30), an API/proxy error (non-JSON, jq errors, empty stdout). MEASURED 2026-11-30: '11.003820771101076' (and increase[2h] per member 1/1/2) -> this premise FAILS TODAY, open findings F-33873912/F-6938f5a1. That is the gate working: not runnable until churn subsides. Never relax it."
+    run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))' | jq -r '.data.result[0].value[1]'
+    expect_matches: "^[0-5](\\.\\d+)?$"
   - id: updatestrategy-is-rollingupdate
     why: "§3.4a flips the DaemonSet to OnDelete; if it already is OnDelete a previous attempt stopped mid-roll."
     run: kubectl get ds -n kube-system cilium -o jsonpath='{.spec.updateStrategy.type}'
@@ -171,10 +172,10 @@ premises:                             # Every run: checked against plan-premises
     why: "1.20.5 tightens egress rules combining toServices with toPorts. Vacuous only while no CNP uses toServices (measured 0)."
     run: kubectl get cnp -A -o json | grep -c toServices
     expect_exact: "0"
-  - id: k8s-netpol-count-is-6
-    why: "Baseline for §4.7a (enforcement count derives from 6 NetworkPolicies + 7 CNPs). 6 since 2026-11-23: +ai/camofox-browser (ingress podSelector/namespaceSelector only, no ipBlock)."
+  - id: k8s-netpol-count-is-7
+    why: "Baseline for §4.7a (enforcement count derives from 7 NetworkPolicies + 7 CNPs). 7 since 2026-11-27 22:47Z: +media/memory-machine (d22a5d0bf, #619): podSelector app.kubernetes.io/name=memory-machine, policyTypes [Ingress, Egress], ingress ONLY from network/envoy-internal pods on TCP 8765, NO egress rules (= default-deny egress), no ipBlock. 6 since 2026-11-23 (+ai/camofox-browser)."
     run: kubectl get netpol -A --no-headers | wc -l
-    expect_matches: "^ *6$"
+    expect_matches: "^ *7$"
   - id: no-cilium-envoyconfig-crd
     why: "1.20.5 bumps the embedded Envoy to 1.39 and carries gateway-api fixes; irrelevant only while Cilium's Envoy-config feature is absent."
     run: kubectl get crd -o name | awk '/envoyconfigs.cilium.io/' | wc -l
@@ -223,8 +224,8 @@ premises:                             # Every run: checked against plan-premises
     why: "§4.9 relies on ci-runner-lockdown allowing DNS for github.com and denying anything else."
     run: kubectl get cnp -n ci-runner ci-runner-lockdown -o jsonpath='{.spec.egress[0].toPorts[0].rules.dns[0].matchName}'
     expect_exact: "github.com"
-status: draft
-window: null                          # window agent assigns. Needs sun-attended (180 budget) or an on-demand
+status: executed   # 2026-12-14 final scheduler: RETIRED executed: 1.20.5 landed outside this plan via Renovate PR #552 (6af9d21f7, operator merge 2026-12-01); 3/3 agents OK, HR Ready for 13 days
+window: null   # 2026-12-14: retired, no window
                                       # NOW run — NOT sat-attended (70 budget < 90). Free Sunday at authoring:
                                       # 2026-12-06 (11-22 longhorn, 11-29 redis-fleet, 12-13 flux-oci, 12-20
                                       # postgres-digest). Never nightly.
@@ -238,12 +239,14 @@ generated: "2026-11-18"               # derived from the executed+retired cilium
                                       # (`git show 3505ff896^:runbooks/maintenance/plans/cilium-1.20.4.md`), with
                                       # its retire-commit correction (disableWait) baked in and every number
                                       # re-measured live. No older open cilium plan existed to supersede.
-replanned: "2026-11-27"                # in place after plan-refine premise-fail (lb 14->15, leases 14->15,
+replanned: "2026-11-30"               # 2026-11-27 in place after plan-refine premise-fail (lb 14->15, leases 14->15,
                                       # etcd premise re-expressed). Also found and fixed: cnp 6->7, netpol 5->6.
                                       # Upstream re-checked 2026-11-27: v1.20.5 is still the newest 1.20.x
                                       # (gh release list + helm search); no retarget.
-needs_replan: "premise-fail: etcd-leader-changes-24h-below-6: got '{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{},\"value\":[179; k8s-netpol-count-is-6: got '7', want match /^ *6$/"
-needs_replan_since: "2026-11-28"
+                                      # 2026-11-30 in place after plan-refine premise-fail 2026-11-28: etcd premise now
+                                      # prints the bare number via jq (gate unchanged: <6, FAILS today at 11.0);
+                                      # netpol 6->7 (+media/memory-machine). gh release list 2026-11-30: v1.20.5
+                                      # still Latest on 1.20 (1.21.0-pre.4 is a pre-release); no retarget.
 ---
 
 # cilium chart 1.20.4 → 1.20.5 (CNI datapath — plan lane by standing rule)
@@ -387,10 +390,10 @@ Behaviour changes that **could** have mattered, each checked live, all **vacuous
 |---|---|---|---|
 | LoadBalancer Services / L2 Leases | 13 / 13 | 14 / 14 (added: home-automation/dashcast .32) | **15 / 15** (added: monitoring/edot-collector-syslog .19, UDP 5173-5175, eTP=Cluster, created 2026-11-25) |
 | CiliumNetworkPolicies | 4 | 6 (+absenty-build-egress, +rainbow-rescue-build-egress in arc-build) | **7** (+monitoring/edot-collector-ingress, L3/L4 ingress, `fromEntities` + two `fromCIDR` /32s) |
-| k8s NetworkPolicies | 5 | 5 | **6** (+ai/camofox-browser, ingress podSelector only) |
+| k8s NetworkPolicies | 5 | 5 | **6** (+ai/camofox-browser, ingress podSelector only); **7 on 2026-11-30** (+media/memory-machine, ingress from envoy-internal pods on 8765 + default-deny egress) |
 | helm revision holding the current chart | 14 (1.20.2) | **26 (1.20.4, deployed)**; 25 is also chart 1.20.4 but carries OnDelete — see §2q | unchanged (premise `rollback-revision-present` passes) |
 | `envoy-xds-mode` in cilium-config | `ads` | absent (removed by the 1.20.4 chart, as planned) | absent |
-| etcd leader changes / 24h (worst member) | 1 | 6.0 — premise FAILS | **11.0 (9/11/10 per member) — premise FAILS** |
+| etcd leader changes / 24h (worst member) | 1 | 6.0 — premise FAILS | **11.0 (9/11/10 per member) — premise FAILS**; 2026-11-30: 11.0 again, +1/+1/+2 in the last 2h — still FAILS |
 
 What the new LB Service changes: one more VIP rides the dual-announcer window (UDP syslog
 from node Talos, the UDM and the UNAS — fire-and-forget, so a mid-roll ARP flip loses at
@@ -398,6 +401,17 @@ most a few log lines, no data store is touched) and one more Lease is renamed. I
 eTP=Cluster like the rest, so §1.4's dual-announcer argument holds unchanged. Blast radius
 grows by one log-ingest path, not by a new class of failure. The new ingress CNP is the
 more interesting addition (see §1.4 "restored endpoints" and §4.7c).
+
+What the new NetworkPolicy changes (2026-11-30): one more policy-enforced endpoint, not a
+new surface. `media/memory-machine-app` (1 pod, endpoint ingress=Enabled AND egress=Enabled,
+measured on k8s-nuc14-03) is reachable only from the envoy-internal pods, i.e. through
+the .103 VIP that §4.5 already gates. Its egress is default-deny, so it makes no DNS or
+FQDN-proxy demand on the agent. No ipBlock (F-f835aded's chart-bump concern does not
+apply). It is enforced by the same identity path as camofox-browser; a restored endpoint
+coming back with policy Disabled would show in §4.7a's count. The `memory-machine-sort`
+CronJob (02:30 Europe/Berlin, ~2 min) carries the same pod label: while one of its pods
+runs, the Enabled count is +1. It cannot overlap sun-attended (09:00); on an on-demand run
+check `kubectl get pods -n media -l app.kubernetes.io/name=memory-machine` at both §2 and §4.7a.
 
 ### 1.6 Security
 
@@ -420,7 +434,7 @@ helm repo update cilium >/dev/null   # premise chart-1.20.5-is-published reads t
 #   PASS: every premise PASS, exit 0.
 #   A first FAIL naming only no-kustomization-in-flight / no-helmrelease-in-flight is Step 0
 #   still settling: wait ~60s and re-run ONCE. Any other FAIL, or a second FAIL, is a stop.
-#   KNOWN 2026-11-27: etcd-leader-changes-24h-below-6 FAILS (got the raw value 11.0/24h). Do NOT relax it.
+#   KNOWN 2026-11-30: etcd-leader-changes-24h-below-6 FAILS (got '11.003820771101076'). Do NOT relax it.
 #   Wait for the churn findings (F-33873912) to clear, or get an explicit operator override
 #   recorded in the window close-out.
 ```
@@ -889,8 +903,9 @@ done | grep -c 'Enabled'
 for n in ci-runner arc-system arc-build; do kubectl get pods -n $n --no-headers; done | wc -l
 #   PASS: enforcement count == /tmp/cilium-enf-before.txt. If it differs, compare the CI-pod count
 #   against /tmp/cilium-ci-pods-before.txt: runner scaling moves it legitimately. Since 2026-11-25 the
-#   count also includes the edot-collector pod (ingress Enabled) and since 2026-11-23 camofox-browser;
-#   neither scales, so they do not move it. A DROP with an
+#   count also includes the edot-collector pod (ingress Enabled), since 2026-11-23 camofox-browser and
+#   since 2026-11-27 memory-machine-app; none scales. Exception: a running memory-machine-sort Job pod
+#   (02:30 daily) adds +1 while it lives - compare its presence at both reads (§1.5). A DROP with an
 #   UNCHANGED CI-pod count is a FAIL (agents came up without policy print "Disabled").
 # b) CNP validity
 kubectl get cnp -A --no-headers | awk '$4!="True"{print "INVALID: "$0}' ; kubectl get cnp -A --no-headers | wc -l
@@ -1077,7 +1092,8 @@ transient blip during the roll.
 ## 6) Interference notes
 
 - **CURRENTLY NOT RUNNABLE: etcd gate.** Premise `etcd-leader-changes-24h-below-6` read
-  6.0 on 2026-11-18 and **11.0 on 2026-11-27** (worst member; findings F-33873912/F-6938f5a1:
+  6.0 on 2026-11-18, **11.0 on 2026-11-27** and 11.0 again on 2026-11-30, with +1..2 per member in
+  the preceding 2h (worst member; findings F-33873912/F-6938f5a1:
   leader churn, getting worse, not better). The plan is correct to refuse. Rolling the CNI on the three etcd nodes while etcd flaps risks quorum loss.
   Schedule it, but expect the premise to decide GO on the day. Do not override it without
   an explicit operator decision recorded in the close-out.

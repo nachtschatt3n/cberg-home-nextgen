@@ -1,15 +1,18 @@
 ---
 plan_id: paperless-ngx-fleet-3.5.0
 component: paperless-ngx
-pr: null                              # No Renovate PR (gh pr list --search paperless, 2026-11-18: only
-                                      # #240 redis and #523 python are open). Held by coverage.py's
-                                      # direct-bump lane, gate G3 (migrations in the diff).
+pr: 554                               # Renovate PR #554 (3.4.2 -> 3.5.1, both files, CI green) -- DO NOT
+                                      # MERGE it: it lacks PAPERLESS_ALLOWED_HOSTS (§1.0/1.3). Step 3.3
+                                      # commits the full change directly; #554 then closes as a no-op.
+                                      # Held by coverage.py gate G3 (migrations in the diff).
 kind: image
-current: "3.4.2"                      # live-verified 2026-11-18: HelmRelease values.image.tag, pod image
+current: "3.4.2"                      # live-verified 2026-11-30: HelmRelease values.image.tag, pod image
                                       # (digest sha256:d704e84f...), and deployment/scan-inbox-validator
-target: "3.5.0"                       # tag verified 2026-11-18: GitHub release v3.5.0 (published
-                                      # 2026-11-17) AND ghcr manifest 3.5.0 -> HTTP 200,
-                                      # index digest sha256:8c1e2c4e0abb50576c7a09f062ed581e2d955e298a302e1e196a35338639005e
+target: "3.5.1"                       # RE-PLANNED 2026-11-30 (was 3.5.0; plan_id kept). Stable head from
+                                      # primary sources: GitHub release v3.5.1 = "Latest", prerelease=false,
+                                      # published 2026-11-18; GHCR tags/list has no 3.5.2/3.6.x. ghcr manifest
+                                      # 3.5.1 -> HTTP 200, index digest
+                                      # sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
 update_type: minor
 risk: medium                          # schema migrations are trivial on our data (see 1.2), but they make
                                       # a plain `git revert` NON-working, and an un-flagged settings change
@@ -35,16 +38,17 @@ touches:
 depends_on: []
 conflicts_with:
   - kube-prometheus-stack-93.3.0              # §4 reads Prometheus/Alertmanager (the window's instrument)
-  - redis-fleet-8.10.3                        # rolls deployment/paperless-redis AND checks deployment/paperless-ngx
+  - redis-fleet-8.12.0                        # rolls deployment/paperless-redis AND checks deployment/paperless-ngx
+                                              # (8.10.3 superseded by 8.12.0, operator Option B 2026-11-30)
   - flux-oci-chart-sources                    # stage 3 edits this same helmrelease.yaml (chart source move)
   - nextcloud-12.0.2                          # office-ns backup-restore plan: two restore-class rollbacks
   - bitnamilegacy-exit-nextcloud-db           # (same convention as the executed paperless-db-13.0.2)
   - nextcloud-9.4.5   # plan-refine 2026-11-28: successor of a dead ref
   # plan-refine 2026-11-28: dead ref(s) nextcloud-9.4.3 pruned
 exclusive: false
-security_ref: null                            # no security driver. F-51c2b4cc / F-fcbc238d (AR-029, accepted,
-                                              # on 3.4.2) exist; this plan makes NO claim about them -- re-read
-                                              # the security sweep after execution.
+security_ref: F-f034174e                      # security finding on 3.4.2 whose remedy is "newer upstream tag";
+                                              # detail stays in the DB. This plan makes NO claim that 3.5.1 clears
+                                              # it -- re-read the security sweep after execution.
 capability_change: true                       # NOT a same-behaviour bump: bulk-edit API calls become async
                                               # hand-offs (#14773/#14711), Host-header policy narrows (#14735),
                                               # new manual workflow trigger + markdown notes (#14704/#14626).
@@ -52,17 +56,18 @@ rollback_class: backup-restore                # a manifest revert ALONE leaves 3
                                               # 13 tn_* columns -> every tag query errors. Rollback = reverse
                                               # migration (R1) or restore of the in-window dump (R2); §5.
 backup_gate: "in-window mariadb-dump of database paperless (--default-character-set=utf8mb4 --single-transaction --add-drop-database), proven by ONE fail-closed script under set -euo pipefail (§3.1) that exits non-zero on: missing '-- Dump completed' trailer, <75 CREATE TABLE, no documents_document table, <20 MB, or zero 4-byte lines with a passing positive control -- taken AFTER §2 and BEFORE the commit in §3.3"
-finding_refs: []                              # policy-cli finding list --grep paperless-ngx (2026-11-18): no
-                                              # version/plan finding exists for 3.5.0 (held by coverage.py only).
-review: null
-status: draft
-window: null
+finding_refs: [F-6b6c515a, F-b40c9350, F-f034174e]  # policy-cli finding list --grep paperless (2026-11-30):
+                                              # version findings for paperless-ngx + scan-inbox-validator
+                                              # (3.4.2 -> 3.5.1) and the security finding above.
+status: executed   # 2026-12-14 final scheduler: RETIRED executed: 3.5.1 live via Renovate #554 (merged 2026-12-01); successor 3.5.1 -> 3.6.0 needs a fresh plan
+window: null   # 2026-12-14: retired, no window
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/paperless.md
   - docs/sops/backup.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-11-18"
+replanned: "2026-11-30"                       # channel-unresolved -> retargeted to 3.5.1
 premises:
   - id: hr-on-current-tag
     why: The plan bumps 3.4.2. If the HelmRelease already moved, the migration already ran and this plan is stale.
@@ -100,23 +105,51 @@ premises:
     why: Second, independent restore source behind the in-window dump. Freshness (under 26h) is checked in pre-check 2.2.
     run: kubectl get cronjob db-dump-paperless-db -n office -o jsonpath='{.status.lastSuccessfulTime}'
     expect_matches: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
-needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 3.5.1 is the stable-channel head"
-needs_replan_since: "2026-11-28"
 ---
 
-# paperless-ngx 3.4.2 -> 3.5.0 (app + scan-inbox-validator, one image fleet)
+# paperless-ngx 3.4.2 -> 3.5.1 (app + scan-inbox-validator, one image fleet)
 
 ## 1. Summary & why held
 
-**What changes.** `ghcr.io/paperless-ngx/paperless-ngx` 3.4.2 -> 3.5.0 on both
+**What changes.** `ghcr.io/paperless-ngx/paperless-ngx` 3.4.2 -> 3.5.1 on both
 consumers of the image in `office`: the `paperless-ngx` HelmRelease
 (`values.image.tag`) and `deployment/scan-inbox-validator`
 (`validator-deployment.yaml`, which reuses the image only for python3 + pikepdf).
 The SOP rule holds: both in ONE commit. Plus one new env var on the app,
 `PAPERLESS_ALLOWED_HOSTS` (1.3) -- **this var is required, not optional.**
 
+### 1.0 Re-plan 2026-11-30: target moved 3.5.0 -> 3.5.1 (stable-channel head)
+plan-refine flagged `channel-unresolved` (coverage could not confirm 3.5.1 as
+the stable head). Primary sources, read 2026-11-30:
+- GitHub releases (`gh release list -R paperless-ngx/paperless-ngx`): `v3.5.1`
+  is marked **Latest**, published 2026-11-18T05:22Z, `prerelease=false`; the
+  only newer-than-3.4.2 tags are `v3.5.0` (2026-11-17) and `v3.5.1`.
+- GHCR `ghcr.io/v2/paperless-ngx/paperless-ngx/tags/list`: 3.x tags at or
+  above 3.4 are `3.4, 3.4.0, 3.4.1, 3.4.2, 3.5, 3.5.0, 3.5.1` -- no 3.5.2 /
+  3.6.x (manifest HEAD 404). `3.5.1` and the floating `3.5` both resolve to index
+  digest `sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9`
+  (linux/amd64 + linux/arm64). We pin the exact `3.5.1` tag, never `3.5`.
+
+**3.5.0 -> 3.5.1 delta (compare v3.5.0...v3.5.1, release notes):** four
+changes, all app-level -- #14805 chat streaming timing, #14803 stream AI chat
+answers under ASGI, #14808 don't call `set_actor` when the audit log is disabled
+in tasks, #14797 retain bulk-edit selection after queuing. The Python files
+touched are only `src/documents/bulk_operations.py`, `src/documents/views.py`,
+`src/paperless/version.py` (+ tests, UI, locales, `pyproject.toml`/`uv.lock`).
+**No migration, no settings file, no search/AI-store file changed**, so every
+3.5.0 finding below (migrations 0028-0030, the ALLOWED_HOSTS narrowing, no index
+rebuild, no re-embed) carries over to 3.5.1 unchanged. Re-read at v3.5.1:
+`_get_allowed_hosts()` is byte-identical to the 3.5.0 code quoted in 1.3.
+
+**Renovate PR #554** (`3.4.2 -> 3.5.1`, opened 2026-11-18, CI green) edits the
+same two files but does NOT add `PAPERLESS_ALLOWED_HOSTS`. **Do not merge #554**
+(merging it alone ships the #14735 break -- 1.3). Step 3.3 commits the complete
+change directly; #554 then becomes a no-op and Renovate closes it. If #554 has
+been merged by anyone before the window, STOP: premise `hr-on-current-tag` fails
+and the env var must be fixed forward immediately (§4.4).
+
 ### 1.1 Why held (coverage.py G3)
-Three new Django migrations in `src/documents/migrations/` (read at tag v3.5.0):
+Three new Django migrations in `src/documents/migrations/` (read at tag v3.5.1):
 
 | Migration | Operations | Reversible by Django? |
 |---|---|---|
@@ -124,8 +157,8 @@ Three new Django migrations in `src/documents/migrations/` (read at tag v3.5.0):
 | `0029_alter_workflowrun_type_alter_workflowtrigger_type` | `AlterField` choices only: adds `(5, "Manual")` | Yes (no SQL of substance) |
 | `0030_note_format` | `AddField note.format` CharField default `"plain"` | Yes (drops the column) |
 
-No other app ships a migration in this range (the 255-file compare
-v3.4.2...v3.5.0 contains only these three migration files). The tantivy search
+No other app ships a migration in this range (the 257-file compare
+v3.4.2...v3.5.1, re-read 2026-11-30, contains only these three migration files). The tantivy search
 index is untouched (no file under `src/documents/search/` changed), so **no index
 rebuild at start** -- the start-up budget is the measured ~96 s no-op restart
 against the 150 s startupProbe (SOP §6a.4). The AI vector store keeps
@@ -148,9 +181,9 @@ dropped columns -> `OperationalError: Unknown column` on every tag query).
 Hence `rollback_class: backup-restore` and §5 as a procedure.
 
 ### 1.3 The breaking change the hold did NOT name -- ALLOWED_HOSTS (#14735)
-Release note: *"Note that some users may need to adjust their
+v3.5.0 release note (still in force at 3.5.1): *"Note that some users may need to adjust their
 `PAPERLESS_ALLOWED_HOSTS` setting with this release"*. The code
-(`src/paperless/settings/__init__.py`, v3.5.0):
+(`src/paperless/settings/__init__.py`, v3.5.1):
 
 ```python
 def _get_allowed_hosts() -> list[str]:
@@ -214,7 +247,7 @@ PASS: lastSuccessfulTime within the last 26 h; both volumes `healthy`.
 **2.3 Baselines (the CONTENTS reference for §4) -- save to a file**
 ```bash
 mkdir -p ~/backups/paperless-db && chmod 0700 ~/backups/paperless-db
-BASE=~/backups/paperless-db/pre-3.5.0-baseline.txt
+BASE=~/backups/paperless-db/pre-3.5.1-baseline.txt
 kubectl exec -n office deploy/paperless-db -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N paperless -e "
 SELECT \"head\", name FROM django_migrations WHERE app=\"documents\" ORDER BY id DESC LIMIT 1;
 SELECT \"maxdoc\", MAX(id) FROM documents_document;
@@ -242,7 +275,7 @@ for h in ("paperless-ngx.office.svc.cluster.local:8000","paperless-ngx.office.sv
     except e.HTTPError as x: c=x.code
     print(h,c)'
 ```
-Measured 2026-11-18 on 3.4.2: all four print `200` (ALLOWED_HOSTS `*`). On 3.5.0
+Measured 2026-11-18 on 3.4.2: all four print `200` (ALLOWED_HOSTS `*`). On 3.5.1
 `bogus.invalid` must flip to `400` -- that flip is the negative control in §4.4.
 
 **2.5 Consumer canaries (must be green BEFORE, or a later failure is not ours)**
@@ -262,8 +295,8 @@ so they are deliberately NOT in the dump; `--add-drop-database` makes the
 restore a clean replace).
 ```bash
 set -euo pipefail
-DUMP=~/backups/paperless-db/paperless-pre-3.5.0-$(date +%Y%m%d%H%M).sql
-echo "$DUMP" > ~/backups/paperless-db/LATEST-pre-3.5.0   # §5 reads the path from here (fresh shell safe)
+DUMP=~/backups/paperless-db/paperless-pre-3.5.1-$(date +%Y%m%d%H%M).sql
+echo "$DUMP" > ~/backups/paperless-db/LATEST-pre-3.5.1   # §5 reads the path from here (fresh shell safe)
 kubectl exec -n office deploy/paperless-db -- sh -c \
   'mariadb-dump --default-character-set=utf8mb4 --single-transaction --routines --events \
    --databases paperless --add-drop-database -uroot -p"$MARIADB_ROOT_PASSWORD"' > "$DUMP"
@@ -284,20 +317,20 @@ set +euo pipefail
 Run it in a subshell or a dedicated terminal so `set -e` cannot kill the
 executor's session. Any `ABORT` -> stop the plan; nothing has changed yet.
 
-**3.2 Edit (dry-tested 2026-11-18 on scratch copies with BSD sed + /usr/bin/python3)**
+**3.2 Edit (dry-tested 2026-11-18, re-dry-tested for 3.5.1 on 2026-11-30 against origin/main scratch copies with BSD sed + /usr/bin/python3: diff `33c33 tag 3.4.2->3.5.1`, `78a79` env line, validator `34c34`)**
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
 HR=kubernetes/apps/office/paperless-ngx/app/helmrelease.yaml
 VAL=kubernetes/apps/office/paperless-ngx/app/validator-deployment.yaml
-sed -i '' 's/^      tag: "3\.4\.2"$/      tag: "3.5.0"/' "$HR"
-sed -i '' 's#image: ghcr.io/paperless-ngx/paperless-ngx:3\.4\.2$#image: ghcr.io/paperless-ngx/paperless-ngx:3.5.0#' "$VAL"
+sed -i '' 's/^      tag: "3\.4\.2"$/      tag: "3.5.1"/' "$HR"
+sed -i '' 's#image: ghcr.io/paperless-ngx/paperless-ngx:3\.4\.2$#image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1#' "$VAL"
 /usr/bin/python3 - "$HR" <<'EOF'
 import sys
 p=sys.argv[1]; s=open(p).read()
 anchor='      PAPERLESS_URL: "https://paperless.${SECRET_DOMAIN}"\n'
 assert s.count(anchor)==1, "anchor not unique"
 assert 'PAPERLESS_ALLOWED_HOSTS' not in s, "already present"
-add=('      # 3.5.0 (#14735): when PAPERLESS_URL is set and PAPERLESS_ALLOWED_HOSTS is not,\n'
+add=('      # 3.5.1 (#14735): when PAPERLESS_URL is set and PAPERLESS_ALLOWED_HOSTS is not,\n'
      '      # ALLOWED_HOSTS shrinks from ["*"] to [localhost, <PAPERLESS_URL host>], so\n'
      '      # in-cluster API consumers (openclaw, arag-web, health-check.sh) calling the\n'
      '      # Service name get HTTP 400 DisallowedHost. List every in-cluster name here.\n'
@@ -308,29 +341,29 @@ git diff --stat -- "$HR" "$VAL"     # expect: 2 files, helmrelease +6/-1, valida
 ```
 Dry-run diff (scratch copy):
 ```
-33c33   <       tag: "3.4.2"   >       tag: "3.5.0"
+33c33   <       tag: "3.4.2"   >       tag: "3.5.1"
 78a79,83  > (4 comment lines) + PAPERLESS_ALLOWED_HOSTS: "paperless.${SECRET_DOMAIN},paperless-ngx,paperless-ngx.office,paperless-ngx.office.svc,paperless-ngx.office.svc.cluster.local"
-34c34   <           image: ghcr.io/paperless-ngx/paperless-ngx:3.4.2   >  ...:3.5.0
+34c34   <           image: ghcr.io/paperless-ngx/paperless-ngx:3.4.2   >  ...:3.5.1
 ```
 `helm template gabe565/paperless-ngx --version 0.24.1` with the edited values
-renders `image: ghcr.io/paperless-ngx/paperless-ngx:3.5.0` and the env entry
+renders `image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1` and the env entry
 `PAPERLESS_ALLOWED_HOSTS` (verified 2026-11-18). `${SECRET_DOMAIN}` is
 substituted by Flux postBuild exactly as for `PAPERLESS_URL` on the line above.
 
 Optional doc fix in the same commit (also clears doc finding F-da5de40c, which
 reports the SOP still naming 3.4.1):
 ```bash
-sed -i '' 's/app image `3\.4\.1`/app image `3.5.0`/' docs/sops/paperless.md
+sed -i '' 's/app image `3\.4\.1`/app image `3.5.1`/' docs/sops/paperless.md
 ```
 
 **3.3 Validate, commit, push (shared worktree rules)**
 ```bash
 kubeconform -summary -ignore-missing-schemas kubernetes/apps/office/paperless-ngx/app/
 cat > /tmp/plx-msg.txt <<'EOF'
-feat(paperless): paperless-ngx 3.4.2 -> 3.5.0 (app + scan-inbox-validator)
+feat(paperless): paperless-ngx 3.4.2 -> 3.5.1 (app + scan-inbox-validator)
 
 Runs documents migrations 0028-0030 (treenode cache columns dropped, flat tag
-tree, 0 notes/workflow triggers). Sets PAPERLESS_ALLOWED_HOSTS: 3.5.0 narrows
+tree, 0 notes/workflow triggers). Sets PAPERLESS_ALLOWED_HOSTS: 3.5.1 narrows
 ALLOWED_HOSTS to the PAPERLESS_URL host when the var is unset, which would 400
 openclaw/arag-web calling the Service name. Plan: paperless-ngx-fleet-3.5.0.
 
@@ -342,6 +375,9 @@ git show --stat HEAD       # only the 2 (or 3) files above
 git push
 ```
 No manual `flux reconcile` -- the webhook drives it (SOP application-update).
+After the push, confirm Renovate PR #554 is closed or shows no diff
+(`gh pr view 554 --json state,files`); if it is still open with a diff, close it
+with a comment pointing at this commit -- never merge it.
 Note the commit SHA for §5.
 
 **3.4 Watch the roll** (Recreate: old pod terminates, new pod pulls ~1 GB, init
@@ -362,7 +398,7 @@ kubectl get pod -n office -l app.kubernetes.io/name=paperless-ngx -o jsonpath='{
 kubectl get pod -n office -l app.kubernetes.io/name=scan-inbox-validator -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'
 kubectl get pod -n office -l app.kubernetes.io/name=paperless-ngx -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{"\n"}'
 ```
-PASS: both imageIDs end in `8c1e2c4e0abb50576c7a09f062ed581e2d955e298a302e1e196a35338639005e`
+PASS: both imageIDs end in `8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9`
 (today they end in `d704e84f...`, so this fails if the roll did not happen);
 restartCount `0`.
 
@@ -386,9 +422,9 @@ that came up on the old schema fails here.
 CONTENTS ASSERTION: the library and its tag links survived 0028 -- measured by
 the same counts as §2.3, with the tag-link count bound to the BASELINE's max
 document id (so documents ingested after the upgrade cannot mask a loss),
-compared line-by-line to `pre-3.5.0-baseline.txt`:
+compared line-by-line to `pre-3.5.1-baseline.txt`:
 ```bash
-B=~/backups/paperless-db/pre-3.5.0-baseline.txt; P=~/backups/paperless-db/post-3.5.0.txt
+B=~/backups/paperless-db/pre-3.5.1-baseline.txt; P=~/backups/paperless-db/post-3.5.1.txt
 MAXDOC=$(awk '$1=="maxdoc"{print $2}' "$B"); echo "MAXDOC=$MAXDOC"   # must be a number (1476 on 2026-11-18)
 kubectl exec -n office deploy/paperless-db -- sh -c "mariadb -uroot -p\"\$MARIADB_ROOT_PASSWORD\" -N paperless -e '
 SELECT \"tags\", COUNT(*) FROM documents_tag;
@@ -423,7 +459,7 @@ Re-run the §2.4 script. PASS: the three Service-name hosts print `200`, AND
   (old image/generation) or ALLOWED_HOSTS is still `*` -- the check cannot be
   trusted either way; do not pass.
 Code path cited: `_get_allowed_hosts()` + `_parse_paperless_url()` in
-`src/paperless/settings/__init__.py` at v3.5.0 (quoted in 1.3).
+`src/paperless/settings/__init__.py` at v3.5.1 (quoted in 1.3).
 
 **4.5 Real consumers (SOP §6a.1 token canary + arag-web)**
 Re-run §2.5. PASS: openclaw prints a count `>= 1` (a 400/401 prints an error,
@@ -437,7 +473,7 @@ kubectl logs -n office deploy/paperless-ngx -c paperless-ngx --since=30m | grep 
 ```
 PASS: `0`. Wait for at least one mail cycle (10 min) after Ready before reading
 this. `DisallowedHost` / `Unknown column` are added here because they are the two
-3.5.0-specific failure strings (1.3 / 1.2).
+3.5.1-specific failure strings (1.3 / 1.2).
 
 **4.7 End-to-end scan pipeline on the new image (validator + consume + OCR)**
 
@@ -460,7 +496,7 @@ kubectl exec -n office deploy/paperless-db -- sh -c 'mariadb -uroot -p"$MARIADB_
 PASS: validator logs `moved -> consume: plan-verify-350.pdf` (a `FAILED (...)
 -> _failed/` line means the new image's pikepdf rejected it); DB prints `1 1` --
 one document whose OCR'd content contains the text (OCR_MODE=force rasterises and
-re-OCRs, so this proves tesseract + ocrmypdf work on 3.5.0, not just that a row
+re-OCRs, so this proves tesseract + ocrmypdf work on 3.5.1, not just that a row
 exists). `0 NULL` after 3 min = consume broken. Clean-up (to trash, restorable):
 ```bash
 kubectl exec -n office deploy/paperless-ngx -c paperless-ngx -- sh -c 'cd /usr/src/paperless/src && python3 manage.py shell -c "from documents.models import Document; print(Document.objects.filter(title__startswith=\"plan-verify-350\").delete())"'
@@ -490,10 +526,10 @@ PASS: `2 ['1', '1']` and `OOM-firing 0`.
 - 0028 applied and the app must go back: **R1** (keeps everything ingested since
   the upgrade). If R1 errors at any step: **R2**.
 
-**R1 -- reverse migrations with the 3.5.0 code, then revert the image (~15 min)**
-The 3.5.0 image is the only one that knows how to un-apply 0028-0030.
+**R1 -- reverse migrations with the 3.5.1 code, then revert the image (~15 min)**
+The 3.5.1 image is the only one that knows how to un-apply 0028-0030.
 ```bash
-# 1. while 3.5.0 is still running:
+# 1. while 3.5.1 is still running:
 kubectl exec -n office deploy/paperless-ngx -c paperless-ngx -- sh -c 'cd /usr/src/paperless/src && python3 manage.py migrate documents 0027_documentbarcode'
 #    expect "Unapplying documents.0030_note_format... OK", 0029 OK, 0028 OK
 # 2. confirm schema is back to the 3.4.2 shape (tn columns 14, head 0027):
@@ -505,17 +541,17 @@ git revert --no-edit <sha-from-3.3> && git log -1 --format=%s && git push
 kubectl exec -n office deploy/paperless-ngx -c paperless-ngx -- sh -c 'cd /usr/src/paperless/src && python3 manage.py shell -c "from documents.models import Tag; Tag.update_tree(); print(Tag.objects.filter(tn_level=1).count(), Tag.objects.count())"'
 #    expect "51 51" (measured on 3.4.2 today: 51 51)
 ```
-Between step 1 and the 3.4.2 pod coming up (~3 min) the 3.5.0 code runs against
+Between step 1 and the 3.4.2 pod coming up (~3 min) the 3.5.1 code runs against
 the 0027 schema: creating a NEW tag would fail (the re-added NOT NULL columns
 have no DB default). Do not edit tags in that gap; ingestion of documents is
 unaffected.
 
 **R2 -- restore the in-window dump (~25 min; loses DB rows written after §3.1)**
 ```bash
-DUMP=$(cat ~/backups/paperless-db/LATEST-pre-3.5.0); ls -l "$DUMP"
+DUMP=$(cat ~/backups/paperless-db/LATEST-pre-3.5.1); ls -l "$DUMP"
 # 1. record what will be lost (documents ingested after the dump; their ORIGINAL
 #    files stay on the CIFS media share and can be re-consumed afterwards):
-MAXDOC=$(awk '$1=="maxdoc"{print $2}' ~/backups/paperless-db/pre-3.5.0-baseline.txt)
+MAXDOC=$(awk '$1=="maxdoc"{print $2}' ~/backups/paperless-db/pre-3.5.1-baseline.txt)
 kubectl exec -n office deploy/paperless-db -- sh -c "mariadb -uroot -p\"\$MARIADB_ROOT_PASSWORD\" -N paperless -e 'SELECT id, original_filename FROM documents_document WHERE id > $MAXDOC'" 2>/dev/null | tee ~/backups/paperless-db/post-dump-docs.txt
 # 2. stop the app writing (Flux would scale it back, so suspend first):
 flux suspend kustomization paperless-ngx -n office
@@ -525,7 +561,7 @@ kubectl scale deploy paperless-ngx scan-inbox-validator -n office --replicas=0
 kubectl exec -i -n office deploy/paperless-db -- sh -c 'mariadb --default-character-set=utf8mb4 -uroot -p"$MARIADB_ROOT_PASSWORD"' < "$DUMP"
 # 4. verify against the baseline BEFORE starting the app: re-run §2.3 -> head
 #    0027_documentbarcode, tncols 14, and every other line identical to
-#    pre-3.5.0-baseline.txt (diff must be silent).
+#    pre-3.5.1-baseline.txt (diff must be silent).
 # 5. revert the manifest and resume Flux (resume re-applies replicas: 1):
 git revert --no-edit <sha-from-3.3> && git log -1 --format=%s && git push
 flux resume kustomization paperless-ngx -n office
@@ -553,7 +589,7 @@ both canaries green; §4.6 `0`. After R2, re-consume the files listed in
 - **Not restarted:** paperless-db, paperless-redis, openclaw, arag-web. The DB
   takes only the app's own DDL (13 DROP COLUMN on a 51-row table, 1 ADD COLUMN on
   an empty table: sub-second).
-- **conflicts_with:** `redis-fleet-8.10.3` rolls paperless-redis and checks this
+- **conflicts_with:** `redis-fleet-8.12.0` rolls paperless-redis and checks this
   app; `flux-oci-chart-sources` stage 3 edits the same helmrelease.yaml (merge
   conflict / mixed roll); `kube-prometheus-stack-93.3.0` would pull the
   instrument §4.8 reads; the three office `backup-restore` plans are the

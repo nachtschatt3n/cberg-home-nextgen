@@ -14,7 +14,9 @@ update_type: major                     # pgvector 0.8 -> 1.0 (Renovate `feat!`).
 risk: medium                           # three data-bearing servers restart (one is shared by 7 databases incl. the sweep's own sweep_history); on-disk formats are
                                        # identical both ways (section 1.3), so revert is complete. Not low: a .so that fails to preload keeps the shared server down until reverted.
 est_duration_min: 50                   # IN-WINDOW: pre-checks + 3 logical dumps 12 | stage 1 postgresql 8 | stage 2 five Jobs 6 | stage 3 affine-pg 6 | stage 4 sure-pg 6 |
-                                       # verification 7 | close-out 5. The three restore proofs (2.0) are a PRE-WINDOW prerequisite (read the backup target only), not counted.
+                                       # verification 7 | close-out 5. The three restore proofs (2.0, ~25 min serial: actual volume data 0.76 / 0.65 / 0.89 GB,
+                                       # measured 2026-12-12) do NOT fit 50+25 into the 70 schedulable min of nightly/sat. They are a PRE-WINDOW PREREQUISITE
+                                       # with an on-disk pass record that the window agent checks at 2.0b (three RESTORE PROVEN lines run < 24h ago); no record = DEFER.
 needs_reboot: false
 touches:
   namespaces: [databases, office]
@@ -45,7 +47,7 @@ touches:
     - deployment/ai/oc8-*                              # oc8 backend/workers (database oc8)
     - deployment/databases/nocodb
     - deployment/monitoring/grafana                    # sweep_history datasource (sweep_reader)
-    - cronjob/databases/sweep-heartbeat                # every 6h at :17 UTC; writes sweep_history
+    - cronjob/databases/sweep-heartbeat                # `17 */6 * * *` timeZone Europe/Berlin (00:17/06:17/12:17/18:17 local); writes sweep_history
     - deployment/office/affine*, deployment/office/sure-web, deployment/office/sure-worker
   shared:
     - postgresql                       # the shared databases/postgresql server: 7 application databases, including sweep_history (the window's own ledger)
@@ -53,22 +55,41 @@ touches:
     - monitoring                       # section 4 reads Prometheus (the window's instrument)
 depends_on: []
 conflicts_with:
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): nocodb-2026.10.1, coredns-1.50.5
   # The window's instrument:
-  - kube-prometheus-stack-94.5.0       # draft, exclusive: restarts Prometheus, which every CONTROL in section 4 reads
-  # Same shared postgresql server / same dump tooling:
-  - nocodb-2026.10.1                   # draft: one-way knex migrations INTO database nocodb on this server; its restore proof also boots "the same pgvector image as live"
-  - postgres-fleet-19.0                # draft: edits cronjob/databases/db-dump-postgresql, -affine-pg, -sure-pg - this plan's dump floor
-  # One database event per namespace per window (attribution) + office DB plans:
-  - postgres-fleet-18.7-bookworm       # draft: restarts mealie-pg in office
-  - mealie-3.32.0                      # draft: dump/restore + migration of mealie-pg in office
+  - kube-prometheus-stack-94.7.1       # draft, exclusive (already names this plan): replaces kube-state-metrics, the source of the kube_pod_status_ready /
+                                       # kube_job_status_succeeded CONTROLs in section 4. (Replaces the superseded kube-prometheus-stack-94.5.0.)
+  # Same shared postgresql server:
+  # One database event per namespace per window (attribution) + office plans that restart this plan's gate subjects:
+  - redis-fleet-8.12.2                 # draft (already names this plan): restarts office/affine-redis + office/sure-redis and forces a sure-worker restart,
+                                       # which trips the 4.3 "AFFiNE pods restart count unchanged" and 4.4 "sure-web / sure-worker no new restarts" gates
+  - mealie-3.32.0                      # draft, window null (re-planned in place to v3.33.0 on 2026-12-14; names this plan, reciprocal):
+                                       # dump/restore + Alembic migration of mealie-pg in office
+  - nextcloud-notify-push-35.0.4       # draft (names this plan: office namespace): occ migrations + Mail gate in office, one office DB event per window
+  # Other plans whose gates read this plan's servers / namespace (both name this plan):
+  - grafana-14.9.0                     # draft: its datasource-health gate reads the pellets / sweep datasources on the shared postgresql
+  - pgadmin-9.20.0                     # draft: its 4.5 connection smoke opens postgresql.databases, which stage 1 restarts
+  # Same `databases` namespace (6.1 "no other plan touches databases after stage 1 starts"; neither names this plan yet):
+  - superset-0.23.1                    # draft: chart bump in databases (superset-init-db Job also carries app.kubernetes.io/component=init there)
+  - memgraph-3.15.0                    # draft: image bump in databases
   # Platform serialisation:
   - longhorn-1.13.0                    # exclusive: engine upgrade under all three volumes; the restore proofs need a quiet backup target
   - talos-linux-1.14.6                 # exclusive: node roll; all three servers run on k8s-nuc14-01
-  - helm-drift-detection               # awaiting-go sat-attended:2026-12-12: switches drift detection on every HelmRelease incl. affine-pg / sure-pg
-  - flux-oci-chart-sources             # vetted sun-attended:2026-12-13: re-sources app-template charts (affine-pg / sure-pg use bjw-s app-template)
-  # plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned
+  - helm-drift-detection               # vetted sat-attended:2026-12-19: switches drift detection on every HelmRelease incl. affine-pg / sure-pg
+  - flux-oci-chart-sources             # vetted sun-attended:2026-12-20: re-sources app-template charts (affine-pg / sure-pg use bjw-s app-template)
+  - flux-fleet-0.65.0                  # draft: moves the Flux distribution; stage 2 depends on Flux pruning the 5 old Jobs and creating the
+                                       # renamed ones, and stages 1-4 roll back via git revert -> Flux. Same night = a failed prune is unattributable.
+  # Clients of the shared postgresql (added 2026-12-12, review):
+  - float-tag-pinning                  # status blocked (Batch O, ai/oc8 init images, not yet planned); does NOT name this plan. Kept one-way:
+                                       # once re-planned it rolls ai/oc8 backend/workers, clients of the shared postgresql that stage 1
+                                       # restarts, so same-night oc8 health gates would be unattributable
+                                       # tooling) reconnects after stage 1 by Service DNS; nocodb-2026.10.1 and float-tag-pinning declare it for
+                                       # the same reason
+  # Dropped 2026-12-12 (reviewer): postgres-fleet-19.0 (status executed - db-dump clients already on 19.0) and
+  # postgres-fleet-18.7-bookworm (status superseded). plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned.
 exclusive: false
-security_ref: null                     # not security-driven. The AR-accepted register rows for the 0.8.7-pg16 tag stay in the DB; see section 6.4 for the AR-104 lapse.
+security_ref: null                     # not security-driven, and it does NOT clear the open AR-104 image-scan finding F-50232c7f: checked 2026-12-12 against
+                                       # the target digest and against the trixie variant - neither 1.0.0 variant resolves it. Detail stays in the DB; section 6.4.
 capability_change: false               # same PostgreSQL build, same extension catalog version (NO ALTER EXTENSION in this plan), no feature/route/permission/exposure change.
                                        # pgvector 1.0 flips two query defaults (HNSW iterative scan on; IVFFlat probes sqrt(lists)); measured 2026-12-09 they reach no
                                        # user-visible path here: 0 IVFFlat indexes anywhere, HNSW only on AFFiNE's 5 embedding tables holding 2 rows (section 1.4).
@@ -76,24 +97,46 @@ rollback_class: git-revert             # on-disk formats proven identical 0.8.7 
                                        # and the extension catalogs are NOT upgraded, so reverting the image is complete. Dumps + Longhorn backups are the floor for a data fault.
 backup_gate: "Before stage 1 (section 2.6): pg_dump -Fc of EVERY non-template database on each of the three servers, streamed from the LIVE pod to
   ~/backups/pgvector-fleet-1.0.0/<server>/<db>.dump on the Mac; each archive non-empty and `pg_restore -l` (run in the pod against the
-  copied-back file) lists >= 1 TABLE DATA entry for every database that has user tables. PLUS a Completed Longhorn Backup CR < 24h old for each
+  copied-back file, EVERY dump file) lists >= 1 TABLE DATA entry for every database that has user tables (only `postgres` has none and
+  prints 0, measured 2026-12-14). PLUS a Completed Longhorn Backup CR < 24h old for each
   of postgresql-data-5g, pvc-27866fc8-77df-4fe6-8397-e69f3fa0fa7d (affine-pg) and pvc-bd4b4e52-0a71-4690-aade-ad99b1cddfe6 (sure-pg), read
   from the Backup CR itself (volume.status.lastBackupAt can lag a cycle). Any miss = NO-GO."
-restore_proof: "Section 2.0 (pre-window, reads the backup target only): runbooks/backup-restore-proof.py restores the newest Completed Longhorn
+restore_proof: "Section 2.0 (PRE-WINDOW prerequisite, < 24h before the window; pass record checked in-window at 2.0b; reads the backup target only): runbooks/backup-restore-proof.py restores the newest Completed Longhorn
   backup of each of the three volumes into a SCRATCH volume and boots it with the TARGET image pgvector/pgvector:1.0.0-pg16-bookworm@sha256:074426f8...
-  - which also proves the 1.0.0 vector.so preloads (shared_preload_libraries=vector) on a copy of the real PGDATA before the live server sees it.
+  - for postgresql-data-5g ONLY this also proves the 1.0.0 vector.so preloads (shared_preload_libraries=vector there) on a copy of the real
+  PGDATA before the live server sees it. affine-pg and sure-pg have an EMPTY shared_preload_libraries (measured 2026-12-14), so their proofs
+  never load vector.so; for those two the library check is the live vector queries of gates 4.3 / 4.4.
   Smoke tables: sweep_history.sweep_findings (postgresql), sync_active_users_minutely (affine), rule_runs (sure). RESTORE PROVEN x3 or NO-GO."
-finding_refs: [F-ed3b8466, F-002a65ce, F-14bb1e58]
+finding_refs: [F-2ce7475a, F-abc2af59, F-2d3724bc, F-f3e4efda, F-2ef6f82a, F-1bd02697, F-b66ca10b, F-49b0613f, F-ed3b8466, F-002a65ce, F-14bb1e58, F-5b846265, F-4a15827f]
+                                       # Added 2026-12-12 (review), both re-read with `finding show`, both status `new`, unresolved:
+                                       # F-5b846265 - "pgvector 1.0.0 (PR #707 ...) has no window plan" (version, first_seen 2026-12-09 11:45Z);
+                                       #   this plan IS that remedy. Its metadata.consumers lists exactly the 8 members above (the title's "9" is
+                                       #   an overcount). Deliberate deviation from its action text: it suggests `ALTER EXTENSION vector UPDATE`;
+                                       #   this plan leaves the catalogs alone to stay git-revertable (section 1.5 / 6.4).
+                                       # F-4a15827f - "nightly 2026-10-17 Step 0 batch auto-reverted: PR #362 ... immutable Job
+                                       #   ninth-banner-feedback-db-init-v1 with no rename" (plan, first_seen 2026-10-17); same immutable-Job revert
+                                       #   family as F-002a65ce / F-14bb1e58; its action names the now-retired plan
+                                       #   ninth-banner-feedback-db-init-v1-0.8.7, and this plan delivers the Job-rename path it prescribes (3.2).
+                                       # Re-queried 2026-12-12 (sweep_findings by id): the 8 open `version` findings for exactly this upgrade, one per member
+                                       # (first_seen 2026-12-09 11:42Z, status unchanged): F-2ce7475a postgresql, F-abc2af59 affine-pg, F-2d3724bc sure-pg,
+                                       # F-f3e4efda sweep-history-init-v9b, F-2ef6f82a oc8-db-init-v1b, F-1bd02697 ninth-banner-feedback-db-init-v1b,
+                                       # F-b66ca10b ninth-banner-5-feedback-db-init-v1a, F-49b0613f ninth-banner-preview-feedback-db-init-v1a. Their titles name
+                                       # the bare `1.0.0-pg16` (trixie) tag; this plan delivers the same pgvector version on -bookworm (section 1.2).
                                        # Queried 2026-12-09 (`finding list --grep pgvector --all`, `--grep ninth-banner`, `finding show`):
                                        # F-ed3b8466 - the ninth-banner-feedback-db-init plan the 23ebada2 hold points at is gone from the tree; this plan is its owner now.
                                        # F-002a65ce / F-14bb1e58 - the immutable-Job revert-loop findings for the ninth-banner-feedback-db pgvector bump; this plan
                                        #   delivers that bump by the Job-rename path they prescribe.
                                        # NOT claimed (context): F-2f4cd8e2 (deny-rule paths miss oc8-db/sweep-history Jobs), F-63bfde8b / F-793d72d5 (auto-update
-                                       #   tooling) - their remedies are policy/tooling changes, not this upgrade. No security F-id applies (brief + `--grep pgvector`).
-review: null
-status: draft
-window: null                           # Eligible for nightly under SD-11 after a ready-for-go review (capability false, git-revert, no reboot, no floor token),
-                                       # 50 of 70 schedulable min. sat-attended is the conservative alternative (section 6.1).
+                                       #   tooling) - their remedies are policy/tooling changes, not this upgrade. F-793d72d5 re-read 2026-12-14 (`finding show`:
+                                       #   status new, component auto-update, action "auto-update.py/coverage.py: exclude a PR whose dep is the target of an open
+                                       #   vetted plan, and/or flag a PR touching a kind:Job image as a structural change"): stays OPEN after this plan; F-50232c7f (AR-104 image scan) - this upgrade
+                                       #   does not clear it (security_ref comment, section 6.4).
+review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
+status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+window: "sat-attended:2027-01-30"   # 2026-12-14 final scheduler: attended, operator GO required at the window (risk medium: attended although class AUTO-NIGHT/pre-approved; slotted explicitly so it is not auto-placed into nightly); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+                                       # "risk medium (needs low)" and the unattended nightly dispatcher applies only LOW-risk plans. Either
+                                       # sat-attended (2.0 proofs run within 24h before the window, 50 min in-window) or sun-attended (2.0 run
+                                       # in-window: 50 + 25 = 75 of 180 min). Section 6.1.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/immutable-job-image-bumps.md
@@ -174,6 +217,12 @@ upgraded (`ALTER EXTENSION` is deliberately out of scope; 1.5).
    (#238, #316, #340, #362; findings F-002a65ce, F-14bb1e58, F-793d72d5) and
    needed the `2807a8a45` rename after the #463 digest re-pin. Delivery is the
    `vN` rename convention of `docs/sops/immutable-job-image-bumps.md`.
+   F-002a65ce / F-14bb1e58 are claimed and closed by this plan (3.5).
+   F-793d72d5 is cited only as history and **stays open**: it is the
+   tooling-side record of #238 (component `auto-update`), and its action is an
+   `auto-update.py` / `coverage.py` change (exclude a PR whose dep is an open
+   plan's target, route kind:Job image bumps to the PLAN lane), which this
+   upgrade does not deliver.
 3. `plan-generate` refused the template path (six manifests pin the tag
    under `databases`).
 
@@ -233,9 +282,14 @@ Source tarballs of v0.8.7 and v1.0.0 compared 2026-12-09:
   pages and column values written by either version are read by the other.
 - Every C symbol referenced by the installed catalogs (104 in database
   `postgres` at catalog 0.8.1, 104 in `oc8` at 0.8.6) is declared
-  `PG_FUNCTION_INFO_V1` in 1.0.0 (106 symbols; the only addition is
-  `sparsevec_vector_dims`). Negative control: an injected fake symbol was
-  reported missing by the same comparison. So the 1.0.0 `.so` serves the old
+  `PG_FUNCTION_INFO_V1` in 1.0.0. v0.8.7 and v1.0.0 both declare exactly
+  105 `PG_FUNCTION_INFO_V1` symbols and the two sets are identical
+  (re-measured 2026-12-12 from the tag tarballs: `sort -u` of both lists,
+  `diff` empty). `sparsevec_vector_dims` already exists in 0.8.7
+  (`src/sparsevec.c:1064`); 1.0.0 adds only the SQL-level wrapper
+  `CREATE FUNCTION vector_dims(sparsevec)` (`sql/vector--0.8.7--1.0.0.sql`),
+  which binds to that pre-existing symbol. Negative control: an injected
+  fake symbol was reported missing by the same comparison. So the 1.0.0 `.so` serves the old
   catalogs without `ALTER EXTENSION`, exactly as the 0.8.7 `.so` has served
   0.8.1/0.8.6 catalogs for months.
 
@@ -268,46 +322,116 @@ how index pages are prefetched.
 
 Run from the repo root on the Mac (zsh). Any FAIL = NO-GO.
 
-**2.0 PRE-WINDOW (same day or the day before): restore proofs with the TARGET image.**
-Reads the Longhorn backup target only; scratch objects only. Run one at a time
-(the tool refuses to start over another run's leftovers).
+**2.0 PRE-WINDOW PREREQUISITE (within 24 h before the window start): restore proofs with the TARGET image.**
+Not in `est_duration_min`: ~25 min serial (volume data 0.76 / 0.65 / 0.89 GB,
+measured 2026-12-12; ~9 min per restore on comparable volumes) would push the
+plan to ~75 min, past the 70 schedulable min of nightly / sat-attended.
+**Owner:** whoever stamps `window:` on this plan (the scheduling session /
+operator) runs this block in the ops console within 24 h before a
+**sat-attended** start (09:00 Berlin), outside the Longhorn
+`daily-backup-all-volumes` run (RecurringJob `0 23 * * *` UTC writes the same
+backup target; measured 23:00–23:11Z on 2026-12-10/11, the whole job can run
+~30 min): i.e. Friday after ~00:45 CET or Saturday morning before 09:00, once
+the night's Backup CRs for the three volumes show `Completed` with today's
+`backupCreatedAt` (the 2.6 Longhorn loop). Each proof writes a pass record under
+`~/backups/pgvector-fleet-1.0.0/`, which the window agent checks at **2.0b**;
+it never runs the proofs itself in a sat slot. (Not nightly: this plan is
+risk medium and the unattended nightly dispatcher applies only LOW-risk plans; 6.1.)
+
+**Scope of what the proof proves.** On `postgresql-data-5g` the restored
+PGDATA has `shared_preload_libraries = vector`, so its boot loads the 1.0.0
+`vector.so`. On `affine-pg` and `sure-pg` `SHOW shared_preload_libraries` is
+EMPTY (measured 2026-12-14), so their proofs prove the data restores and
+boots under the target image but **never load `vector.so`**; for those two
+servers the library check is the live vector queries of gates 4.3
+(`ai_workspace_embeddings` distance/dims read, `pg_available_extensions`)
+and 4.4 (`'[1,2,3]'::vector <-> '[1,2,4]'::vector` → `1`). Reads the Longhorn
+backup target only; scratch objects only. Run one at a time (the tool refuses
+to start over another run's leftovers).
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
 export PATH="$PWD/.venv/bin:$HOME/.local/share/mise/shims:$PATH"
 IMG='pgvector/pgvector:1.0.0-pg16-bookworm@sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281'
-python3 runbooks/backup-restore-proof.py --volume postgresql-data-5g --image "$IMG" \
-  --superuser postgres --smoke-table sweep_history.sweep_findings
+R=~/backups/pgvector-fleet-1.0.0; mkdir -p $R
+stamp(){ echo "PROOF-RUN-AT: $(date -u +%Y-%m-%dT%H:%M:%SZ) IMAGE: $IMG"; }
+{ stamp; python3 runbooks/backup-restore-proof.py --volume postgresql-data-5g --image "$IMG" \
+  --superuser postgres --smoke-table sweep_history.sweep_findings 2>&1; } | tee $R/restore-proof-postgresql.log
 AU=$(kubectl get secret affine-secret -n office -o jsonpath='{.data.DB_USERNAME}' | base64 -d)
 AD=$(kubectl get secret affine-secret -n office -o jsonpath='{.data.DB_DATABASE}' | base64 -d)
-python3 runbooks/backup-restore-proof.py --volume pvc-27866fc8-77df-4fe6-8397-e69f3fa0fa7d --namespace office \
-  --image "$IMG" --superuser "$AU" --smoke-table "$AD.sync_active_users_minutely"
+{ stamp; python3 runbooks/backup-restore-proof.py --volume pvc-27866fc8-77df-4fe6-8397-e69f3fa0fa7d --namespace office \
+  --image "$IMG" --superuser "$AU" --smoke-table "$AD.sync_active_users_minutely" 2>&1; } | tee $R/restore-proof-affine-pg.log
 SU=$(kubectl get secret sure-secret -n office -o jsonpath='{.data.DB_USERNAME}' | base64 -d)
 SD=$(kubectl get secret sure-secret -n office -o jsonpath='{.data.DB_DATABASE}' | base64 -d)
-python3 runbooks/backup-restore-proof.py --volume pvc-bd4b4e52-0a71-4690-aade-ad99b1cddfe6 --namespace office \
-  --image "$IMG" --superuser "$SU" --smoke-table "$SD.rule_runs"
+{ stamp; python3 runbooks/backup-restore-proof.py --volume pvc-bd4b4e52-0a71-4690-aade-ad99b1cddfe6 --namespace office \
+  --image "$IMG" --superuser "$SU" --smoke-table "$SD.rule_runs" 2>&1; } | tee $R/restore-proof-sure-pg.log
 ```
 
 PASS = three `RESTORE PROVEN:` lines with a non-zero row count. What a
 failure prints: `RESTORE PROOF FAILED: postgres never became ready. tail: ...`
-— and with this image that tail is the *exact* thing this proof exists to
-catch before the live server sees it (`could not load library
+— and for the shared server's proof that tail is the *exact* thing this
+proof exists to catch before the live server sees it (`could not load library
 ".../vector.so"` under `shared_preload_libraries=vector`, which initdb wrote
 into the shared server's `postgresql.conf`; `SHOW shared_preload_libraries`
-= `vector`, measured). `INCONCLUSIVE` (exit 2) is not a PASS — re-run with
+= `vector`, measured; affine-pg / sure-pg: empty, see scope above). `INCONCLUSIVE` (exit 2) is not a PASS — re-run with
 the right `--superuser`.
 
+**2.0b IN-WINDOW: the pass record exists, is fresh, and is for the target digest.**
+
+```bash
+python3 - ~/backups/pgvector-fleet-1.0.0 <<'EOF'
+import sys, pathlib, re, datetime as dt
+d = pathlib.Path(sys.argv[1]).expanduser()
+DIG = "sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281"
+now = dt.datetime.now(dt.timezone.utc); ok = 0
+for s in ("postgresql", "affine-pg", "sure-pg"):
+    f = d / f"restore-proof-{s}.log"
+    t = f.read_text() if f.exists() else ""
+    m = re.search(r"^PROOF-RUN-AT: (\S+) IMAGE: (\S+)$", t, re.M)
+    p = re.search(r"^RESTORE PROVEN: .*=(\d+) rows$", t, re.M)
+    age = (now - dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))).total_seconds() / 3600 if m else None
+    good = bool(m and p and m.group(2).endswith(DIG) and age < 24 and int(p.group(1)) > 0)
+    ok += good
+    print(s, "OK" if good else "MISSING-OR-BAD", "age_h=%s" % (round(age, 1) if age is not None else None))
+print("RESTORE-RECORD", "PASS" if ok == 3 else "FAIL")
+EOF
+```
+
+PASS = last line `RESTORE-RECORD PASS`. Anything else = **DEFER the plan**
+(not a failure; nothing has changed yet): record why and leave it for the
+next slot. Dry-tested 2026-12-12 on scratch records: a good set prints
+`PASS`; each of these prints `FAIL` — a record 50 h old, a record whose
+proof line is `RESTORE PROOF FAILED: postgres never became ready ...`, only
+2 of 3 files present, and a `RESTORE PROVEN` record made with the OLD
+`0.8.7-pg16` image (the digest check). In a sun-attended slot (180
+schedulable min) the window agent MAY instead run 2.0 in-window as its first
+step (+25 min) and then re-run 2.0b.
+
 **2.1 Premises:** `.venv/bin/python3 runbooks/plan-premises.py pgvector-fleet-1.0.0 --require-premises` → PASS, no `REFUSED`.
+`databases-kustomizations-ready` can read `False` transiently during a Flux
+reconcile wave (observed at review 2026-12-12: `True False True False True False`,
+then all `True` ~2 min later). If that is the ONLY failing premise, wait 2 min
+and re-run the whole command once; a second FAIL (or any other premise failing)
+= NO-GO. Fail-closed: there is no third try.
 
 **2.2 Target still published, digest unchanged** (upstream re-pushes tags in place):
 
+Registry HEAD, not the Docker Hub tags API (that API returned HTTP 429
+"Rate limit exceeded" on 2026-12-12, and the old one-liner then printed a
+`KeyError` traceback — a false STOP in an unattended window; registry HEAD
+requests are not counted against the pull limit):
+
 ```bash
-curl -s "https://hub.docker.com/v2/repositories/pgvector/pgvector/tags/1.0.0-pg16-bookworm" \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['digest'])"
+TOK=$(curl -s 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:pgvector/pgvector:pull' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -sI -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.oci.image.index.v1+json' \
+  https://registry-1.docker.io/v2/pgvector/pgvector/manifests/1.0.0-pg16-bookworm | grep -i docker-content-digest
 ```
-PASS = `sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281`.
-A different digest = upstream rebuilt the tag; STOP and re-plan (the
-PG_VERSION may have moved).
+PASS = `docker-content-digest: sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281`
+(measured 2026-12-12, `HTTP/2 200`). A different digest = upstream rebuilt
+the tag; STOP and re-plan (the PG_VERSION may have moved). **No line at all**
+= the HEAD did not return 200 (measured: a non-existent tag -> `HTTP/2 404`
+with no digest header; a bad token -> no digest header, grep exit 1): retry
+once after 2 min, then STOP — an unproven digest is never a PASS.
 
 **2.3 PR #707 still unmerged:** `gh pr view 707 --json state -q .state` → `OPEN` (or `CLOSED`). `MERGED` = STOP.
 
@@ -318,7 +442,9 @@ PG_VERSION may have moved).
 **2.5 Nothing else is writing sweep_history right now:** no sweep run active
 (`pgrep -fl sweep-run.py` prints nothing) and the `sweep-heartbeat` CronJob is
 not due within 20 min (`kubectl get cronjob sweep-heartbeat -n databases`,
-schedule `17 */6 * * *` UTC). The window agent itself must hold its own
+schedule `17 */6 * * *` with `timeZone: Europe/Berlin` — 00:17, 06:17,
+12:17, 18:17 local, measured 2026-12-12; no overlap with nightly 03:30 or
+sat/sun 09:00 Berlin). The window agent itself must hold its own
 ledger writes until gate 4.1 passes (6.2).
 
 **2.6 backup_gate — logical dumps + Longhorn backup age.**
@@ -336,8 +462,8 @@ kubectl exec -n office deploy/affine-pg -- sh -c 'pg_dump -U "$POSTGRES_USER" -F
 kubectl exec -n office deploy/sure-pg   -- sh -c 'pg_dump -U "$POSTGRES_USER" -Fc -d "$POSTGRES_DB"' > $B/sure-pg/app.dump
 ls -l $B/*/
 # archive readable: copy one back and list it IN the pod (same pg_restore major as the dump)
-for f in $B/postgresql/sweep_history.dump $B/postgresql/oc8.dump; do
-  kubectl exec -i -n databases deploy/postgresql -- sh -c 'cat > /tmp/chk.dump && pg_restore -l /tmp/chk.dump | grep -c "TABLE DATA"; rm -f /tmp/chk.dump' < "$f"
+for f in $B/postgresql/*.dump; do
+  echo "$(basename "$f" .dump) $(kubectl exec -i -n databases deploy/postgresql -- sh -c 'cat > /tmp/chk.dump && pg_restore -l /tmp/chk.dump | grep -c "TABLE DATA"; rm -f /tmp/chk.dump' < "$f")"
 done
 kubectl exec -i -n office deploy/affine-pg -- sh -c 'cat > /tmp/chk.dump && pg_restore -l /tmp/chk.dump | grep -c "TABLE DATA"; rm -f /tmp/chk.dump' < $B/affine-pg/app.dump
 kubectl exec -i -n office deploy/sure-pg   -- sh -c 'cat > /tmp/chk.dump && pg_restore -l /tmp/chk.dump | grep -c "TABLE DATA"; rm -f /tmp/chk.dump' < $B/sure-pg/app.dump
@@ -350,9 +476,16 @@ done
 
 PASS = 8 non-zero dump files on the shared server (one per non-template
 database, measured 2026-12-09: postgres, nocodb, oc8, pellets, sweep_history,
-3x ninth_banner_*), 2 office dumps; every `pg_restore -l | grep -c "TABLE DATA"`
->= 1 (measured scale: sweep_history has dozens of tables, affine/sure
-hundreds of thousands of rows in their largest table); each volume's newest
+3x ninth_banner_*), 2 office dumps; the shared-server loop prints 8 lines
+`<db> <n>` and every `n` >= 1 EXCEPT `postgres 0`, the only database without
+user tables (measured 2026-12-14, `count(*) from pg_stat_user_tables` per
+database: ninth_banner_5_feedback 6, ninth_banner_feedback 7,
+ninth_banner_preview_feedback 7, nocodb 205, oc8 71, pellets 10,
+sweep_history 11, postgres 0); the affine/sure lines each >= 1. Dry-tested
+2026-12-14 on scratch dumps with the identical loop: `pellets 10`,
+`postgres 0`, and a 0-byte file printed `pg_restore: error: input file is too
+short (read 0, expected 5)` + `0` (the truncated-archive FAIL). Fewer than 8
+lines = a dump is missing = FAIL. Each volume's newest
 Backup CR `Completed` and `backupCreatedAt` < 24h old (nightly 23:00Z job;
 2026-12-08 23:26–23:29Z on the day of planning). What a failure prints:
 `0` from `grep -c` (an empty/truncated archive), `error: ... connection to
@@ -368,11 +501,18 @@ kubectl exec -n databases deploy/postgresql -- psql -U postgres -d oc8 -tAc \
 kubectl exec -n office deploy/affine-pg -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from sync_active_users_minutely"'
 kubectl exec -n office deploy/affine-pg -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*)||chr(32)||max(vector_dims(embedding))||chr(32)||min(embedding <-> embedding) from ai_workspace_embeddings"'
 kubectl exec -n office deploy/sure-pg -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from rule_runs"'
+# office app-pod restart baseline for the 4.3 / 4.4 "no new restarts" checks (quote the custom-columns: zsh globs `[0]` unquoted
+# and prints "no matches found")
+kubectl get pods -n office -o 'custom-columns=N:.metadata.name,R:.status.containerStatuses[0].restartCount' | grep -iE 'affine|sure'
 ```
 
 2026-12-09 values for orientation: sweep_findings 10272 (grows), oc8
 `0.8.7 0.8.6`, sync_active_users_minutely 391634 (grows), ai_workspace_embeddings
-`2 1024 0`, rule_runs 49700 (grows).
+`2 1024 0`, rule_runs 49700 (grows). Restart baseline measured 2026-12-14:
+`affine-...`, `sure-web-...`, `sure-worker-...` all `0` (the grep also lists
+`affine-pg`, `affine-redis`, `sure-pg`, `sure-redis` and any `db-dump-*`
+pods; the app rows are what 4.3 / 4.4 compare by NAME and count — a pod
+whose name changed was recreated, which is also a change to explain).
 
 ## 3. Steps
 
@@ -502,50 +642,131 @@ same dry-tested diff results). Commit (`fix(sure): sure-pg pgvector 1.0.0-pg16-b
 - `grep -rl '0.8.7-pg16@sha256:484e83' kubernetes/apps | wc -l` → `0`; `grep -rl '1.0.0-pg16-bookworm@sha256:074426f8' kubernetes/apps | wc -l` → `8`.
 - PR #707: Renovate drops it once no manifest carries `0.8.7-pg16`; if it is
   still open after the next Renovate run, `gh pr close 707 --comment "Delivered as 1.0.0-pg16-bookworm by plan pgvector-fleet-1.0.0; the bare 1.0.0-pg16 tag is trixie (glibc change)."`.
+- Close every claimed finding (only after 4.5 PASSED; DSN up per
+  `runbooks/lib/sweep-pg-dsn.sh`, main shell). Literal ids in the loop, never
+  a zsh scalar; read each command's FULL output, not `tail -1`:
+  ```bash
+  for f in F-2ce7475a F-abc2af59 F-2d3724bc F-f3e4efda F-2ef6f82a F-1bd02697 F-b66ca10b F-49b0613f \
+           F-ed3b8466 F-002a65ce F-14bb1e58 F-5b846265 F-4a15827f; do
+    .venv/bin/python3 runbooks/policy-cli.py finding close $f --commit <stage-4-sha> \
+      --reason "pgvector 1.0.0-pg16-bookworm delivered on all 8 members by plan pgvector-fleet-1.0.0 (Job-rename path for the 5 init Jobs)"
+  done
+  ```
+  Each id prints `closed F-... [...]` (exit 0). `... is already resolved —
+  nothing to do.` (exit 1) is acceptable only for the 8 version rows, which
+  the sweep may have closed first; `not found` or `resolves to ... via a
+  recorded prior id` = re-read that finding (`finding show`) before closing
+  anything else under it.
 - Set `status: executed`, then retire this file in the commit that records
   it (plans/README.md). Do not delete the §2.6 dumps for 7 days.
 
 ## 4. Verification
 
-Prometheus via `kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 & PF=$!; sleep 3`
-(kill with `kill $PF`; re-establish if it dies). Query helper:
-`q(){ curl -s -G http://localhost:19090/api/v1/query --data-urlencode "query=$1" | python3 -c "import sys,json; r=json.load(sys.stdin)['data']['result']; print(len(r)); [print(x['metric'], x['value'][1]) for x in r]"; }`
+Prometheus via a port-forward on a RANDOM local port (a fixed port collides
+with another session's forward), opened and killed in the same shell block
+for each gate read:
+
+```bash
+P=$((20000 + RANDOM % 9999))
+kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus $P:9090 >/dev/null 2>&1 & PF=$!; sleep 3
+q(){ curl -s -G http://localhost:$P/api/v1/query --data-urlencode "query=$1" | python3 -c "import sys,json; r=json.load(sys.stdin)['data']['result']; print(len(r)); [print(x['metric'], x['value'][1]) for x in r]"; }
+# ... the q '<expr>' reads of this gate ...
+kill $PF; wait $PF 2>/dev/null
+```
+Dry-run 2026-12-12 (port 28678): the 3-pod CONTROL below printed `3`; the
+same expression against `namespace="nonexistent-ns"` printed `0`; after
+`kill` a `curl http://localhost:$P/-/ready` failed with exit 7 (forward gone).
+If `q` prints a Python traceback instead of a count, the forward died:
+re-open it, never read that as `0`.
 
 CONTROL: metric kube_pod_status_ready — `kube_pod_status_ready{namespace=~"databases|office",pod=~"(postgresql|affine-pg|sure-pg)-.*",condition="true"}` must return exactly 3 series, all `1`, after each stage settles (measured 2026-12-09: 3 series, all 1). 0 series = scrape lost = FAIL, not pass.
 CONTROL: metric kube_job_status_succeeded — `kube_job_status_succeeded{namespace="databases",job_name=~".*-init-v.*"}` must return exactly the 5 NEW names with value 1 (measured 2026-12-09: the 5 current names, all 1; a non-existent job_name returns 0 series, so an old name still listed or a missing new name is visible).
-CONTROL: alertname KubeJobFailed — must not be pending or firing for any `databases/*-init-*` Job (repo rule `ci-runner-alerts.yaml`, `kube_job_failed{namespace!="ci-runner"} > 0` for 15m).
-CONTROL: alertname SurePostgresDown — must not be firing after stage 4 settles (repo rule `sure-alerts.yaml`, `for: 5m`).
-CONTROL: alertname SweepPipelineDead — must not be firing (repo rule `sweep-pipeline-alerts.yaml`; proves the sweep ledger on the shared server stayed writable for the heartbeat).
+INFORMATIONAL, NOT A GATE: alertname KubeJobFailed (repo rule `ci-runner-alerts.yaml`, `kube_job_failed{job="kube-state-metrics",namespace!="ci-runner"} > 0`, `for: 15m`; loaded, inactive/ok 2026-12-14). It cannot fail inside this window: `count by (namespace,condition)(kube_job_failed)` returned **0 series in the whole cluster** on 2026-12-14, and all 5 init Jobs run `restartPolicy: OnFailure` + `backoffLimit: 6` (measured live), so a failing bootstrap restarts its container in the SAME pod and the Job only gets a `Failed` condition after the backoff ladder runs out — then another 15 min of `for:`. A broken bootstrap and a healthy one read the same here. Record it; the Job gate is 4.2 (`DONE 1` within 5 min + the positive per-pod restart read) and the `kube_job_status_succeeded` CONTROL above.
+CONTROL: alertname SurePostgresDown — must not be firing (`ALERTS{alertname="SurePostgresDown"}` → `0`) when read **at least 5 min after stage 4 settles** (`for: 5m`); the 4.5 soak read, 15 min after stage 4, satisfies that, so the 4.4 read is a first look and the 4.5 read is the gate. Why an absent series means "healthy" here and not "not evaluated" — measured 2026-12-14 through the random-port forward above:
+  (a) the rule is loaded and evaluating: `curl -s http://localhost:$P/api/v1/rules` lists `SurePostgresDown` (file `monitoring-sure-alerts-*.yaml`) with `state: inactive`, `health: ok`, `duration: 300`, expr `sum by (namespace, pod) (kube_pod_status_ready{condition="true",namespace="office",pod=~"sure-pg-.*"}) == 0`. Re-read it in the window (`health` must be `ok`; anything else = the alert cannot fire = FAIL this CONTROL);
+  (b) the expression can match: bad-case replay with the same shape on the series that IS 0 for a healthy pod, `q 'sum by (namespace,pod)(kube_pod_status_ready{condition="false",namespace="office",pod=~"sure-pg-.*"}) == 0'` → `1` (`{'namespace': 'office', 'pod': 'sure-pg-75db4cfd89-smccq'} 0`), while the real expr on `condition="true"` → `0`. So whenever the ready series reads 0 for the sure-pg pod, the rule's expr returns a series and the alert goes pending, then firing after 5 min;
+  (c) the input series exists: `kube_pod_status_ready{condition="true",namespace="office",pod=~"sure-pg-.*"}` → exactly 1 series, value `1` (0 series = KSM scrape lost = FAIL, not pass — same as the 3-pod CONTROL).
+INFORMATIONAL, NOT A GATE: alertname SweepPipelineDead. Its rule (`sweep-pipeline-alerts.yaml`) is `(time() - kube_cronjob_status_last_successful_time{cronjob="sweep-heartbeat"}) > 8*3600 or absent(...)` with `for: 30m`, and the heartbeat runs every 6 h, so a ~50 min window can never move it from healthy to firing — it reads the same on a dead ledger as on a healthy one. The ledger proof is 4.1's positive `policy-cli.py finding list` read plus `sweep_findings` count >= baseline, and the window agent's first ledger write after 4.1 must exit 0 (non-zero = FAIL: do not start stage 2; a connection/permission error from the server = roll back stage 1).
 
 **4.1 After stage 1 (shared server).**
 - Identity: `kubectl get pod -n databases -l app=postgresql -o jsonpath='{.items[*].status.containerStatuses[0].imageID}'` → exactly one value ending `@sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281` (today it prints `...@sha256:484e8380...`; two values = old pod still terminating, wait). `restartCount` 0 after 5 min.
 - CONTENTS ASSERTION: the NEW library is loaded and serves the OLD catalogs — `kubectl exec -n databases deploy/postgresql -- psql -U postgres -d oc8 -tAc "select default_version||' '||installed_version from pg_available_extensions where name='vector'"` → `1.0.0 0.8.6` (baseline `0.8.7 0.8.6`: the first token proves the 1.0.0 control file is in the running image, the second that no catalog upgrade happened), AND `... -d oc8 -tAc "select '[1,2,3]'::vector <-> '[1,2,4]'::vector"` → `1`, AND the same distance query in `-d postgres` (catalog 0.8.1) → `1`. A broken preload prints `could not load library` / `undefined symbol` instead of a number.
 - CONTENTS ASSERTION: data intact — `... -d sweep_history -tAc "select count(*) from sweep_findings"` >= the 2.7 baseline (the table only grows; a lower or `0` value is a FAIL).
 - `SHOW shared_preload_libraries` → `vector` (unchanged config).
-- `runbooks/policy-cli.py finding list --grep pgvector` (DSN up) returns rows — the window's own ledger is reachable again. Only now resume window ledger writes.
+- `runbooks/policy-cli.py finding list --grep pgvector` (DSN up) returns rows — the window's own ledger is reachable again. Only now resume window ledger writes; the first one must exit 0 (write proof, see the INFORMATIONAL note above).
+- Warning events, read NOW (event TTL is 1h; the 4.5 soak comes 45–75+ min after stage 1, so stage-1 events can have expired by then): `kubectl get events -n databases --field-selector type=Warning` → record the full output in the window log. See "Warning-event reads" below for PASS.
 
 **4.2 After stage 2 (Jobs).**
 - `kubectl get job -n databases -o custom-columns='N:.metadata.name,DONE:.status.succeeded,IMG:.spec.template.spec.containers[0].image' | grep -- '-init-v'` → exactly 5 rows, names `ninth-banner-5-feedback-db-init-v1b`, `ninth-banner-feedback-db-init-v1c`, `ninth-banner-preview-feedback-db-init-v1b`, `oc8-db-init-v1c`, `sweep-history-init-v9c`, each `DONE 1` and image `...1.0.0-pg16-bookworm@sha256:074426f8...`. An old name still present = prune did not run (Kustomization failed); a `DONE <none>` after 5 min = bootstrap failing (read `kubectl logs job/<name> -n databases`).
-- CONTENTS ASSERTION: the bootstraps did their job against live data — `kubectl logs job/oc8-db-init-v1c -n databases | tail -1` → `==> Done. vector: 0.8.6` (the script's own final line; still 0.8.6 because `CREATE EXTENSION IF NOT EXISTS` does not upgrade), and `kubectl logs job/sweep-history-init-v9c -n databases | grep -ci error` → `0` with a non-empty log (`kubectl logs ... | wc -l` > 0; an empty log makes the zero meaningless — measured on today's v9b: 73 lines, 0 matches; oc8's last line today reads exactly `==> Done. vector: 0.8.6`).
+- Positive restart check — run IMMEDIATELY after the five rows show `DONE 1` (it replaces `KubeJobFailed`, which cannot fire in-window; section 4 header):
+  ```bash
+  kubectl get pods -n databases \
+    -l 'app.kubernetes.io/component=init,app.kubernetes.io/name in (ninth-banner-5-feedback-db,ninth-banner-feedback-db,ninth-banner-preview-feedback-db,oc8-db,sweep-history)' \
+    -o 'custom-columns=N:.metadata.name,R:.status.containerStatuses[0].restartCount'
+  ```
+  PASS = exactly 5 pod rows, one per NEW Job name (`<job-name>-<suffix>`), each `R` = `0`. A non-zero `R` means an attempt failed even though `DONE` reached 1 later (`restartPolicy: OnFailure` restarts the container in the same pod): read that pod's log (`kubectl logs <pod> -n databases --previous`) before stage 3 and treat a SQL/permission error there as a FAIL. Only the header `N R` (no rows) = the pods were already collected = NOT a pass (same rule as the log read below). Why the name-set selector: `databases/superset-init-db` also carries `app.kubernetes.io/component=init` (measured 2026-12-14), so a bare `component=init` selector can add a sixth row. Shown to be able to fail, 2026-12-14: the selector form returns only the header today (the old pods are gone, so "no rows" is a real outcome), and the identical `custom-columns` form printed non-zero `R` for live pods elsewhere (`-n ai`: `oc8-backend-... 2`). The command MUST be quoted as written: unquoted, zsh globs `[0]` and prints `no matches found` (hit while measuring).
+- Warning events, read NOW (stage-2 Job events expire with the 1h TTL before the soak): `kubectl get events -n databases --field-selector type=Warning` → record the full output. PASS rule under "Warning-event reads" below.
+- CONTENTS ASSERTION — run IMMEDIATELY after the five rows show `DONE 1`, before anything else: completed init-Job pods do not survive long here (measured 2026-12-12: the Jobs of 2026-12-08 still exist, but their pods are gone and `kubectl logs job/sweep-history-init-v9b -n databases` prints `error: ... timeout` / `No resources found`). The bootstraps did their job against live data — `kubectl logs job/oc8-db-init-v1c -n databases | tail -1` → `==> Done. vector: 0.8.6` (the script's own final line; still 0.8.6 because `CREATE EXTENSION IF NOT EXISTS` does not upgrade), and `kubectl logs job/sweep-history-init-v9c -n databases | grep -ci error` → `0` with a non-empty log (`kubectl logs job/sweep-history-init-v9c -n databases | wc -l` > 0; an empty log makes the zero meaningless. Bad-case replay: `printf 'psql:/init.sql:12: ERROR:  permission denied for schema public\n' | grep -ci error` → `1`). The line counts / final line were measured on the v9b / v1b runs on 2026-12-09 (non-empty, 0 `error` matches; oc8 last line exactly `==> Done. vector: 0.8.6`) and cannot be re-measured now that those pods are gone. An unreadable log (pod already collected) is NOT a pass: stop before stage 3 (stages 1–2 stay, they are proven by 4.1 and `DONE 1`) and hand to the operator.
 - The six databases Kustomizations `Ready True` at the pushed SHA (`flux get kustomizations -n databases`).
 
 **4.3 After stage 3 (affine-pg).**
 - Identity as 4.1 with `-n office -l app.kubernetes.io/instance=affine-pg`; HR `affine-pg` Ready at a new revision (`helm history affine-pg -n office | tail -1` shows `deployed`).
 - CONTENTS ASSERTION: `select count(*)||chr(32)||max(vector_dims(embedding))||chr(32)||min(embedding <-> embedding) from ai_workspace_embeddings` → equals the 2.7 baseline (`2 1024 0` on 2026-12-09) — reads stored vectors through the new library; `sync_active_users_minutely` count >= baseline; `pg_available_extensions` for vector → `1.0.0 0.8.1`.
-- AFFiNE app pods Ready and their restart count unchanged since before stage 3 (`kubectl get pods -n office | grep -i affine`).
+- AFFiNE app pods Ready and their restart count unchanged versus the 2.7 baseline (`kubectl get pods -n office -o 'custom-columns=N:.metadata.name,R:.status.containerStatuses[0].restartCount' | grep -iE 'affine|sure'`; the `affine-...` app row still `0`, same pod name).
+- Warning events, read NOW: `kubectl get events -n office --field-selector type=Warning` → record the full output (PASS rule below).
 
 **4.4 After stage 4 (sure-pg).**
 - Identity as 4.1 with `-l app.kubernetes.io/instance=sure-pg`; HR `sure-pg` Ready.
 - CONTENTS ASSERTION: `rule_runs` count >= baseline; `pg_available_extensions` → `1.0.0 0.8.6`; `select '[1,2,3]'::vector <-> '[1,2,4]'::vector` → `1`.
-- `SurePostgresDown` not firing; `sure-web` / `sure-worker` Ready, no new restarts.
+- `SurePostgresDown` first look (not yet the gate: `for: 5m`, see the CONTROL); `sure-web` / `sure-worker` Ready, same pod names and restart count as the 2.7 baseline (both `0` on 2026-12-14), same custom-columns read as 4.3.
+- Warning events, read NOW: `kubectl get events -n office --field-selector type=Warning` → record the full output (PASS rule below).
 
-**4.5 Soak (15 min after stage 4)** — the three CONTROL series above unchanged;
-no `KubeJobFailed`, `SurePostgresDown`, `SweepPipelineDead`; `kubectl get
-events -n databases --field-selector type=Warning` and `-n office` show nothing
-newer than the push that names postgresql/affine-pg/sure-pg/`-init-v`.
-`kubectl logs deploy/postgresql -n databases --since=20m | grep -ci -e "collation version" -e "could not load" -e "undefined symbol"` → `0`
-with a non-empty log (the `-bookworm` pin's whole point; a non-zero here means
-the wrong variant landed).
+**Warning-event reads (after 4.1, 4.2, 4.3, 4.4; recorded each time).**
+Read at each gate, not only at the soak: the default event TTL is 1h, and the
+soak comes ~45 min after stage 1 in a sat-attended run and 75+ min after it
+when 2.0 runs inside a Sunday window, so a soak-only read could pass because
+stage 1's events had expired. The command form can return rows: on
+2026-12-14 `kubectl get events -A --field-selector type=Warning` returned a
+`flux-system ... Warning IndexationFailed helmrepository/...` row, while
+`-n databases` / `-n office` each printed `No resources found` (the healthy
+baseline). PASS = no Warning row newer than that stage's push whose OBJECT
+names `postgresql`, `affine-pg`, `sure-pg`, a `*-init-v*` Job/pod, or the
+three PVCs/volumes, OTHER than `Unhealthy` probe rows ("Readiness/Startup
+probe failed") dated before that pod became Ready — those are expected while
+PostgreSQL starts (readiness `initialDelaySeconds` 15 / 10, office pods also
+have a `startupProbe`), are recorded, and are covered by the
+`kube_pod_status_ready` CONTROL. Any `BackOff`, `Failed`, `FailedMount`,
+`FailedAttachVolume` / `Multi-Attach`, `FailedScheduling`,
+`BackoffLimitExceeded`, or an `Unhealthy` row AFTER Ready = FAIL for that
+stage → section 5 for that stage.
+
+**4.5 Soak (15 min after stage 4)** — the CONTROL series above unchanged;
+`SurePostgresDown` gate read (`ALERTS{alertname="SurePostgresDown"}` → `0`,
+rule `health: ok`, input series present — the CONTROL's (a)/(c)); `KubeJobFailed`
+recorded only (INFORMATIONAL, section 4 header); one more
+`kubectl get events -n databases` / `-n office --field-selector type=Warning`
+read for anything new since the 4.4 read (same PASS rule).
+
+Server logs — no `--since`: each of the three pods is new since its own stage,
+so its WHOLE log is the post-change log, startup included (a `--since=20m`
+read 15 min after stage 4 would miss stage 1's startup entirely, and the
+postgres log has measured 0 lines in the 03:00–03:59Z hour on each of the last
+5 nights, so a windowed read can be empty on a healthy upgrade).
+
+```bash
+for x in "databases postgresql" "office affine-pg" "office sure-pg"; do set -- ${=x}
+  echo "$1/$2 ready=$(kubectl logs deploy/$2 -n $1 | grep -c 'database system is ready to accept connections') bad=$(kubectl logs deploy/$2 -n $1 | grep -ci -e 'collation version' -e 'could not load' -e 'undefined symbol')"
+done
+```
+PASS = three lines, each `ready=` >= 1 AND `bad=0`. The `ready` count is
+the non-empty proof (measured 2026-12-12 on the current 0.8.7 pods, whole
+log: postgresql 543 lines / ready=1 / bad=0, affine-pg 6519 / 1 / 0,
+sure-pg 2978 / 1 / 0). Bad-case replays of the identical greps:
+`printf 'WARNING:  database "oc8" has a collation version mismatch\nFATAL:  could not load library "/usr/lib/postgresql/16/lib/vector.so": undefined symbol: x\n' | grep -ci -e 'collation version' -e 'could not load' -e 'undefined symbol'`
+→ `2` (measured); `printf 'LOG:  checkpoint starting: time\n' | grep -c 'database system is ready to accept connections'`
+→ `0` (measured; a server that never came up has no ready line). A `bad`
+> 0 means the wrong variant (trixie) or a broken `.so` landed: roll back that
+server's stage (section 5).
 
 ## 5. Rollback
 
@@ -579,12 +800,22 @@ Same shape for affine-pg / sure-pg with their app dumps.
 
 ## 6. Interference notes
 
-**6.1 Window.** Not reboot-capable, 50 min. Eligible for the nightly window
-under SD-11 once reviewed (capability false, git-revert, no reboot, no
-storage/etcd/cni/dns/flux floor token). Choose sat-attended instead if the
-operator wants eyes on the first pgvector major. Never in the same window as
-anything in `conflicts_with`. Sequence it so no other plan in the window
-touches `databases` after stage 1 starts.
+**6.1 Window.** Not reboot-capable, 50 min in-window. **Attended only, with
+an operator GO.** Not nightly: `maintenance-plan.json` (2026-12-14) fails
+preapproval on `risk medium (needs low)`, and the unattended nightly
+dispatcher applies only LOW-risk plans. Two shapes:
+- **sat-attended** — the 2.0 restore proofs run within 24 h before the
+  window (owner/timing in 2.0), 2.0b checks the record, 50 min in-window.
+  `sat-attended:2026-12-19` is already full (plex-1.43.6.11212 first +
+  helm-drift-detection, est 100 of 90 min) and helm-drift-detection is in
+  `conflicts_with` anyway; the next free Saturday is the earliest.
+- **sun-attended** — 2.0 run in-window as the first step: 50 + 25 = 75 of
+  180 min. `sun-attended:2026-12-20` carries flux-oci-chart-sources (in
+  `conflicts_with`) and `sun-attended:2026-12-27` is exclusive
+  (longhorn-priority-class-critical), so neither of those two Sundays.
+Never in the same window as anything in `conflicts_with`. Within the window,
+no other plan touches `databases` after stage 1 starts (superset-0.23.1 and
+memgraph-3.15.0 are in `conflicts_with` for exactly this reason).
 
 **6.2 The window's own ledger lives on this server.** `sweep_history`
 (findings, window runs, plan executions, policy tables) is one of the seven
@@ -592,9 +823,12 @@ databases stage 1 restarts. For ~30–60 s every `policy-cli.py` /
 `maintenance-plan.py` / `sweep-run.py` DB call fails. The window agent must
 not write its ledger between the stage 1 push and gate 4.1 passing, and must
 not start this plan while a sweep is running (2.5). The `sweep-heartbeat`
-CronJob runs at `:17` past every 6th UTC hour; neither nightly (≈02:30Z) nor
-sat/sun-attended (08:00Z) overlaps it, nor the db-dumps (21:15–21:54Z) or the
-Longhorn backups (23:00Z).
+CronJob is `17 */6 * * *` with `timeZone: Europe/Berlin` (00:17, 06:17,
+12:17, 18:17 Berlin; measured 2026-12-12); neither nightly (03:30–05:00
+Berlin) nor sat/sun-attended (from 09:00 Berlin) overlaps it, nor the db-dumps
+(`db-dump-postgresql` / `-affine-pg` / `-sure-pg` at 21:15 / 21:39 / 21:48
+`Etc/UTC`) or the Longhorn `daily-backup-all-volumes` (23:00, no timeZone =
+controller UTC).
 
 **6.3 Shared surfaces.** All three servers run on k8s-nuc14-01 (measured);
 their volumes detach/re-attach on the same node. The scratch restore proofs
@@ -616,9 +850,15 @@ which makes the plan HUMAN-GATED. `nocodb-2026.10.1`'s restore proof boots
   `vector_dims(sparsevec)`; worth doing once, after a soak, as a separate
   small change.
 - **AR-104** (`pgvector/pgvector:0.8.`, expires 2026-12-27) is scoped to the
-  0.8 line and lapses for the new tag by design; the image-scan rows for
-  `1.0.0-pg16-bookworm` will surface at their own contextual severity on the
-  next sweep (detail stays in the DB).
+  0.8 line and lapses for the new tag by design. This upgrade does **not**
+  clear the open AR-104 image-scan finding (security_ref F-50232c7f): checked
+  2026-12-12 against the target digest and the trixie `1.0.0-pg16` tag —
+  the item it names is present unchanged in both 1.0.0 variants. So after
+  stage 4 the AR-104 needle no longer matches and the equivalent rows for
+  `1.0.0-pg16-bookworm` re-surface at their own contextual severity on the
+  next sweep; AR-104's lapse on 2026-12-27 has the same effect if this plan
+  has not run by then. Neither is a regression caused by this plan, and
+  neither is fixed by choosing trixie. Detail stays in the DB.
 - **Renovate lane.** Future `-pg16-bookworm` patch bumps will again touch the
   five Jobs; the `*ninth-banner*feedback-db*` deny rule still covers only two
   of the five Job paths (F-2f4cd8e2). Until that or a force annotation lands,

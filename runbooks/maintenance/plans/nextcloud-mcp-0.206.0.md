@@ -68,11 +68,11 @@ finding_refs: [F-80459b23, F-9af9baf7] # F-80459b23 = security finding (open, la
                                       # `policy-cli.py finding list --grep nextcloud-mcp` 2026-11-08: these two + F-f02df447
                                       # (AR-029 accepted residual, not owned by a plan).
 review: null
-status: blocked                       # 2026-11-08 reviewer fix: §2.7 STOP fires (7A=2 live, 7B count=1 at v0.206.0 and master) and the
+status: superseded   # 2026-12-14 final scheduler: RETIRED superseded by nextcloud-mcp-0.263.0; live is the fork 0.233.0-fix1 (a3a7d5755); PR #258 merged+reverted+closed
                                       # operator decision of 2026-10-23 ("wait for upstream", §1.7 A) is NOT satisfied by 0.206.0.
                                       # Unblock only on an upstream tag where _get_calendar_url no longer blindly unquotes (or if the
                                       # operator reverses the decision: options B/C). Do not schedule; re-review when upstream moves.
-window: null                          # Unblock condition (carried): an upstream tag whose calendar.py no longer does
+window: null   # 2026-12-14: retired, no window
                                       # `unquote(calendar_name)` in _get_calendar_url AND §2.7 passes live. Then: attended slot only
                                       # (sat/sun), never nightly. Human-gated: 0.206.0 BREAKING touches the tool-call contract of
                                       # every tool the consumers use (§1.2).

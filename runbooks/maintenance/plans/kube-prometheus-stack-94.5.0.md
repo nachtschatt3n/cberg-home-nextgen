@@ -43,6 +43,7 @@ touches:
     - monitoring                  # the verification instrument of every other plan
 depends_on: []                    # deliberately NOT talos-linux-1.14.6 (section 1.4)
 conflicts_with:                   # Built 2026-12-08, re-derived 2026-12-09 from every non-terminal plan whose body reads Prometheus or whose touches name
+  # 2026-12-14 final scheduler: pruned dead ref (plan file gone, executed 2026-12-13): mcpo-0.0.22
                                   # `monitoring`. Reciprocity is NOT in place: those plans still name the superseded
                                   # kube-prometheus-stack-93.3.0 (section 6); `exclusive: true` below is what actually protects the slot.
   - talos-linux-1.14.6            # EXCLUSIVE node roll; reads Prometheus for its gates with a 24 h lookback
@@ -69,7 +70,6 @@ conflicts_with:                   # Built 2026-12-08, re-derived 2026-12-09 from
   - home-assistant-2026.11.3
   - intel-fleet-0.37.2
   - intel-fleet-0.37.3
-  - mcpo-0.0.22
   - mealie-3.32.0
   - nextcloud-mcp-0.202.1
   - nextcloud-mcp-0.206.0

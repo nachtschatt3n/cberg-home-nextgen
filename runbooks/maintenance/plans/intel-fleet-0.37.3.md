@@ -12,10 +12,13 @@ target: "0.37.3"                      # intel-device-plugins-{operator,gpu,npu} 
 update_type: patch
 risk: medium                          # 0.37.3 carries the upstream fix for the defect that zeroed i915 allocatable here
                                       # on 2026-12-01 (0.37.2), and this plan orders the merges so the known-broken
-                                      # intermediate state never exists. Medium, not low: shared GPU surface for 7
-                                      # consumers, last attempt caused a cluster-wide GPU scheduling outage, and the fix
-                                      # is 3 days old with no field reports either way.
-est_duration_min: 45                  # 8 pre-checks + 7 phase A merge/reconcile + 5 gate A + 7 phase B + 10 gate B/probe + 8 buffer
+                                      # intermediate state never exists. Medium, not low: shared GPU surface for 8
+                                      # long-running consumers (incl. voice STT wyoming-ov-0) plus ephemeral CI GPU
+                                      # shards, last attempt caused a cluster-wide GPU scheduling outage, and phase B
+                                      # needs the new operator to win a leader lease while etcd is stalling (§2.00).
+est_duration_min: 70                  # 10 pre-checks (incl. §2.00 etcd gate) + 7 phase A merge/reconcile + 15 gate A (incl. the
+                                      # §4.4 allocation probe, added 2026-12-12) + 7 phase B + 20 gate B (probe may wait up to
+                                      # 10 min per node for a free i915 share) + 11 buffer
 needs_reboot: false
 touches:
   namespaces: [kube-system]
@@ -32,37 +35,49 @@ touches:
     - daemonset/intel-npu-plugin-intel-npu-plugin       # OPERATOR-owned; image roll only (phase A)
   shared:
     - igpu-i915                       # gpu.intel.com/i915 extended resource on all 3 nodes; every i915 consumer's
-                                      #   (re)scheduling depends on it
+                                      #   (re)scheduling depends on it (frigate, wyoming-ov-0 = voice STT, immich x2,
+                                      #   jellyfin, makemkv, memory-machine-app, plex, ci-runner GPU shards; live 2026-12-12)
     - npu                             # npu.intel.com/accel (frigate)
     - monitoring                      # §4.3 reads kube-state-metrics through Prometheus
 depends_on: []
 conflicts_with:
-  - flux-oci-chart-sources            # Stage 3 (sun-attended:2026-12-13) rewrites the SAME three helmrelease.yaml files
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): frigate-reolink-go2rtc-flv
+  - flux-oci-chart-sources            # Stage 3 (vetted, sun-attended:2026-12-20) rewrites the SAME three helmrelease.yaml files
                                       #   (HelmRepository -> OCIRepository+chartRef) and reads the live VER. Either order
                                       #   works across windows, never the same window; after Stage 3 this plan's edits no
                                       #   longer apply (premise `gpu-hr-source-is-helmrepo-intel` fails closed -> re-plan).
   - helm-drift-detection              # its P2 re-applies GpuDevicePlugin/intel-gpu-plugin -> DaemonSet roll; two actors
                                       #   rewriting the same operator-owned DS in one window confound both gates.
-  - frigate-reolink-go2rtc-flv        # rolls frigate (i915 + npu claimant) into our plugin rolls.
-  - plex-1.43.6.11212                 # i915 consumer; it already lists intel-fleet-0.37.2 — reciprocal moves here.
+  - plex-1.43.6.11212                 # i915 consumer; lists this plan reciprocally (nightly:2026-12-14).
+  - makemkv-26.12.2                   # i915 consumer (nuc14-02); lists this plan reciprocally (added 2026-12-12).
   - talos-power-tuning-ab             # iGPU A/B measurement on nuc14-01/03; a plugin roll mid-variant voids it
   - talos-linux-1.14.6                # node roll; every GPU pod re-schedules -> needs i915 allocatable intact
-  - kube-prometheus-stack-93.3.0      # §4.3 CONTROL reads Prometheus/kube-state-metrics (authoring rule 4)
+  - kube-prometheus-stack-94.7.1      # open draft re-plan successor of the superseded 94.5.0 (93.3.0 is superseded/applied,
+                                      #   entry dropped 2026-12-12); replaces kube-state-metrics, which §4.3 and §2.00 read
+                                      #   through Prometheus (authoring rule 4). It lists this plan reciprocally. §6: ANY
+                                      #   same-night kube-prometheus-stack plan conflicts, whatever its version.
+  - etcd-timeouts-5000-500            # (blocked) restarts etcd/apiserver; phase B needs a stable leader lease (§2.00)
+  - redis-fleet-8.12.2                # (draft) touches deployment/immich-server (an i915 consumer §4.6 asserts unchanged) and
+                                      #   its immich fallback runs `kubectl rollout restart deploy/immich-server -n media`, which
+                                      #   would false-FAIL §4.6 in a shared window. It does not list this plan (yet).
 exclusive: false
 security_ref: null
 capability_change: true               # Phase B: the operator's 0.37.3 DaemonSet template mounts the host's WHOLE /dev
                                       # (read-only, recursiveReadOnly IfPossible) at /host/dev instead of /dev/dri +
                                       # /sys/class/drm. A broader host mount on a kube-system pod is a permission change.
-                                      # GPU apps' user-visible behaviour is unchanged (checked: no `*.mei-*` under
-                                      # card0/device on nuc14-01, so no extra /dev/mei* is injected into consumers).
+                                      # GPU apps' user-visible behaviour is unchanged: no `mei` entry under the DRM card's
+                                      # device dir on ANY node (`talosctl -n <ip> list /sys/class/drm/<card>/device/`,
+                                      # 2026-12-12: nuc14-01 card0, nuc14-02 card0, nuc14-03 card1; 66/66/67 output lines,
+                                      # 0 matching `mei`, case-insensitive; control: `vendor`/`driver` match 5 on nuc14-01),
+                                      # so no extra /dev/mei* is injected into consumers.
 rollback_class: git-revert            # git revert of the merge commits; phase-B rollback additionally needs the operator-
                                       # owned DaemonSet deleted (§5.2). No data, no migration.
-finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu version findings (sweep; titles still read
-                                      # 0.37.2, last_seen 2026-12-02 — same fingerprints, carried over from the superseded
-                                      # intel-fleet-0.37.2 per plans/README "superseding").
-review: null
-status: draft
-window: null
+finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu version findings (sweep_findings re-read
+                                      # 2026-12-12: titles "intel-device-plugin-{operator,gpu,npu}: chart 0.37.1 → 0.37.3
+                                      # (patch)", last_seen 2026-12-10; carried over from the superseded intel-fleet-0.37.2).
+review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
+status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+window: "sat-attended:2027-01-23"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED capability_change); 70m = full sat budget; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
 premises:
   - id: operator-chart-is-0.37.1
     why: "current: claims the operator HR pins 0.37.1. 0.37.3 means #652 was merged outside this plan (Step 0 or by hand): stop and run §4 as a health check instead. Empty means flux-oci Stage 3 moved it to chartRef: re-plan."
@@ -118,9 +133,8 @@ This plan SUPERSEDES `runbooks/maintenance/plans/intel-fleet-0.37.2.md`. That pl
 published (index.yaml 2026-12-04: `intel-device-plugins-{operator,gpu,npu}` 0.37.3, created 2026-12-02T06:21Z),
 which turns the job into a different one: no mandatory DaemonSet delete, and a merge ORDER that avoids the broken
 intermediate state. Per plans/README "superseding", its `finding_refs` and its `conflicts_with` set are carried
-over here. **Orchestrator action (not done by this planner, which writes one file only):** set
-`status: superseded` on `intel-fleet-0.37.2` and point `plex-1.43.6.11212`'s `conflicts_with` at this plan_id.
-0.37.2 must never be installed: it is the broken release.
+over here. `intel-fleet-0.37.2` already reads `status: superseded`, `superseded_by: intel-fleet-0.37.3` (re-read
+2026-12-12). 0.37.2 must never be installed: it is the broken release.
 
 ### 1.2 What changes
 
@@ -168,7 +182,9 @@ still has a transient trap, derived from the code:
   0.37.3 operator then reconciles a CR still at `intel-gpu-plugin:0.37.1`: it migrates the mounts to `/host/dev`
   and adds `-prefix=/host`, and the 0.37.1 plugin applies `-prefix` to BOTH devfs and sysfs
   (`newDevicePlugin(prefix+sysFsRoot, prefix+devFsRoot, …)`, v0.37.1 gpu_plugin.go:871) -> `/host/sys/class/drm`
-  does not exist -> `Can't read sysfs folder` -> 0 devices on each node it rolls, until the gpu HR follows.
+  does not exist -> the 0.37.1 plugin logs `Can't read sysfs folder` (v0.37.1 gpu_plugin.go:708; the same string
+  sits at :735 in v0.37.3, both re-read from raw.githubusercontent.com 2026-12-12) -> 0 devices on each node it
+  rolls, until the gpu HR follows.
 - **This plan reverses the order.** Phase A moves the plugin images first under the 0.37.1 operator. The 0.37.1
   operator syncs image only, keeps the old mounts and adds no `-prefix`; the 0.37.3 plugin with an empty prefix
   scans `/dev/dri` + `/sys/class/drm` exactly like 0.37.1 did (`convertToHostPath` with prefix "" is identity). The
@@ -180,17 +196,50 @@ still has a transient trap, derived from the code:
 
 ### 1.4 Repo corrections (report, not applied by this plan)
 
-- `runbooks/auto-update-policy.yaml` has NO intel deny rule (grep 2026-12-04; sweep finding F-1ca1407c says the
-  same for 0.37.2). With notes now resolvable, G3 may stop holding these PRs and Step 0 could merge all three
-  together, i.e. operator-first (§1.3 trap, transient, self-healing once the gpu HR follows). Recommend the deny
-  rule drafted in intel-fleet-0.37.2 §1.4 (lane: plan) until one bump lands green without manual help.
-- Memory `project_intel_device_plugin_operator_stale_ds` describes the 0.37.2 operator as rewriting the DS to
-  direct mounts with no `-prefix`; the code says the reverse (adds `-prefix`, keeps old mounts). Already noted in
-  intel-fleet-0.37.2 §1.2; still uncorrected.
+- `runbooks/auto-update-policy.yaml` now carries the deny rule `match: "*intel-device-plugin*"`, `lane: plan`
+  (added by sweep d27eee11 on 2026-12-04; its reason names this plan and the order trap of §1.3; re-read
+  2026-12-12). It holds #650-#652 out of Step 0 until this plan lands green; its own lift condition is "one chart
+  bump lands green WITHOUT a manual DaemonSet recreate", so a run that needs §3.5 does NOT lift it. Lifting it is
+  a separate policy commit after gate B, not a step of this plan.
+- Memory `project_intel_device_plugin_operator_stale_ds` is CORRECTED (re-read 2026-12-12): it now says 0.37.2
+  always passes `-prefix=/host` and keeps the old mounts, and flags its earlier wording as backwards. Nothing left
+  to do.
+- Open finding F-1ca1407c ("intel-device-plugins 0.37.2 has no auto-update deny rule", status `new`, last_seen
+  2026-12-02) is STALE: the `*intel-device-plugin*` / `lane: plan` deny rule exists, added by commit `0f0ff5f53`
+  (`git log -S'*intel-device-plugin*' -- runbooks/auto-update-policy.yaml`, 2026-12-12). Agent-authored findings
+  never auto-close: close it with `runbooks/policy-cli.py finding close F-1ca1407c` citing `0f0ff5f53` (a DB
+  write, outside this plan's read-only authoring run; not a window step).
 
 ## 2. Pre-checks
 
 Run from the repo root on the Mac mini (zsh). Abort on any FAIL.
+
+**Shell state does not survive between the window agent's Bash calls.** Run every fenced block below as ONE call;
+a variable one block sets (`P`, `R`, `GH_OK`, `free`, `ph`) is gone in the next. Values a later step or the
+rollback needs (the merge SHAs of §3.2/§3.4) are written LITERALLY into the window record and pasted back as
+quoted literals; no step reads a variable that an earlier call set.
+
+2.00 etcd gate FIRST (mirrors flux-oci-chart-sources §2(0); deliberately NOT a premise, because it fails by
+design while etcd stalls and plan-refine would flag that as `premise-fail`). Why it gates THIS plan: the operator
+Deployment runs `--leader-elect` (lease `kube-system/d1c7b6d5.intel.com`); §3.4 needs the 0.37.3 operator to win
+that lease within ~1 min and then hold it while `processVolumes()` rewrites the DaemonSet. Under the current stalls
+every leader-elected controller misses renewals and exits (all Flux controllers together on 2026-12-09); an
+operator that exits mid-migration leaves the DS half-rolled with no reconciler.
+```bash
+P='/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1'
+LEASE5XX=$(kubectl get --raw "$P/query?query=sum(increase(apiserver_request_total%7Bresource%3D%22leases%22%2Ccode%3D~%225..%22%7D%5B6h%5D))%20or%20(0%20*%20sum(increase(apiserver_request_total%7Bresource%3D%22leases%22%7D%5B6h%5D)))" | jq -r '.data.result[0].value[1]')
+RULESTATE=$(kubectl get --raw "$P/rules?rule_name%5B%5D=EtcdLeaseRenewalErrorsHigh" | jq -r '.data.groups[].rules[].state')
+echo "lease5xx_6h=$LEASE5XX rule=$RULESTATE"
+python3 -c "import sys; v=sys.argv[1]; print('PASS lease5xx' if v not in ('','null') and float(v) < 500 else 'FAIL lease5xx='+v)" "$LEASE5XX"
+test "$RULESTATE" = inactive && echo "PASS alert-inactive" || echo "FAIL alert-state=[$RULESTATE]"
+```
+PASS = both lines print PASS (lease 5xx over 6h below 500, the expression of `EtcdLeaseRenewalErrorsHigh` in
+`kubernetes/apps/monitoring/kube-prometheus-stack/app/etcd-alerts.yaml`, AND that rule `inactive`). Either FAIL =
+do not start; record both printed values in the window record ("deferred: etcd gate <value> <state>") and defer.
+Do not relax the threshold. Re-run it immediately before §3.4 (see there).
+Shown to fail (live, 2026-12-12 ~16:30Z): `lease5xx_6h=1227.73 rule=firing` -> `FAIL lease5xx=1227.73…` and
+`FAIL alert-state=[firing]`. Controls of the python line: `12.5` -> `PASS lease5xx`; `null` (metric absent) ->
+`FAIL lease5xx=null`. **This plan cannot run while etcd stalls as it does today.**
 
 2.0 Premises:
 ```bash
@@ -198,14 +247,26 @@ Run from the repo root on the Mac mini (zsh). Abort on any FAIL.
 ```
 PASS = every premise PASS, no `REFUSED`.
 
-2.1 The three PRs still carry exactly the planned change (network; not premise-able):
+2.1 The three PRs still carry exactly the planned change (network; not premise-able). The `gh` token is shared
+(5000/h) and ran out on 2026-12-12 (HTTP 403 at 16:00Z; `remaining` read `0` at ~16:30Z). Check the quota first —
+the `rate_limit` endpoint itself costs nothing:
+```bash
+R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
+test -n "$R" && test "$R" -ge 50 && { GH_OK=1; echo "PASS gh-quota=$R"; } || { GH_OK=0; echo "FAIL gh-quota=[$R] -> sed route"; }
+```
+Shown to fail: live 2026-12-12 `R=0` -> `FAIL gh-quota=[0] -> sed route`; empty (gh error) -> `FAIL gh-quota=[]`;
+control `R=4000` -> `PASS gh-quota=4000`. Record the printed line in the window record; `GH_OK` itself does not
+survive this call, so §3.2/§3.4 re-run the quota check inside the merge block. With `GH_OK=0`: skip the loop below,
+do NOT call `gh pr merge` in §3.2/§3.4, use the dry-tested sed fallbacks there (they pin exactly 0.37.3 and do not depend on the PRs), and
+close #650-#652 later once quota is back (`gh pr close <n> --comment "applied by plan intel-fleet-0.37.3"`; Renovate
+would otherwise close them as already-up-to-date on its next run). With `GH_OK=1`:
 ```bash
 for p in 650 651 652; do
   gh pr view $p --json number,state,mergeable,mergeStateStatus,files --jq '"\(.number) \(.state) \(.mergeable) \(.mergeStateStatus) \([.files[].path]|join(","))"'
   gh pr diff $p | grep '^[-+] '
 done
 ```
-PASS (as of 2026-12-04) = each `OPEN MERGEABLE CLEAN`, one file each (`gpu/`, `vpu/`, `app/` helmrelease.yaml),
+PASS (as of 2026-12-04; NOT re-read 2026-12-12 because the quota was 0) = each `OPEN MERGEABLE CLEAN`, one file each (`gpu/`, `vpu/`, `app/` helmrelease.yaml),
 diff exactly `-      version: 0.37.1` / `+      version: 0.37.3`. If Renovate has retargeted a PR (e.g. 0.37.4)
 or a PR is closed: do NOT merge it; use the §3.2/§3.4 fallback sed (pins exactly 0.37.3) and close the PRs after.
 If a PR shows a version other than 0.37.3, re-read upstream notes for that version first (re-plan).
@@ -240,26 +301,112 @@ done
 PASS (measured 2026-12-04) = per pod: `GPU scan update: 0->5 'i915' resources found`, `0->1 'monitoring'
 resources found`, `Device plugin for i915 registered`, `Device plugin for monitoring registered`.
 
-2.5 GPU consumers + restart counts (nothing Pending; save the output to compare in §4.6):
+2.5 GPU consumers + restart counts, save for §4.6. The i915 consumer set now includes ephemeral `ci-runner` GPU Job
+pods (`tnb-e2e-gpu-*`, `tnb-responsive-gpu-*`; 17 listed at ~17:05 CET 2026-12-12, Job-name timestamps spanning ~30 min) whose
+churn would make any diff fail and whose `Init` phase reads `Pending`. So the snapshot keeps only long-running
+consumers (owner ReplicaSet/StatefulSet, namespace not `ci-runner`, phase not Succeeded/Failed), and the abort
+condition is a Pending i915/npu pod OUTSIDE `ci-runner` (Job pods included there, e.g. memory-machine-sort):
 ```bash
-kubectl get pods -A -o json | python3 -c "
-import sys,json
+cat > /tmp/intel-consumers.py <<'EOF'
+import json, sys
+snap, pend = [], []
 for p in json.load(sys.stdin)['items']:
-  for c in p['spec']['containers']:
-    l=(c.get('resources') or {}).get('limits') or {}
-    if any('intel.com' in k for k in l):
-      rc=sum(s.get('restartCount',0) for s in p['status'].get('containerStatuses',[]))
-      print(p['metadata']['namespace'],p['metadata']['name'],p['spec'].get('nodeName'),p['status']['phase'],'restarts=%d'%rc)
-" | tee /tmp/intel-consumers-before.txt
+    m, s, st = p['metadata'], p['spec'], p['status']
+    cs = s['containers'] + s.get('initContainers', [])
+    if not any('intel.com' in k for c in cs for k in ((c.get('resources') or {}).get('limits') or {})):
+        continue
+    if m['namespace'] == 'ci-runner' or st.get('phase') in ('Succeeded', 'Failed'):
+        continue
+    if st.get('phase') == 'Pending':
+        pend.append('%s/%s' % (m['namespace'], m['name']))
+    if not any(o['kind'] in ('ReplicaSet', 'StatefulSet') for o in m.get('ownerReferences', [])):
+        continue
+    rc = sum(c.get('restartCount', 0) for c in st.get('containerStatuses', []))
+    snap.append('%s %s %s %s restarts=%d' % (m['namespace'], m['name'], s.get('nodeName'), st.get('phase'), rc))
+print('\n'.join(sorted(snap)))
+print('PENDING-OUTSIDE-CI: ' + (' '.join(sorted(pend)) if pend else 'none'))
+EOF
+kubectl get pods -A -o json | python3 /tmp/intel-consumers.py | tee /tmp/intel-consumers-before.txt
 ```
-Expected 2026-12-04: frigate (nuc14-02, i915+npu); immich-machine-learning, jellyfin, makemkv, plex-plex-media-server-0
-(nuc14-01, 4 of 5 shares); immich-server, memory-machine-app (nuc14-03); all Running; memory-machine-sort Job pods
-Succeeded. Any `Pending` = abort.
+Expected (live 2026-12-12 ~17:00 CET), 8 lines + `PENDING-OUTSIDE-CI: none`:
+nuc14-01 `plex-plex-media-server-0`; nuc14-02 `frigate-…` (i915 + npu), `wyoming-ov-0` (voice STT, OpenVINO on
+i915, i915 on its `prepare` init container and `app` container; DO NOT TOUCH: never exec into it, never restart
+it), `makemkv-…`; nuc14-03 `immich-machine-learning-…`, `immich-server-…`, `jellyfin-…`, `memory-machine-app-…`; all
+`Running`. Placement drifts (descheduler, reboots): record what is live, not this list.
+ABORT = the last line is anything other than `PENDING-OUTSIDE-CI: none`.
+Shown to discriminate (fixture built from the live 2026-12-12 pod list): an added `ci-runner` pod in phase
+`Pending` (the `Init:0/1` shape seen live today on `tnb-e2e-gpu-3f7d069-…-84r7t`) is ignored ->
+`PENDING-OUTSIDE-CI: none`; an added unbound `media/plex-plex-media-server-1` in `Pending` prints
+`PENDING-OUTSIDE-CI: media/plex-plex-media-server-1` -> abort. The old unfiltered snippet aborted on the CI pod.
+
+2.5b Per-node `/dev/dri` baseline (informational; §4.4/§4.5 do NOT compare card names, see there). Live 2026-12-12
+(`talosctl -n <ip> list /dev/dri`): nuc14-01 `by-path card0 renderD128`, nuc14-02 `by-path card0 renderD128`,
+nuc14-03 `by-path card1 renderD128`. The DRM card index is per-node kernel enumeration, not a defect; any card
+name is acceptable as long as one `card<N>` and `renderD128` are present.
+
+2.5c Free i915 shares per node (allocatable minus the i915 requests of non-terminated pods bound to the node, the
+scheduler's per-pod rule: max(sum of containers + restartable init containers, largest plain init container)).
+§4.4 uses it; write it now and record the pre-state:
+```bash
+cat > /tmp/intel-free.py <<'EOF'
+import json, sys
+R = 'gpu.intel.com/i915'
+def q(c):
+    r = c.get('resources') or {}
+    return int((r.get('requests') or {}).get(R) or (r.get('limits') or {}).get(R) or 0)
+nodes = json.load(open(sys.argv[1]))['items']
+pods = json.load(open(sys.argv[2]))['items']
+used = {}
+for p in pods:
+    if p['status'].get('phase') in ('Succeeded', 'Failed'):
+        continue
+    n = p['spec'].get('nodeName')
+    if not n:
+        continue
+    s = p['spec']
+    side = sum(q(c) for c in s.get('initContainers', []) if c.get('restartPolicy') == 'Always')
+    plain = max([q(c) for c in s.get('initContainers', []) if c.get('restartPolicy') != 'Always'] or [0])
+    used[n] = used.get(n, 0) + max(sum(q(c) for c in s['containers']) + side, plain)
+for nd in nodes:
+    n = nd['metadata']['name']
+    a = int(nd['status'].get('allocatable', {}).get(R) or 0)
+    print(n, a - used.get(n, 0), 'alloc=%d used=%d' % (a, used.get(n, 0)))
+EOF
+kubectl get nodes -o json > /tmp/intel-nodes.json && kubectl get pods -A -o json > /tmp/intel-pods.json && python3 /tmp/intel-free.py /tmp/intel-nodes.json /tmp/intel-pods.json
+```
+Verified 2026-12-12 ~17:05 CET against `kubectl describe node` "Allocated resources" (i915 requests 2/3/4): printed
+`k8s-nuc14-01 3 alloc=5 used=2`, `k8s-nuc14-02 2 alloc=5 used=3`, `k8s-nuc14-03 1 alloc=5 used=4`. Known-bad
+fixture (3 extra Running i915 pods on nuc14-01, a bound Pending pod and a Succeeded pod on nuc14-02, nuc14-03
+allocatable zeroed): printed `0`, `1` (Pending counted, Succeeded not), `-4`.
 
 2.6 Timing: `media/memory-machine-sort` CronJob (requests i915) runs `30 2 * * *` Europe/Berlin;
 `kube-system/descheduler` runs `0 4 * * *` (UTC). Not a nightly plan (capability_change), so the clash is only
 relevant if run off-schedule. Step 0 auto-updates of any i915 consumer (jellyfin, plex, immich, frigate, makemkv,
-memory-machine) must have fully settled before §3.2.
+memory-machine, wyoming-ov) must have fully settled before §3.2 and before the §2.5 snapshot is taken. ci-runner
+GPU shards (ci-low priority, never preempt, preempted by production) may run throughout; they are filtered out of
+§2.5/§4.6 and accounted for by §4.4's free-share wait.
+
+2.7 Write the merge-SHA checker that §3.2/§3.4 (record) and §5 (rollback) use. It proves a pasted SHA is a real
+commit that touches exactly the named helmrelease.yaml files and bumps each to `version: 0.37.3`:
+```bash
+cat > /tmp/intel-sha-check.sh <<'EOF'
+s=$1; shift
+r=$(git rev-parse --verify -q "$s^{commit}")
+want=$(for d in "$@"; do echo kubernetes/apps/kube-system/intel-device-plugin/$d/helmrelease.yaml; done | sort | paste -sd ' ' -)
+got=$(test -n "$r" && git show --format= --name-only "$r" | sort | paste -sd ' ' -)
+n=$(test -n "$r" && git show --format= "$r" | grep -c '^+      version: 0\.37\.3$')
+if [ -n "$r" ] && [ "$got" = "$want" ] && [ "$n" = "$#" ]; then echo "PASS sha $r"; else echo "ABORT-no-sha [$s] files=[$got] bumps=[$n]"; fi
+EOF
+```
+Usage: `sh /tmp/intel-sha-check.sh <sha> gpu vpu` (sed phase A), `… <sha> gpu` / `… <sha> vpu` (gh phase A),
+`… <sha> app` (phase B). Run from the repo root. Dry-tested 2026-12-12 in a scratch git repo holding the three
+current helmrelease.yaml files, with the §3.2/§3.4 sed commits and simulated #650/#651 squash commits:
+PASS on the sed phase-A commit (`gpu vpu`), the phase-B commit (`app`), and each gh-path commit (`gpu`, `vpu`).
+Shown to fail (each prints `ABORT-no-sha […]`): empty SHA; the unsubstituted placeholder `PASTE_SHA_A`; `deadbeef`;
+`88aa03efc` (the real 2026-12-01 revert: 3 files, 0 bumps); `83caa878c` (the real #624 gpu 0.37.2 bump: 1 file,
+0 bumps to 0.37.3); the phase-B SHA checked as `gpu vpu`; the sed phase-A SHA checked as `gpu` only; a gh-path gpu
+SHA checked as `gpu vpu`. A plain `test -n "<sha>"` would PASS the unsubstituted placeholder, which is why the
+checker resolves the commit and its contents instead.
 
 ## 3. Steps
 
@@ -273,16 +420,57 @@ check.
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
 ```
 
-3.2 PHASE A — plugin images first (gpu + npu), operator stays 0.37.1:
+3.2 PHASE A — plugin images first (gpu + npu), operator stays 0.37.1. **Do not touch #652 yet.** Pick ONE path;
+write the path taken (`phaseA=gh` or `phaseA=sed`) into the window record.
+
+gh path. The quota check is re-run INSIDE this block, because `GH_OK` from §2.1 is gone; on FAIL it merges nothing
+and you take the sed path:
 ```bash
-gh pr merge 650 --squash --delete-branch
-gh pr merge 651 --squash --delete-branch
-git pull --rebase
-git log -2 --format='%h %s'      # the two "update intel-device-plugins-{gpu,npu} ( 0.37.1 → 0.37.3 )" subjects
+R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
+if test -n "$R" && test "$R" -ge 50; then
+  gh pr merge 650 --squash --delete-branch && gh pr merge 651 --squash --delete-branch && git pull --rebase
+else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
-Record the two SHAs as `$SHA_GPU`, `$SHA_NPU`. **Do not touch #652 yet.**
-Fallback if §2.1 failed (dry-tested 2026-12-04 on scratch copies with BSD sed; each file gives exactly
-`<       version: 0.37.1` / `>       version: 0.37.3` at line 12, nothing else):
+(The `if` was run with `R=0`, `R=` and `R=4000`: the first two print `FAIL gh-quota=[…] -> sed path below`, the
+third takes the merge branch.) After both merges and the pull, record the two SHAs. Path-limited `git log` rather
+than `git log -2`, because other sessions push to `main` concurrently and the two squash commits need not be the
+newest two:
+```bash
+git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml
+git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml
+```
+PASS = the subjects read `fix(helm): update intel-device-plugins-gpu ( 0.37.1 → 0.37.3 ) (#650)` and
+`… -npu ( 0.37.1 → 0.37.3 ) (#651)`. Without a PASS (e.g. the 2026-12-01 revert `88aa03efc` still prints, meaning
+a merge did not land), STOP: phase A did not land. Then check each SHA with the §2.7 checker (paste the 40-hex
+literals): `sh /tmp/intel-sha-check.sh '<SHA_GPU>' gpu` and `sh /tmp/intel-sha-check.sh '<SHA_NPU>' vpu` must
+each print `PASS sha …`. **Write both full 40-hex SHAs LITERALLY into the window record** (`SHA_GPU=…`,
+`SHA_NPU=…`); §5.1 pastes them back.
+
+Partial gh merge (#650 merged, #651 failed: conflict, quota exhausted mid-block, API error). The `&&` chain means
+the reverse case cannot occur, and that `git pull --rebase` did NOT run. gpu/ is then already 0.37.3 on `main`
+(safe on its own under the 0.37.1 operator), so only vpu/ is left. Do not ABORT and do not re-run the gh block:
+```bash
+git pull --rebase
+git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml   # must be the (#650) subject
+sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml
+printf 'fix(intel-device-plugins): npu 0.37.1 -> 0.37.3 (phase A, sed after #650, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-a2-msg.txt
+git commit --only kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml -F /tmp/intel-a2-msg.txt
+git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 1 file (vpu/)
+git push
+```
+After the push succeeded: `git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml`,
+then `sh /tmp/intel-sha-check.sh '<SHA_GPU>' gpu` and `sh /tmp/intel-sha-check.sh '<SHA_NPU>' vpu` must each print
+`PASS sha …` — `vpu` alone, NOT `gpu vpu` (the sed commit touches only vpu/; `gpu vpu` prints `ABORT-no-sha`).
+Record `phaseA=gh+sed`, `SHA_GPU=…` (the #650 squash) and `SHA_NPU=…` (the sed commit) LITERALLY; §5.1 then uses
+the **gh** rollback block unchanged (it checks `"$SHA_NPU" vpu` and `"$SHA_GPU" gpu`). Close #651 later with the
+§2.1 comment. Dry-tested 2026-12-12 in a scratch repo holding the three current helmrelease.yaml files with a
+simulated #650 squash: the vpu-only sed gives `12c12`, 1 file; checker `<SHA_GPU> gpu` and `<SHA_NPU> vpu` PASS,
+`<SHA_NPU> gpu vpu` and `<SHA_GPU> gpu vpu` print `ABORT-no-sha`; the §5.1 gh rollback block then produced two
+`Revert` commits (1 file each) and all three files back at `version: 0.37.1`.
+
+sed path (if the gh block printed FAIL, or §2.1 failed; dry-tested 2026-12-04 and again 2026-12-12 on scratch
+copies of the current files with BSD sed; each of gpu/, vpu/, app/ gives exactly `12c12` `<       version: 0.37.1` /
+`>       version: 0.37.3`, nothing else):
 ```bash
 sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' \
   kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml \
@@ -293,38 +481,104 @@ git commit --only kubernetes/apps/kube-system/intel-device-plugin/gpu/helmreleas
 git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 2 files
 git push
 ```
-
-3.3 Wait for phase A to be live, then run **gate A (§4.1-§4.2 with the phase-A expectations)**:
+Only AFTER the push succeeded (a rejected push followed by `git pull --rebase` rewrites the SHA), record it:
 ```bash
-kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m
-kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m
+git rev-parse HEAD
+git log -1 --format='SHA_A=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml
+```
+PASS = both print the same SHA and the subject is the phase-A subject above; then
+`sh /tmp/intel-sha-check.sh '<SHA_A>' gpu vpu` prints `PASS sha …` (one commit, 2 files, 2 bumps).
+**Write `SHA_A=<40 hex>` LITERALLY into the window record**; §5.1 pastes it back. Later steps never read
+`$SHA_*` from the shell: they substitute the recorded literals.
+
+3.3 Wait for phase A to be live, then run **gate A (§4.1, §4.2 and §4.4 with the phase-A expectations)**.
+The waits are revision-aware: both HRs are `Ready=True` at 0.37.1 BEFORE the merge, so a bare
+`--for=condition=Ready` returns immediately on the old revision, and a bare `rollout status` green-lights the old
+DS generation. Each `kubectl wait --for=jsonpath` below waits for the NEW value first, and every command exits
+non-zero on timeout, so run them as one `&&` chain:
+```bash
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m &&
+kubectl wait ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-gpu-plugin:0.37.3 --timeout=5m &&
+kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m &&
+kubectl wait ds/intel-npu-plugin-intel-npu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-npu-plugin:0.37.3 --timeout=5m &&
+kubectl rollout status ds/intel-npu-plugin-intel-npu-plugin -n kube-system --timeout=5m &&
+echo "PHASE-A-LIVE" || echo "FAIL phase-A not live (see the timed-out wait above)"
 flux get hr -n kube-system | grep intel        # gpu + npu: "...@0.37.3"; operator: "@0.37.1"
 kubectl get gpudeviceplugin intel-gpu-plugin -o jsonpath='{.spec.image}{"\n"}'          # intel/intel-gpu-plugin:0.37.3
 kubectl get npudeviceplugin intel-npu-plugin -o jsonpath='{.spec.image}{"\n"}'          # intel/intel-npu-plugin:0.37.3
-kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
-kubectl rollout status ds/intel-npu-plugin-intel-npu-plugin -n kube-system --timeout=5m
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 ```
-Phase-A PASS = HR status message names chart `@0.37.3` (Ready on the old revision is not proof), DS image
-`intel/intel-gpu-plugin:0.37.3`, volumes STILL `/dev/dri /sys/class/drm /var/lib/kubelet/device-plugins /var/run/cdi`,
-args STILL without `-prefix`, then §4.1 (5 5 5 / 1 1 1) and §4.2 (`0->5 'i915' resources found` on 3 pods at 0.37.3).
+`.status.history[0]` is the NEWEST Helm release (read live 2026-12-12: gpu `9 0.37.1 deployed`, then
+`8 0.37.2 superseded`; operator `23 0.37.1`, `22 0.37.2`), so the chartVersion wait tracks the revision, and the
+Ready wait after it is then about that revision. Shown to discriminate (live 2026-12-12, all objects at 0.37.1):
+every 0.37.3 jsonpath wait above, with `--timeout=5s`, printed `error: timed out waiting for the condition on
+helmreleases/…` / `daemonsets/…` with rc=1, and the same waits with `0.37.1` printed `condition met` with rc=0.
+Phase-A PASS = `PHASE-A-LIVE`, HR status names chart `@0.37.3`, DS image `intel/intel-gpu-plugin:0.37.3`, volumes
+STILL `/dev/dri /sys/class/drm /var/lib/kubelet/device-plugins /var/run/cdi`, args STILL without `-prefix`, then
+§4.1 (5 5 5 / 1 1 1), §4.2 (`0->5 'i915' resources found` on 3 pods at 0.37.3) and §4.4 (one `PASS probe-NN` per
+node). `FAIL phase-A not live` = gate A FAIL.
 Allocatable may dip per node for ~30 s during the roll (maxUnavailable 1); poll §4.1 for up to 5 min before
-calling it.
+calling it. Why §4.4 belongs to gate A: phase A swaps the plugin binary that serves `Allocate` for every NEW GPU
+pod, and the gate-A state can become the resting state for weeks (§3.4 etcd deferral, §5.2 return point); §4.1/§4.2
+prove registration, not that a pod can actually get a device. §4.4's INCONCLUSIVE rule applies unchanged, except
+the operator's choice there is keep or §5.1 (not §5.2).
 Gate A FAIL -> §5.1 (revert phase A only; no DS delete needed, the layout never changed). Do NOT proceed to B.
 
-3.4 PHASE B — operator:
+3.4 PHASE B — operator. FIRST re-run the §2.00 etcd gate. Either line FAIL -> do NOT start phase B: stop here
+with phase A in place (gate A proved that state healthy and §5.2 already treats it as a valid resting state;
+#652 stays open and the deny rule keeps holding it), record both values, run §4.1/§4.2/§4.4/§4.5/§4.6 as the
+close-out (§4.4 so the resting state has had `Allocate` exercised on every node through the 0.37.3 plugin; skip it
+only if gate A's §4.4 printed three `PASS probe-NN` lines less than 30 min earlier), and re-slot phase B for a
+later attended window. Then ONE path (record `phaseB=gh` or `phaseB=sed`).
+gh path, quota re-checked inside the block (`GH_OK` does not survive):
 ```bash
-gh pr merge 652 --squash --delete-branch
-git pull --rebase
-git log -1 --format='%h %s'      # "update intel-device-plugins-operator ( 0.37.1 → 0.37.3 )"
+R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
+if test -n "$R" && test "$R" -ge 50; then
+  gh pr merge 652 --squash --delete-branch && git pull --rebase
+else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
-Record `$SHA_OP`. Fallback (same dry-tested sed, file `app/helmrelease.yaml`, commit with `--only`, verify
-subject + `git show --stat HEAD` = 1 file, push).
+sed path (same dry-tested sed; dry-run 2026-12-12 in a scratch repo: 1 file, `12c12`):
 ```bash
-kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=condition=Ready --timeout=10m
+sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml
+printf 'fix(intel-device-plugins): operator 0.37.1 -> 0.37.3 (phase B, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-b-msg.txt
+git commit --only kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml -F /tmp/intel-b-msg.txt
+git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 1 file
+git push
+```
+In BOTH paths, after the merge+pull or after the successful push, record the SHA:
+```bash
+git rev-parse HEAD
+git log -1 --format='SHA_OP=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml
+```
+PASS = subject `fix(helm): update intel-device-plugins-operator ( 0.37.1 → 0.37.3 ) (#652)` (gh) or the phase-B
+subject above (sed), and `sh /tmp/intel-sha-check.sh '<SHA_OP>' app` prints `PASS sha …`. The path-limited line is
+authoritative: on the gh path a concurrent push can make `HEAD` someone else's commit. **Write `SHA_OP=<40 hex>`
+LITERALLY into the window record**; §5.2 pastes it back.
+Revision-aware waits (the operator HR is `Ready=True` at 0.37.1 and the Deployment's old generation passes
+`rollout status`, so without these the 3-minute volume loop below can start before the 0.37.3 operator exists and
+time out on Flux latency alone, sending the run to §3.5). The loop starts ONLY after `OPERATOR-0.37.3-LIVE`:
+```bash
+kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=condition=Ready --timeout=10m &&
+kubectl wait deploy/inteldeviceplugins-controller-manager -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-deviceplugin-operator:0.37.3 --timeout=10m &&
+kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m &&
+echo "OPERATOR-0.37.3-LIVE" || echo "FAIL operator 0.37.3 not live (see the timed-out wait above)"
+```
+Shown to discriminate (live 2026-12-12, operator at 0.37.1): the chartVersion wait and the Deployment image wait
+with `0.37.3` and `--timeout=5s` each timed out with rc=1; with `0.37.1` each printed `condition met`, rc=0. The
+Deployment has ONE container (`manager`), so `containers[0]` is the operator image. `FAIL operator 0.37.3 not live`
+= do NOT run the loop and do NOT go to §3.5: the operator did not roll (Flux/Helm problem). Run §4.1/§4.2 to
+confirm the gate-A state still holds, then §5.2's FIRST block (revert `SHA_OP`). Before §5.2's second block, read
+`kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}'`:
+still `/dev/dri /sys/class/drm /var/lib/kubelet/device-plugins /var/run/cdi` = no 0.37.3 operator ever migrated it,
+so run the second block WITHOUT its delete line (push + waits + reads only); `/dev /var/lib/kubelet/device-plugins
+/var/run/cdi` = a 0.37.3 operator pod led briefly and migrated it, so run the second block in full.
+Only after `OPERATOR-0.37.3-LIVE`, in the same or a new call:
+```bash
 flux get hr -n kube-system | grep intel-device-plugin-operator      # "...@0.37.3"
-kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m
-kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'   # :0.37.3
 # the new operator's processVolumes() should migrate the DS within ~1 min of becoming leader:
 for i in $(seq 1 18); do
   v=$(kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}')
@@ -339,14 +593,23 @@ If after 3 min the volumes still print the old layout: that is the 0.37.2 failur
 -> §3.5.
 
 3.5 CONTINGENCY (only if §3.4's loop never saw `/dev …` OR §4.1 reads 0 on any node with the DS at the old layout
-and `-prefix=/host`): apply the upstream-confirmed workaround, with the operator at 0.37.3:
+and `-prefix=/host`): apply the upstream-confirmed workaround, ONLY with the operator at 0.37.3. A delete under a
+still-leading 0.37.1 operator just rebuilds the old layout, so the `test` line enforces the version (mirror of the
+§5.2 guard):
 ```bash
+kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m
 kubectl logs -n kube-system deploy/inteldeviceplugins-controller-manager --tail=80 > /tmp/intel-operator-0.37.3.log   # evidence for an upstream report
-kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system
+IMG=$(kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}')
+test "$IMG" = "intel/intel-deviceplugin-operator:0.37.3" && kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system || echo "ABORT-delete: operator image=[$IMG]"
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
 ```
 PASS = recreated within 2 min with the new layout + `-prefix=/host`, then §4 in full. If not back in 2 min -> §5.2.
+Guard tested 2026-12-12 (stubbed `IMG`, delete replaced by an echo): `:0.37.3` -> delete branch; the live read
+today `intel/intel-deviceplugin-operator:0.37.1` -> `ABORT-delete: operator image=[intel/intel-deviceplugin-operator:0.37.1]`;
+empty -> `ABORT-delete: operator image=[]`. On `ABORT-delete`: nothing was deleted; the 0.37.3 operator is not
+the one in charge, so §3.4's `OPERATOR-0.37.3-LIVE` chain did not really pass -> re-run that chain; never delete by
+hand around the guard.
 Record in the window report that 0.37.3's upgrade fix did NOT work here (repo correction + upstream comment on #2416).
 
 3.6 NPU: nothing beyond phase A. The npu controller code is unchanged 0.37.1 -> 0.37.3 (compare shows only image
@@ -354,7 +617,7 @@ tags under `deployments/npu_plugin`).
 
 ## 4. Verification
 
-Gate A = §4.1 + §4.2 after §3.3. Gate B = §4.1-§4.7 after §3.4 (or §3.5).
+Gate A = §4.1 + §4.2 + §4.4 after §3.3. Gate B = §4.1-§4.7 after §3.4 (or §3.5).
 
 4.1 i915 + npu allocatable (NOT capacity), all nodes:
 ```bash
@@ -374,8 +637,8 @@ done
 CONTENTS ASSERTION: 3 pods, each `intel/intel-gpu-plugin:0.37.3`, each logs `0->5 'i915' resources found` and
 `Device plugin for i915 registered` (same lines as §2.4). Guards against: (a) the 0.37.2 broken plugin logs only
 `GPU device plugin started …` / `resource share count = 5` and then nothing (quoted in upstream #2416, same here
-2026-12-01), so no `resources found` line prints; (b) the §1.3 order trap logs `Can't read sysfs folder`
-(gpu_plugin.go:735). Case-insensitive grep; strings from `cmd/gpu_plugin/gpu_plugin.go:503` and
+2026-12-01), so no `resources found` line prints; (b) the §1.3 order trap: the 0.37.1 plugin logs `Can't read
+sysfs folder` (v0.37.1 gpu_plugin.go:708; :735 is the same string in v0.37.3). Case-insensitive grep; strings from `cmd/gpu_plugin/gpu_plugin.go:503` and
 `pkg/deviceplugin/server.go`.
 
 4.3 Instrument (Prometheus via kube-state-metrics; verified live 2026-12-04: per-node 5/5/5 and 1/1/1, and a
@@ -393,40 +656,109 @@ not a pass. There is NO PrometheusRule on this resource (nothing alerted on the 
 the only automated read. kube-state-metrics scrapes every 30 s: wait >= 60 s after §4.1 passes before reading.
 
 4.4 End-to-end allocation probe — one throwaway pod per node requesting one i915 share, so the kubelet must call
-the NEW plugin's Allocate and create a container with the host paths it returns (this is the path
-`convertToHostPath` changed in phase B; a wrong prefix fails container creation). `default` is PSA `baseline`,
-which a plain busybox pod satisfies:
+the NEW plugin's Allocate and create a container with the host paths it returns. In gate A this exercises the
+0.37.3 plugin binary with an empty prefix under the old layout (the state §3.4 may leave in place for weeks); in
+gate B it exercises `convertToHostPath` with `-prefix=/host`, where a wrong prefix fails container creation. `default` is PSA `baseline`,
+which a plain busybox pod satisfies; it has no LimitRange/ResourceQuota (checked 2026-12-12).
+
+Capacity: with CI GPU load all 5 shares of a node can be taken (seen 2026-12-12: nuc14-02 frigate, wyoming-ov-0,
+makemkv + 2 `tnb-responsive-gpu`; nuc14-03 immich x2, jellyfin, memory-machine-app + `tnb-e2e-gpu`). There is no
+GitOps pause for GPU CI that does not edit another component (`ci-runner/the-ninth-banner-tests` quota
+`requests.gpu.intel.com/i915: "13"`, the ARC pool `the-ninth-banner-browser-runners`), so this plan does NOT pause
+CI. Instead each probe (a) waits up to 10 min for a free share on its node, computed by `/tmp/intel-free.py`
+(§2.5c), and (b) runs at `priorityClassName: ci-low` (value -1000, `preemptionPolicy: Never`): without it the
+probe (priority 0) would PREEMPT a running CI shard (`backoffLimitPerIndex: 0`, the shard fails) to take its
+share. Server dry-run 2026-12-12 (nothing persisted): admitted as `ci-low -1000 Never`, requests = limits
+`gpu.intel.com/i915: 1`.
 ```bash
+cat > /tmp/intel-dri-check.py <<'EOF'
+import re, sys
+t = sys.stdin.read().split()
+ok = 'renderD128' in t and any(re.fullmatch(r'card[0-9]+', x) for x in t)
+print(('PASS ' if ok else 'FAIL ') + sys.argv[1] + ' [' + ' '.join(t) + ']')
+EOF
 for n in k8s-nuc14-01 k8s-nuc14-02 k8s-nuc14-03; do
-  kubectl run gpu-probe-${n##*-} -n default --image=busybox:1.37 --restart=Never \
-    --overrides="{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"$n\"},\"containers\":[{\"name\":\"p\",\"image\":\"busybox:1.37\",\"command\":[\"sh\",\"-c\",\"ls /dev/dri\"],\"resources\":{\"limits\":{\"gpu.intel.com/i915\":\"1\"}}}]}}"
+  s=${n##*-}; free=0; ph=none
+  for i in $(seq 1 20); do
+    kubectl get nodes -o json > /tmp/intel-nodes.json && kubectl get pods -A -o json > /tmp/intel-pods.json || break
+    free=$(python3 /tmp/intel-free.py /tmp/intel-nodes.json /tmp/intel-pods.json | awk -v n=$n '$1==n{print $2}')
+    echo "$n try $i free=$free"; [ "${free:-0}" -ge 1 ] && break; sleep 30
+  done
+  if [ "${free:-0}" -lt 1 ]; then echo "INCONCLUSIVE $n: no free i915 share within 10 min"; continue; fi
+  kubectl delete pod gpu-probe-$s -n default --ignore-not-found --wait=true   # leftover of an aborted earlier run
+  kubectl run gpu-probe-$s -n default --image=busybox:1.37 --restart=Never \
+    --overrides="{\"spec\":{\"priorityClassName\":\"ci-low\",\"nodeSelector\":{\"kubernetes.io/hostname\":\"$n\"},\"containers\":[{\"name\":\"p\",\"image\":\"busybox:1.37\",\"command\":[\"sh\",\"-c\",\"ls /dev/dri\"],\"resources\":{\"limits\":{\"gpu.intel.com/i915\":\"1\"}}}]}}"
+  for i in $(seq 1 30); do
+    ph=$(kubectl get pod gpu-probe-$s -n default -o jsonpath='{.status.phase}')
+    [ "$ph" = Succeeded ] && break; [ "$ph" = Failed ] && break; sleep 10
+  done
+  echo "== $n phase=$ph"
+  if [ "$ph" = Succeeded ]; then
+    kubectl logs gpu-probe-$s -n default | python3 /tmp/intel-dri-check.py probe-$s
+  elif [ "$ph" = Pending ] && kubectl describe pod gpu-probe-$s -n default | grep -q -i "insufficient gpu.intel.com/i915"; then
+    echo "INCONCLUSIVE $n: share taken between the free check and scheduling"
+  else
+    echo "FAIL probe-$s phase=$ph"; kubectl describe pod gpu-probe-$s -n default | tail -20
+  fi
+  kubectl delete pod gpu-probe-$s -n default
 done
-sleep 30
-for n in 01 02 03; do echo "== $n $(kubectl get pod gpu-probe-$n -n default -o jsonpath='{.status.phase}')"; kubectl logs gpu-probe-$n -n default; done
-kubectl delete pod gpu-probe-01 gpu-probe-02 gpu-probe-03 -n default
 ```
-CONTENTS ASSERTION: each probe `Succeeded` and its log lists `card0` AND `renderD128`. Guards against: a device spec
-with an unstripped `/host/dev/…` host path -> `CreateContainerError` / `no such file or directory` (phase stays
-`Pending`); zero allocatable -> `Pending` with `Insufficient gpu.intel.com/i915`. nuc14-01 runs 4 of 5 shares, so
-its probe takes the last free share — if a 5th consumer landed there meanwhile, `kubectl describe pod gpu-probe-01
--n default` shows `Insufficient`: that is capacity, not a defect.
+The pre-delete matters: a `gpu-probe-NN` left over from an aborted run makes `kubectl run` fail with
+`AlreadyExists` (shown 2026-12-12 with `--dry-run=server` against an existing pod name in `default`), and the
+phase loop would then read the STALE pod's phase. `--ignore-not-found` keeps the normal case silent (server
+dry-run 2026-12-12 on the absent `gpu-probe-01`: exit 0, no output; without the flag: `NotFound`, exit 1).
+CONTENTS ASSERTION, per node: `PASS probe-NN [...]`, i.e. phase `Succeeded` AND the log holds `renderD128` AND at
+least one entry matching `^card[0-9]+$`. The card index is NOT compared: nuc14-03 enumerates its card as `card1`
+(§2.5b), so the old `card0` assertion failed on a healthy node (live 2026-12-12: jellyfin on nuc14-03 lists
+`by-path card1 renderD128`). Shown to fail (2026-12-12, `/tmp/intel-dri-check.py`): `ls /dev/drix` error text ->
+FAIL; empty -> FAIL; `by-path renderD128` (no card) -> FAIL; `by-path card1` (no render node) -> FAIL;
+`by-path cardX renderD128` -> FAIL; live `by-path card1 renderD128` and `by-path card0 renderD128` -> PASS.
+Guards against: a device spec with an unstripped `/host/dev/…` host path -> `CreateContainerError` / `no such file
+or directory` (phase stays `Pending`, no `Insufficient` event -> the `FAIL probe-NN` branch); container started but
+no render node -> the assertion fails.
+**INCONCLUSIVE is not PASS.** A node that prints INCONCLUSIVE has not had Allocate exercised through the 0.37.3
+plugin's `convertToHostPath`. Gate B stays OPEN: re-run the loop for that node only (`for n in k8s-nuc14-0X; do …`)
+up to two more times. If it is still INCONCLUSIVE, do not record gate B as passed: write `gate B: INCONCLUSIVE on
+<node> (no free i915 share)` in the window record and ask the operator to keep (with §4.1-§4.3/§4.5 green) or roll
+back (§5.2). A `FAIL probe-NN` (any node) -> §5.2, EXCEPT when its describe tail shows `ErrImagePull` /
+`ImagePullBackOff` for busybox (registry, not plugin): fix the pull and re-run that node.
 
 4.5 Real consumers still have the device (running pods keep their allocation; this proves the plugin rolls did not
 yank it):
 ```bash
-kubectl exec -n media deploy/jellyfin -c jellyfin -- ls /dev/dri
-kubectl exec -n home-automation deploy/frigate -c frigate -- ls /dev/dri
-kubectl exec -n media plex-plex-media-server-0 -c plex-plex-media-server-pms -- ls /dev/dri
+kubectl exec -n media deploy/jellyfin -c jellyfin -- ls /dev/dri 2>&1 | python3 /tmp/intel-dri-check.py jellyfin
+kubectl exec -n home-automation deploy/frigate -c frigate -- ls /dev/dri 2>&1 | python3 /tmp/intel-dri-check.py frigate
+kubectl exec -n media plex-plex-media-server-0 -c plex-plex-media-server-pms -- ls /dev/dri 2>&1 | python3 /tmp/intel-dri-check.py plex
 ```
-CONTENTS ASSERTION: each prints `by-path card0 renderD128` (measured 2026-12-04 on jellyfin and frigate). Guards
-against a consumer that is Running but lost its render node (`ls: cannot access '/dev/dri'`).
+CONTENTS ASSERTION: three `PASS` lines (`renderD128` AND one `^card[0-9]+$` entry; the checker is written in §4.4).
+The card index is per node and NOT asserted: live 2026-12-12 jellyfin (nuc14-03) prints
+`PASS jellyfin [by-path card1 renderD128]`, frigate (nuc14-02) and plex (nuc14-01) `[by-path card0 renderD128]`.
+Shown to fail: `ls /dev/drix` in jellyfin (stderr piped in, checker label `bad-missing`) -> `FAIL bad-missing [ls: cannot access '/dev/drix': No
+such file or directory command terminated with exit code 2]`. Guards against a consumer that is Running but lost its
+render node. `wyoming-ov-0` (voice STT, i915) is deliberately NOT exec'd into (do-not-touch); it is covered by §4.6
+(same pod, node, phase, restart count).
 
-4.6 Consumers untouched: re-run §2.5 and `diff /tmp/intel-consumers-before.txt -` on the new output.
-PASS = no diff (same pods, nodes, phase, restart counts).
+4.6 Consumers untouched:
+```bash
+kubectl get pods -A -o json | python3 /tmp/intel-consumers.py | diff /tmp/intel-consumers-before.txt - && echo "PASS consumers unchanged"
+```
+PASS = `PASS consumers unchanged` (same long-running pods, nodes, phase, restart counts, and still
+`PENDING-OUTSIDE-CI: none`). ci-runner churn and terminated Job pods are filtered out by §2.5's script, so CI cannot
+fail this gate. Any diff line = FAIL (a restart of a consumer, a pod that moved, or a Pending production pod);
+a diff caused by a Step 0 roll that was not settled before §2.5 is a procedure error: re-check that consumer's
+`/dev/dri` with the §4.5 checker before deciding.
 
-4.7 Operator + HR floor: `flux get hr -n kube-system | grep intel` (3x True, `@0.37.3`);
-`kubectl get mutatingwebhookconfigurations inteldeviceplugins-mutating-webhook-configuration -o jsonpath='{.webhooks[*].name}'`
-lists no `*.mutator.webhooks.intel.com` entry (HR comment re-check); metrics Service has endpoints:
+4.7 Operator + HR floor: `flux get hr -n kube-system | grep intel` (3x True, `@0.37.3`). Webhook set, EXACT contents:
+```bash
+W=$(kubectl get mutatingwebhookconfigurations inteldeviceplugins-mutating-webhook-configuration -o jsonpath='{.webhooks[*].name}')
+test "$W" = "mdsadeviceplugin.kb.io mgpudeviceplugin.kb.io miaadeviceplugin.kb.io mnpudeviceplugin.kb.io mqatdeviceplugin.kb.io msgxdeviceplugin.kb.io" && echo "PASS webhooks" || echo "FAIL webhooks=[$W]"
+```
+PASS = `PASS webhooks`: exactly the six `*.kb.io` entries. That is what the live object returns today (2026-12-12)
+and what `helm template intel-device-plugins-operator --version 0.37.3` (and 0.37.1) renders with our values
+(`manager.devices: {gpu: true, npu: true}`). Any extra entry or NotFound = FAIL. Shown to fail (2026-12-12): the
+same 0.37.3 render with `sgx: true` added appends `sgx.mutator.webhooks.intel.com` -> `FAIL webhooks=[… sgx.mutator.webhooks.intel.com]`;
+a NotFound object -> `FAIL webhooks=[]`. (This replaces the old absence check "lists no
+`*.mutator.webhooks.intel.com` entry", which an empty/NotFound read passed.) Metrics Service has endpoints:
 `kubectl get endpointslice -n kube-system -l kubernetes.io/service-name=inteldeviceplugins-controller-manager-metrics-service -o jsonpath='{.items[*].ports[*].port}'`
 prints `8443`.
 
@@ -434,17 +766,49 @@ prints `8443`.
 
 Trigger: gate A or gate B fails and is not fixed within 10 min (for B, after §3.5).
 
-5.1 Phase A only (operator still 0.37.1; DS layout never changed -> plain image roll, no delete):
+SHAs come from the window record (§3.2/§3.4), pasted as quoted literals into the FIRST line of the block. The
+revert runs only if `/tmp/intel-sha-check.sh` (§2.7; re-create it from §2.7 if `/tmp` was cleared) prints
+`PASS sha` for every SHA. An empty or unsubstituted value (`PASTE_…`) prints `ABORT-no-sha …` and nothing is
+reverted (dry-tested 2026-12-12: placeholder values -> `ABORT-no-sha`, HEAD unchanged). On `ABORT-no-sha`: do NOT
+push; recover the SHA with the §3.2/§3.4 path-limited `git log -1 --format='%H %s' -- <file>` and re-run.
+
+5.1 Phase A only (operator still 0.37.1; DS layout never changed -> plain image roll, no delete). Use the block for
+the path the window record names (`phaseA=gh` / `phaseA=sed`).
+
+gh path (two squash commits):
 ```bash
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
-git revert --no-edit $SHA_NPU $SHA_GPU
-git log -2 --format=%s ; git show --stat HEAD HEAD~1     # only gpu/ and vpu/ helmrelease.yaml
-git push
-kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m
-kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m
-kubectl get gpudeviceplugin intel-gpu-plugin -o jsonpath='{.spec.image}{"\n"}'     # intel/intel-gpu-plugin:0.37.1
-kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
+SHA_NPU='PASTE_SHA_NPU'; SHA_GPU='PASTE_SHA_GPU'
+sh /tmp/intel-sha-check.sh "$SHA_NPU" vpu | grep '^PASS sha' && sh /tmp/intel-sha-check.sh "$SHA_GPU" gpu | grep '^PASS sha' && git revert --no-edit "$SHA_NPU" "$SHA_GPU" || echo "ABORT-no-sha: check or revert failed, do NOT push"
+git log -2 --format=%s ; git show --stat HEAD HEAD~1     # two Revert commits: one vpu/, one gpu/ helmrelease.yaml
 ```
+sed path (one commit, 2 files):
+```bash
+cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
+SHA_A='PASTE_SHA_A'
+sh /tmp/intel-sha-check.sh "$SHA_A" gpu vpu | grep '^PASS sha' && git revert --no-edit "$SHA_A" || echo "ABORT-no-sha: check or revert failed, do NOT push"
+git log -1 --format=%s ; git show --stat HEAD           # ONE Revert commit: exactly gpu/ and vpu/ helmrelease.yaml
+```
+Both dry-run 2026-12-12 in a scratch repo: the gh block gave two `Revert "fix(helm): update intel-device-plugins-…"`
+commits of 1 file each; the sed block one `Revert` of exactly gpu/ + vpu/ (2 files). PASS = that stat, then:
+```bash
+git push
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m &&
+kubectl wait ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-gpu-plugin:0.37.1 --timeout=5m &&
+kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m &&
+kubectl wait ds/intel-npu-plugin-intel-npu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-npu-plugin:0.37.1 --timeout=5m &&
+kubectl rollout status ds/intel-npu-plugin-intel-npu-plugin -n kube-system --timeout=5m &&
+echo "ROLLBACK-A-LIVE" || echo "FAIL rollback A not live (see the timed-out wait above)"
+kubectl get gpudeviceplugin intel-gpu-plugin -o jsonpath='{.spec.image}{"\n"}'     # intel/intel-gpu-plugin:0.37.1
+```
+Same revision-aware shape as §3.3 (a bare Ready wait passes on the pre-revert 0.37.3 revision). Discrimination is
+the §3.3 measurement mirrored: on live 0.37.1 objects the `=0.37.1` waits print `condition met` rc=0 and the
+`=0.37.3` waits time out rc=1, so on 0.37.3 objects these `=0.37.1` waits block until the revert lands.
+`FAIL rollback A not live` -> wait one more Flux interval and re-run the block; if it fails again, escalate to the
+operator with the printed wait (Flux/Helm problem, not a plugin one).
 Back-to-baseline proof: §4.1 5 5 5 / 1 1 1, §4.2 `0->5 'i915' resources found` on 3 pods at 0.37.1, §2.5 output
 unchanged.
 
@@ -453,22 +817,36 @@ volumes, so after the revert it strips `-prefix` but KEEPS `/host/dev`, and the 
 `/dev/dri` -> allocatable 0. The DS must be recreated by the 0.37.1 operator:
 ```bash
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
-git revert --no-edit $SHA_OP
-git log -1 --format=%s ; git show --stat HEAD     # only app/helmrelease.yaml
+SHA_OP='PASTE_SHA_OP'                                   # literal from the window record (§3.4), either path
+sh /tmp/intel-sha-check.sh "$SHA_OP" app | grep '^PASS sha' && git revert --no-edit "$SHA_OP" || echo "ABORT-no-sha: check or revert failed, do NOT push"
+git log -1 --format=%s ; git show --stat HEAD     # only app/helmrelease.yaml (dry-run 2026-12-12: 1 file)
+```
+PASS = one `Revert` commit touching exactly `app/helmrelease.yaml`; only then, in a NEW call:
+```bash
 git push
+kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m
 kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=condition=Ready --timeout=10m
+kubectl wait deploy/inteldeviceplugins-controller-manager -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-deviceplugin-operator:0.37.1 --timeout=10m
 kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m
-kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'   # MUST print :0.37.1 before the delete
-kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system
+IMG=$(kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}')
+test "$IMG" = "intel/intel-deviceplugin-operator:0.37.1" && kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system || echo "ABORT-delete: operator image=[$IMG]"
 kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 ```
-This returns to the gate-A state (0.37.3 plugin, old layout, no prefix), which gate A proved healthy: §4.1 5 5 5 /
-1 1 1, §4.2 at image 0.37.3. If gate A's state is ALSO unwanted, continue with §5.1 (no further delete: the 0.37.1
+The chartVersion=0.37.1 and Deployment-image=0.37.1 waits (shown live 2026-12-12 to discriminate: `=0.37.3` on
+the current 0.37.1 objects times out rc=1, `=0.37.1` prints `condition met` rc=0) hold the block until the
+reverted operator actually exists, so the IMG guard normally reads `:0.37.1` instead of routinely ABORTing on the
+pre-revert generation. They are deliberately not `&&`-chained into the delete: if one times out, the IMG guard is
+still the last word and prints `ABORT-delete`.
+This returns to the gate-A state (0.37.3 plugin, old layout, no prefix), which gate A (§4.1, §4.2, §4.4) proved
+healthy: §4.1 5 5 5 / 1 1 1, §4.2 at image 0.37.3. If gate A's state is ALSO unwanted, continue with §5.1 (no further delete: the 0.37.1
 operator built this layout). Final back-to-baseline proof: DS volumes `/dev/dri /sys/class/drm
 /var/lib/kubelet/device-plugins /var/run/cdi`, args without `-prefix`, §4.1/§4.2 green. Do NOT delete the DS while
 the operator is still 0.37.3 — the 0.37.3 operator would rebuild the new layout (the 2026-12-01 recovery needed the
-operator rolled back first for exactly this reason).
+operator rolled back first for exactly this reason). The `test "$IMG" = …:0.37.1` line enforces that: tested
+2026-12-12 with the live read (`:0.37.1` -> takes the delete branch), `:0.37.3` -> `ABORT-delete: operator
+image=[intel/intel-deviceplugin-operator:0.37.3]`, empty -> `ABORT-delete: operator image=[]`. On ABORT-delete,
+wait for the operator rollout and re-run that block; never delete by hand around it.
 
 If a GPU consumer went `Pending` during any gap, it schedules on its own once allocatable returns. If Renovate
 re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "reverted by plan intel-fleet-0.37.3"`).
@@ -480,14 +858,30 @@ re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "re
   i915 pod schedules there. Running pods keep their devices (kubelet checkpoint), proven 2026-12-01.
 - Merge ORDER is the safety mechanism: gpu/npu (#650, #651) BEFORE the operator (#652). Never merge all three at
   once and never #652 first (§1.3).
-- `conflicts_with`: flux-oci-chart-sources (same three helmrelease.yaml files and HRs; its Stage 3 is windowed
-  sun-attended:2026-12-13 — this plan must run in a different window, before or after, and whichever runs second
-  must re-read live versions; flux-oci already re-reads VER live), helm-drift-detection (rewrites this DS),
-  frigate-reolink-go2rtc-flv and plex-1.43.6.11212 (i915 consumers that would roll into our gaps),
-  talos-power-tuning-ab and talos-linux-1.14.6 (node/iGPU work), kube-prometheus-stack-93.3.0 (§4.3 reads
-  Prometheus). Reciprocal entries should be added to those plans by the window agent / reviewer, and references to
-  `intel-fleet-0.37.2` (plex) re-pointed here.
+- `conflicts_with`: flux-oci-chart-sources (same three helmrelease.yaml files and HRs; its Stage 3 is vetted and
+  windowed sun-attended:2026-12-20 — this plan must run in a different window, before or after, and whichever runs
+  second must re-read live versions; flux-oci already re-reads VER live), helm-drift-detection (rewrites this DS),
+  frigate-reolink-go2rtc-flv, plex-1.43.6.11212 and makemkv-26.12.2 (i915 consumers that would roll into our gaps;
+  plex and makemkv list this plan reciprocally), talos-power-tuning-ab and talos-linux-1.14.6 (node/iGPU work),
+  etcd-timeouts-5000-500 (etcd/apiserver restarts under phase B's leader election), redis-fleet-8.12.2 (touches
+  `deployment/immich-server`, an i915 consumer, and its immich fallback `rollout restart`s it, which would
+  false-FAIL §4.6; it does not list this plan — its author should add the reciprocal entry).
+- **Any same-night kube-prometheus-stack plan conflicts**, whatever its version: the §2.00 etcd gate and §4.3 both read
+  Prometheus / kube-state-metrics, the window's instrument. The former entry `kube-prometheus-stack-93.3.0` was dead
+  (status superseded, already applied) and is replaced by `kube-prometheus-stack-94.7.1`, the open re-plan successor
+  of the superseded 94.5.0 (it replaces kube-state-metrics and lists this plan reciprocally). If a later kps plan
+  (e.g. the 96.x major stage) exists when this is slotted, it conflicts too.
+- etcd: this plan does not start while `EtcdLeaseRenewalErrorsHigh` fires (§2.00; FAIL live 2026-12-12 at
+  1,227 failed lease calls per 6h), and phase B re-checks it (§3.4). Same gate and same reason as
+  flux-oci-chart-sources, which the operator moved off 2026-12-13 (now sun-attended:2026-12-20) because etcd is "too unstable".
+- i915 consumers: frigate (+npu), **wyoming-ov-0** (production voice STT, OpenVINO on i915, nuc14-02 on
+  2026-12-12; do-not-touch: no exec, no restart — it keeps its device through the plugin rolls like every running
+  pod, and §4.6 confirms it unchanged), makemkv (nuc14-02), immich-ml, immich-server, jellyfin, memory-machine-app
+  (nuc14-03), plex (nuc14-01), plus ephemeral ci-runner GPU shards (ci-low; §2.5 filters them, §4.4 waits for a
+  free share and never preempts them).
 - Step 0 auto-updates of any i915 consumer in the same window must settle before §3.2 or be deferred until after §4.
 - Not for `nightly`: `capability_change: true`, and the last attempt caused a cluster-wide GPU scheduling outage.
-  Best fit: `sat-attended` (09:00, 90 min; this plan 45 min); no reboot.
+  Best fit: `sat-attended` (09:00, 90 min; this plan 70 min incl. two §4.4 probe runs with up to 10 min free-share
+  waits each); no reboot, no HA
+  restart (no ha-voice-link gate needed). Only once §2.00 can pass.
 - ingress/gateway, DNS, storage, CNI: untouched.

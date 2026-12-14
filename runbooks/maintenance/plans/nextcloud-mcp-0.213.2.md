@@ -62,9 +62,9 @@ finding_refs: [F-80459b23, F-9af9baf7] # `finding list --grep nextcloud-mcp` 202
                                       # F-9af9baf7 (version; title still reads "0.184.5 → 0.212.0", script-owned, will re-key)
                                       # plus F-f02df447 (AR-029 accepted residual, not owned by a plan).
 review: null
-status: blocked                       # 2026-11-18 sweep fa131284: 2.7-B measured FAIL (2/4 calendars) on v0.213.2. Unblock when 2.7-B prints PASS on a newer tag.
+status: superseded   # 2026-12-14 final scheduler: RETIRED superseded by nextcloud-mcp-0.263.0; premises FAIL 2/7 (live fork 0.233.0-fix1, PR #258 closed)
 blocked_reason: "upstream bug: nextcloud-mcp _get_calendar_url double-decodes calendar names with a literal %; still present in v0.213.2 and master (2026-11-18). Stay on 0.184.5; operator to file upstream issue (text in 1.7)."
-window: null                          # If ever unblocked: attended slot only (sat/sun), never nightly.
+window: null   # 2026-12-14: retired, no window
 premises:
   - id: image-is-still-0.184.5
     why: >-

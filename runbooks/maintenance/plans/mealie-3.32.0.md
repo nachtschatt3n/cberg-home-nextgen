@@ -1,18 +1,22 @@
 ---
 plan_id: mealie-3.32.0
 component: mealie
-pr: 666                               # Renovate PR "update ghcr.io/mealie-recipes/mealie ( v3.31.0 -> v3.32.0 )", OPEN since 2026-12-03 02:40Z.
+pr: 666                               # Renovate PR, OPEN since 2026-12-03 02:40Z; Renovate retitled it to "( v3.31.0 -> v3.33.0 )"
+                                      # (last updated 2026-12-12 22:13Z, still only touches helmrelease.yaml).
                                       # The plan lands the bump by a direct commit on main (same tag edit + the window guards of section 3),
                                       # then closes #666 as superseded.
 kind: image
-current: "v3.31.0"                    # live on deployment/mealie and in git; /api/app/about reports v3.31.0 (measured 2026-12-03)
-target: "v3.32.0"                     # ghcr.io/mealie-recipes/mealie:v3.32.0, published 2026-12-02 19:58Z, latest, not a pre-release;
-                                      # image config created 2026-12-02T20:03:18Z (amd64)
+current: "v3.31.0"                    # live on deployment/mealie and in git (re-measured 2026-12-14); /api/app/about reported v3.31.0 2026-12-03
+target: "v3.33.0"                     # RE-PLANNED 2026-12-14 from v3.32.0 (refiner: minor-or-major-drift). GitHub release v3.33.0
+                                      # published 2026-12-12 16:50Z, marked Latest, not a pre-release. CHANNEL RESOLVED: ghcr `latest`
+                                      # and `v3.33.0` resolve to the same index digest sha256:43e341f29ce3... (measured 2026-12-14).
+                                      # Image config created 2026-12-12T16:55:22Z (amd64). Alembic tree IDENTICAL to v3.32.0.
 update_type: minor
 risk: medium                          # Not low: two Alembic revisions (one backfills a NOT NULL column from existing meal-plan rows),
                                       # an internet-facing app, and a rollback that needs a DB step. Not high: additive schema with
                                       # downgrade functions, a 17 MB standalone database, a fresh proven dump first, the Chrome-108
-                                      # scan already measured clean (section 1.1), 2 users.
+                                      # scan of the v3.33.0 image already measured clean (section 1.1, 2026-12-14), 2 users.
+                                      # v3.32.0 -> v3.33.0 adds NO revision and no settings change (compare read 2026-12-14).
 est_duration_min: 52                  # pre-checks incl. the target-image Chrome-108 scan 12 + backup gate/restore proof 6 +
                                       # edit/commit/push 3 + Flux, Recreate, migration, Ready and the 10-min 3.6 alert poller 10 +
                                       # verification incl. fridge, login and the two HA readings 14 + release guards/settle 7.
@@ -37,17 +41,17 @@ touches:
     # NOT storage/longhorn: no PVC created/resized/deleted. No CIFS/SMB/NFS PVC is involved at all.
 depends_on: []
 conflicts_with:
-  # Same database server: a mealie-pg image change in the same window confounds the migration and the restore path.
-  - postgres-fleet-18.7-bookworm      # superseded 2026-12-12 (PG19 live); harmless name, nothing to serialize
-  - postgres-fleet-19.0               # executed 2026-12-12; harmless name, nothing to serialize
-  - postgres-digest-refresh-2026-11   # superseded 2026-12-04 (window released); kept only as a harmless name, nothing to serialize
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2, cilium-1.20.5, home-assistant-2026.11.3
   # The 4.4 fridge gate rides the Envoy Lua polyfill; the 4.5 login rides envoy-external + Authentik.
-  - envoy-gateway-1.10.0              # executed 2026-12-01 (a4f69de20); harmless to keep
-  - envoy-proxy-config-distroless-v1.40.0
-  - envoy-proxy-config-distroless-v1.40.2
+  - envoy-gateway-1.10.1              # draft (2026-12-14); changes the Envoy data plane that carries the Family Hub polyfill (4.4)
+                                      # and the login (4.5); its conflicts_with already lists mealie-3.32.0 - reciprocal added here
   # Platform plans that re-render every app-template HelmRelease (this HR is one) or restart the substrate.
-  - flux-oci-chart-sources            # draft (re-planned 2026-12-12), window sun-attended:2026-12-20
+  - flux-oci-chart-sources            # vetted 2026-12-12, window sun-attended:2026-12-20
   - helm-drift-detection              # vetted 2026-12-12 (P1 warn only), window sat-attended:2026-12-19
+  # Added at the 2026-12-14 review: app-template-5.4.0 (draft, risk low) re-labels office/mealie's HelmRelease to chart 5.4.0
+  # in its B2 commit - the SAME file this plan edits (kubernetes/apps/office/mealie/app/helmrelease.yaml, line 12). It already
+  # lists mealie-3.32.0. Not in the same window; an EARLIER window is fine (premise accepts 5.3.0 or 5.4.0, seds dry-tested on both).
+  - app-template-5.4.0
   - longhorn-1.13.0                   # its section 4.4 restarts deploy/mealie as the attach probe
   # Round-2 review 2026-12-12: was missing. Full-detach plan (exclusive: true, draft, proposed sun-attended:2026-12-27): scales
   # deploy/mealie AND deploy/mealie-pg to 0 and back, suspends+restores cronjob/mealie-shopping-sync (would clobber this plan's
@@ -56,17 +60,23 @@ conflicts_with:
   - longhorn-priority-class-critical
   # Reciprocal: pgvector-fleet-1.0.0 (draft) already lists mealie-3.32.0 - it restarts office/affine-pg + office/sure-pg and
   # reads the same Prometheus in its section 4; listed here so the pair is symmetric for --validate and the scheduler.
+  # Same-database-server reason: any future plan that changes the mealie-pg image confounds the migration and the restore
+  # path and must be added here (none open on 2026-12-14; the PG19 roll is done).
   - pgvector-fleet-1.0.0
   - talos-linux-1.14.6
-  - cilium-1.20.5                     # uses the mealie route as an external probe
-  # Same-night kube-prometheus-stack bump would blind 4.6 (live chart 94.4.0; 93.3.0 superseded 2026-12-04).
-  - kube-prometheus-stack-94.5.0      # superseded 2026-12-12 (target drifted to 94.7.1/96.2.1, no successor plan yet);
-                                      # kept so the reason survives - 2.1 still gates on kps lastDeployed in-window
+  # Same-night kube-prometheus-stack bump would blind 4.6 (the window's instrument); 2.1 still gates on kps lastDeployed in-window.
+  - kube-prometheus-stack-94.7.1      # draft (2026-12-14); its conflicts_with already lists mealie-3.32.0 - reciprocal added here
+  # Namespace-wide Alertmanager silence for office in its 2.7 would hide this plan's Mealie* alerts in 4.6.
+  - nextcloud-notify-push-35.0.4      # draft; its conflicts_with already lists mealie-3.32.0 - reciprocal added 2026-12-14
   # mealie-shopping-sync pushes into Home Assistant; an HA restart in the same slot fails that Job (F-5c26f490 / F-004234b4).
-  - home-assistant-2026.11.3
+  # The 4.5 gate is a real Authentik OIDC login; an Authentik server roll in the same slot makes a 4.5 failure unattributable.
+  - authentik-2026.11.0               # draft; its conflicts_with already lists mealie-3.32.0 - reciprocal added 2026-12-14
 exclusive: false
-security_ref: F-3db1cd24              # security finding on v3.31.0; remedy is this bump (detail in sweep_findings only)
-capability_change: true               # HONEST: v3.32.0 changes user-visible behaviour on a family-facing app - redesigned homepage
+security_ref: F-3db1cd24              # security finding on v3.31.0; remedy is this bump (detail in sweep_findings only).
+                                      # v3.33.0 is labelled a security release upstream (dependency swap, section 1.2).
+capability_change: true               # HONEST: v3.31.0 -> v3.33.0 changes user-visible behaviour on a family-facing app. v3.33.0
+                                      # adds: On-Hand foods in the Recipe Finder, manual edit/clear of "last made", new seeded units.
+                                      # Carried from v3.32.0: redesigned homepage
                                       # filters, the favorites PAGE replaced by a filter (old links redirect), auto-search removed,
                                       # AI document import (PDF/Word/ODT), clipboard image paste, persisted meal-plan order, and a new
                                       # opt-in OIDC RP-initiated logout (OIDC_SIGNOUT_ENABLED, default False, we do not set it).
@@ -80,13 +90,14 @@ backup_gate: "pg_dump -Fc of the `mealie` database streamed from the LIVE deploy
   Longhorn backup of mealie-pg-data is block-level and is the second line, not a substitute."
 restore_proof: "Section 3.2 step 4: restore into mealie_restoretest inside the mealie-pg pod, diff alembic head / recipes / users /
   steps / mealplans / ha_synced rows / table count against the live DB, drop the scratch DB. A dump that does not restore is a NO-GO."
-finding_refs: [F-9848e326]            # F-9848e326 = sweep version row for v3.31.0 -> v3.32.0 (queried 2026-12-12)
-review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; expected-position gate fail-proven on live DB
-status: vetted  # 2026-12-12 final scheduler: vetted after round-3 review. HUMAN-GATED (capability-changing), weekend_attended. Earlier: round-2 NEEDS-FIX applied in place: 4.2 dup-position gate replaced by an expected-position gate (fail-proof in 4.2); longhorn-priority-class-critical + pgvector-fleet-1.0.0 added to conflicts_with. Needs re-review; no window until vetted
-window: "sun-attended:2026-12-13"   # 2026-12-12 final scheduler: EARLIEST suitable attended slot (sat 12-12 passed). Slot holds none of
-                                      # helm-drift-detection (sat 12-19), flux-oci-chart-sources (sun 12-20), longhorn-priority-class-critical
-                                      # (sun 12-27), home-assistant-2026.11.3 or authentik-2026.11.0 (both unscheduled). Never nightly.
-                                      # Operator GO required. Fallback if no GO: sat-attended:2026-12-26.
+finding_refs: [F-9848e326, F-616558a1]   # F-9848e326 = sweep version row "mealie v3.31.0 -> v3.33.0" (re-queried 2026-12-14,
+                                      # last seen 2026-12-14). No other mealie image version row open.
+                                      # F-616558a1 = history credential-pattern hit on THIS plan's own 2026-12-12 prose (commit
+                                      # 5b9b3310d, no secret); prose reworded 2026-12-14, see section 1.5 item 3.
+review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
+status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+                #   plan-reviewer pass. HUMAN-GATED (capability-changing), weekend_attended only, never nightly.
+window: "sat-attended:2027-01-16"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED capability_change): a NEW GO naming v3.33.0 is required (the 2026-12-12 GO named v3.32.0); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
 premises:
   - id: live-image-is-v3.31.0
     why: >-
@@ -101,8 +112,12 @@ premises:
   - id: helmrelease-on-app-template-5.3.0
     why: >-
       The values paths the 3.4 seds edit (controllers.main.strategy, upgrade.remediation) are the app-template 5.x schema.
+      5.4.0 is accepted so an app-template-5.4.0 run in an EARLIER window (label-only diff, measured by that plan) does not
+      fail this premise closed; the 3.4/3.8/5.0 seds hit lines 32 and 66 only and were dry-tested on a 5.4.0-labelled copy
+      (2026-12-14, identical hunks). Any other chart version (5.5.0, 6.x) fails. A move in THIS night's Step 0 is caught by 2.1.
+      id kept for stable references.
     run: kubectl get helmrelease -n office mealie -o jsonpath='{.spec.chart.spec.version}'
-    expect_exact: "5.3.0"
+    expect_matches: '^5\.[34]\.0$'
   - id: helmrelease-is-ready
     why: >-
       A not-Ready HelmRelease before the change makes the section 4 Ready gate meaningless.
@@ -144,7 +159,7 @@ premises:
   - id: polyfill-policy-present
     why: >-
       The Chrome-108 verdict (section 1.1) is "nothing beyond what the polyfill covers". Without the policy the fridge is blank
-      regardless of this bump; that is a different incident and must not be attributed to v3.32.0.
+      regardless of this bump; that is a different incident and must not be attributed to v3.33.0.
     run: kubectl get envoyextensionpolicy -n office mealie-array-polyfill -o name
     expect_exact: envoyextensionpolicy.gateway.envoyproxy.io/mealie-array-polyfill
   - id: shopping-sync-not-already-suspended
@@ -164,17 +179,22 @@ sops_refs:
   - docs/sops/authentik.md
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-12"                 # first generated 2026-12-03; re-validated 2026-12-12 (reviewer corrections applied in place:
+generated: "2026-12-14"                 # RE-PLANNED 2026-12-14 for v3.33.0 (scan, alembic tree, dry-tests re-measured). First
+                                        # generated 2026-12-03; re-validated 2026-12-12 (reviewer corrections applied in place:
                                         # live counts, two-way sync contract, findings and conflicts re-measured). Needs a re-review.
-needs_replan: "minor-or-major-drift: upstream moved v3.32.0 -> v3.33.0 (minor); a re-assessment is needed"
-needs_replan_since: "2026-12-13"
 ---
 
-# Mealie - image v3.31.0 -> v3.32.0 (Family Hub scan clean; two Alembic revisions)
+# Mealie - image v3.31.0 -> v3.33.0 (Family Hub scan clean; two Alembic revisions)
+
+> **Re-planned in place 2026-12-14** (plan_id kept): the refiner flagged `minor-or-major-drift` (upstream moved v3.32.0 ->
+> v3.33.0). This revision re-targets v3.33.0, re-ran the central Chrome-108 image scan against the v3.33.0 layers (1.1),
+> compared the Alembic tree (identical: the same two revisions), read the v3.33.0 release notes and the v3.32.0...v3.33.0
+> source compare (1.2), and re-dry-tested every sed (3.3/3.4/3.8/5.0) against the current files. Everything else in the
+> procedure is unchanged because nothing it depends on changed. The plan skips v3.32.0 entirely; v3.33.0 contains it.
 
 ## 1) Summary & why held
 
-Bump `ghcr.io/mealie-recipes/mealie` **v3.31.0 -> v3.32.0** in `kubernetes/apps/office/mealie/app/helmrelease.yaml`
+Bump `ghcr.io/mealie-recipes/mealie` **v3.31.0 -> v3.33.0** in `kubernetes/apps/office/mealie/app/helmrelease.yaml`
 (Renovate PR #666). The pod is `Recreate`d (single replica, RWO `mealie-data`); on start Mealie runs **two** Alembic revisions
 against the standalone `mealie-pg` (`postgres:19.0-bookworm`, PVC `mealie-pg-data`), which is not restarted. Mealie sits on the
 internet-facing Gateway `envoy-external` (accepted under AR-007, unchanged). The `wait-for-pg` busybox init container is NOT part
@@ -186,27 +206,30 @@ fridge runs Chrome 108; upstream declined to support it (mealie-recipes/mealie#9
 polyfill. The app also carries startup migrations (a `db_migration` entry for `mealie` in the same policy file), so the rollback is
 a database operation.
 
-### 1.1 THE CENTRAL GATE - Chrome-108 scan of the v3.32.0 frontend: PASS (measured 2026-12-03)
+### 1.1 THE CENTRAL GATE - Chrome-108 scan of the v3.33.0 frontend: PASS (measured 2026-12-14)
 
 The SOP asks for a running target instance. Instead of a throwaway test app (a cluster change), the planner pulled the
-**v3.32.0 image layers read-only from ghcr.io**, extracted the static frontend Mealie itself serves
-(`/opt/mealie/lib/python3.14/site-packages/mealie/frontend`, the layer that holds `_nuxt/*.js`), served it on `127.0.0.1` and ran
-the unmodified scanner against it. The same was done for v3.31.0 as a **control**, and the scanner was also run against the LIVE
-production URL (v3.31.0). Results:
+**v3.33.0 image layers read-only from ghcr.io** with the exact 2.2 helper (`created 2026-12-12T16:55:22.979507033Z`, one layer
+`sha256:8dddfe21a238...` holding 570 frontend members), extracted the static frontend Mealie itself serves
+(`/opt/mealie/lib/python3.14/site-packages/mealie/frontend`, 429 `_nuxt` entries), served it on `127.0.0.1` and ran the unmodified
+scanner against it. The v3.32.0 image and v3.31.0 control/production rows are the 2026-12-03 measurements, kept for comparison:
 
 | Target | `mealie-chrome108-scan.py` | Hits |
 |---|---|---|
-| v3.32.0 image frontend | `scanned 296 chunks, 6167256 bytes` ... `RESULT: no new unpolyfilled APIs`, **exit 0** | `toSorted/...` (covered by polyfill) in 5 chunks; `AbortSignal.any` (baseline) in 1 chunk |
-| v3.31.0 image frontend (control) | `scanned 297 chunks`, exit 0 | identical hit set |
-| production URL (v3.31.0, live) | `scanned 300 chunks`, exit 0 | identical hit set |
+| **v3.33.0 image frontend (2026-12-14)** | `scanned 296 chunks, 6198370 bytes` ... `RESULT: no new unpolyfilled APIs`, **exit 0** | `toSorted/...` (covered by polyfill) in 5 chunks; `AbortSignal.any` (baseline) in 1 chunk, `DFCqAmGn.js` |
+| v3.32.0 image frontend (2026-12-03) | `scanned 296 chunks, 6167256 bytes`, exit 0 | identical hit set |
+| v3.31.0 image frontend (control, 2026-12-03) | `scanned 297 chunks`, exit 0 | identical hit set |
+| production URL (v3.31.0, live, 2026-12-03) | `scanned 300 chunks`, exit 0 | identical hit set |
 
-**Second, exhaustive pass.** The scanner crawls from `/login/` and caps at 300 chunks, so it can miss a lazily-loaded chunk. The
-same `FEATURES` regexes were applied to **every** `_nuxt/*.js` file in the v3.32.0 image plus `sw.js` and `workbox-*.js` (351
-files, 6.5 MB): the only post-Chrome-108 hits are the polyfill-covered Array methods (5 files) and `AbortSignal.any` (1 file,
-`DFCqAmGn.js`). That one call site was read: `if(AbortSignal.any)return AbortSignal.any(r);let i=new AbortController;...` -
-feature-detected with a manual fallback, the same shape the baseline entry reviewed on v3.30.0. `frontend/package.json` changes only
-the version and the pnpm pin between the tags; no Nuxt/Vite build-target change is in the compare (the compare API truncates at 300
-files, so the scan, not the diff, is the authority).
+**Second, exhaustive pass (2026-12-14, v3.33.0).** The scanner crawls from `/login/` and caps at 300 chunks, so it can miss a
+lazily-loaded chunk. The same `FEATURES` regexes were applied to **every** `_nuxt/*.js` file in the v3.33.0 image plus `sw.js` and
+`workbox-*.js`: `files 351 bytes 6891726`; the only post-Chrome-108 hits are `HIT Array toSorted/toReversed/toSpliced/with covered 5`
+and `HIT AbortSignal.any baseline 1 ['DFCqAmGn.js']` - the same file name and the same feature-detected call site
+(`if(AbortSignal.any)return AbortSignal.any(r);let i=new AbortController;...`) reviewed on v3.32.0/v3.30.0. No `NEW`.
+Between v3.32.0 and v3.33.0, `frontend/package.json` changes only the version and the pnpm pin (12.24.0 -> 12.27.0) and
+`docker/Dockerfile` only the pnpm and uv pins (compare read 2026-12-14; 134 files, under the 300-file truncation limit); no
+Nuxt/Vite build-target change. Frontend source changes are confined to the recipe finder, recipe card section, last-made dialog,
+cookbook ordering, ingredient-parser dialog and locale files.
 
 **What the scan cannot prove:** it is a static regex scan of a fixed API list - it does not catch new JS *syntax* or a CSS feature.
 So the fridge itself remains the final gate (4.4, SOP step 3), and the scan is re-run against production after the bump (4.4).
@@ -214,7 +237,22 @@ Section 2.2 re-runs the image-scan method in the window so a re-tagged image can
 
 ### 1.2 Release notes - what changes, assessed against our wiring
 
-No "BREAKING" heading. Relevant items from https://github.com/mealie-recipes/mealie/releases/tag/v3.32.0 and the source diff:
+**v3.33.0 delta (new in this re-plan)** - https://github.com/mealie-recipes/mealie/releases/tag/v3.33.0 plus the
+v3.32.0...v3.33.0 compare. No "BREAKING" heading; upstream headlines it as a security update and recommends updating promptly
+(the reason is recorded on `security_ref`, not here).
+
+| Item | Source | Impact here |
+|---|---|---|
+| JSON library swap: `orjson` imports redirected to the `meteorjson` fork (#9439) | `pyproject.toml` adds `meteorjson==3.13.0` + `meteorjson-orjson==0.1.0` (the shim that makes `import orjson` load the fork) | Every API response is serialised through it. Exercised by 4.1 (`/api/app/about`), 4.2-4.3 (the shopping-sync read path compares lists/items/extras byte-for-count against the 2.4 baseline) and the 4.5 login. |
+| `PUT /api/households/shopping/items/{id}` now keeps omitted fields unset and copies saved `recipe_references` when omitted (#9370) | `controller_shopping_lists.py::update_one`, `shopping_lists.py::keep_omitted_recipe_references` | Our two-way sync (`shopping-sync-configmap.yaml::save_item`) GETs the full item and PUTs it back whole, so omitted-field semantics do not apply to it. 4.3b (first Job after unsuspend: `pushed=0 ... linked=0`) is the write-path proof. |
+| Unit merge converts recipe quantities (#9371); stable tie order across pages (#9368: `ORDER BY ... , <primary key>` before `LIMIT`) | `shopping_lists.py`, `repository_generic.py` | Read results may order tied rows differently than v3.31.0 - the 2.4/4.3 helper compares COUNTS, not order, so this cannot false-fail it. |
+| "Last made" editable/clearable (#9403): `RecipeLastMade.timestamp` becomes nullable | `schema/recipe/recipe.py` | Additive; no column change (no revision). |
+| On-Hand foods in the Recipe Finder (#8952); new seeded units slice/stalk/sheet/drop (#8991) | seed JSON | Seeds apply to NEW groups only; existing data untouched. Capability change (user-visible). |
+| iCal export no longer ends with an empty line (#9125) | `mealplan_ical_service.py` | Fix only; nothing here consumes the iCal feed in a gate. |
+| authlib 1.9.10 -> 1.9.11, fastapi 0.165.2, uvicorn 0.56.0, SQLAlchemy 2.1.10, openai 3.65.0, others (patch/minor) | `pyproject.toml` | authlib is on the OIDC path - proven by the real login in 4.5. |
+| **No Alembic revision, no `settings.py` change** | `mealie/alembic/versions` listing hashes identical at both tags; `settings.py` not in the compare | 1.3 is unchanged: v3.31.0 -> v3.33.0 runs exactly the two v3.32.0 revisions, head `a136609cde0f`. `OIDC_SIGNOUT_ENABLED` still defaults False. |
+
+**Carried from v3.32.0** (also lands with this bump). Relevant items from https://github.com/mealie-recipes/mealie/releases/tag/v3.32.0 and the source diff:
 
 | Item | Source | Impact here |
 |---|---|---|
@@ -226,23 +264,23 @@ No "BREAKING" heading. Relevant items from https://github.com/mealie-recipes/mea
 | Persisted meal-plan order (#8749) | migration `a136609cde0f` | See 1.3. API responses gain a `position` field (additive) - OpenClaw's `mealie`/`mealplan`/`shoplist` skills read this API; additive fields do not break them. |
 | Reverse-proxy sign-in fixes (#8800, #9223) | frontend/site-settings only | Reverse-proxy auth stays off (`REVERSE_PROXY_AUTH_*` unset, premise). |
 
-### 1.3 The two revisions (read from the v3.32.0 files; live head `f3a1ae61d772`, measured)
+### 1.3 The two revisions (introduced in v3.32.0, unchanged in v3.33.0; live head `f3a1ae61d772`, re-measured 2026-12-14)
 
 ```
 f3a1ae61d772  (live head, v3.31.0)
  +- 08880d089634  ai_provider_settings: ADD COLUMN enrich_non_ai_imports BOOLEAN NOT NULL DEFAULT false   (downgrade: drop column)
  +- a136609cde0f  group_meal_plans: ADD COLUMN position INTEGER; backfill one UPDATE per row from an ordered
                   SELECT (bucket = household, date, week-vs-day); then SET NOT NULL                       (downgrade: drop column)
-                  = v3.32.0 head
+                  = v3.32.0 head = v3.33.0 head (versions directory identical, compared 2026-12-14)
 ```
 
 - Both have real `downgrade()` functions; the only thing a downgrade loses is the new data (stored order of meal-plan entries,
-  the enrich flag). Live: `group_meal_plans`=76 rows (2026-12-12; 71 on 2026-12-03), `ai_provider_settings`=1 row - the backfill
+  the enrich flag). Live: `group_meal_plans`=76 rows (2026-12-12 and 2026-12-14; 71 on 2026-12-03), `ai_provider_settings`=1 row - the backfill
   is trivial.
 - **Atomicity:** `mealie/alembic/env.py` runs all pending revisions inside one `context.begin_transaction()`, and the backfill
   uses `op.get_bind()` (the same connection, no inner session/commit). On Postgres (transactional DDL - the pod logs `Will assume
   transactional DDL`) both revisions commit together or not at all. The plan still gates on the head value, never on "pod Running".
-- **Why a revert alone crash-loops:** `mealie/db/init_db.py::main()` (v3.32.0 lines 115-119, same logic at v3.31.0) calls
+- **Why a revert alone crash-loops:** `mealie/db/init_db.py::main()` (lines 115-119 at v3.32.0 and v3.33.0 - re-read 2026-12-14 - same logic at v3.31.0) calls
   `command.upgrade(cfg, "head")` whenever the DB heads differ from the image's; v3.31.0 has no script for `a136609cde0f`, so it
   raises and exits. Hence section 5 always reads the head first.
 - `alembic` is runnable in the pod: `/opt/mealie/bin/alembic -c /opt/mealie/lib/python3.14/site-packages/mealie/alembic/alembic.ini
@@ -252,18 +290,22 @@ f3a1ae61d772  (live head, v3.31.0)
 ### 1.4 Hold verdict
 
 Not a false positive in shape (the deny rule is a standing gate, and migrations exist), but the substantive risk it guards - a
-blank fridge - was measured absent for this target. What remains is an ordinary minor bump with a small, reversible migration.
+blank fridge - was measured absent for this target (v3.33.0 image, 2026-12-14). What remains is an ordinary minor bump with a small, reversible migration.
 
 ### 1.5 Findings and repo corrections (for the report; nothing planned around silently)
 
 1. `docs/sops/mealie-family-hub-compat.md` step 1 asks for "a throwaway test route with emptyDir storage". Extracting the frontend
    from the image layers (2.2) gives the same bytes without any cluster change; the SOP could name it as the default method.
-2. The scanner's crawl cap (300) is close to the real chunk count (349-351 JS files in v3.31/v3.32); production already scanned
+2. The scanner's crawl cap (300) is close to the real chunk count (349-351 JS files in v3.31/v3.32/v3.33); production already scanned
    exactly 300. A future release can silently exceed the cap. The exhaustive file pass in 2.2 covers this; the script should too.
-3. Sweep finding F-1de8bfdb ("Credential-like pattern in history") is the `synccheck.py` helper written into the retired
-   `mealie-3.30.0` plan. This plan's helper (2.4) uses no `token =`-shaped assignment so it does not re-trigger the history scanner.
+3. Sweep finding F-1de8bfdb ("Credential-like pattern in history", resolved 2026-12-14) was the `synccheck.py` helper written into
+   the retired `mealie-3.30.0` plan. The 2.4 helper code itself assigns no secret literal, but this plan's own 2026-12-12 PROSE
+   (commit 5b9b3310d), which quoted the assignment shape to say the helper avoids it, matched the history scanner and raised
+   F-616558a1 (warning, 2026-12-14 02:28Z; a false positive, no secret). The prose was reworded on 2026-12-14 and no line of this file
+   matches the scanner's regex any more. The old commit stays in history, so the finding needs a DB-side acceptance or close (repo
+   correction, see the report).
 4. `age_waive` for `*mealie*` in `runbooks/auto-update-policy.yaml` lapses 2026-12-31 ("re-decide before it lapses"). Not part of this change.
-5. Security driver: F-3db1cd24 (see DB); bumping to v3.32.0 is the remedy; close it after verification if the next sweep no longer
+5. Security driver: F-3db1cd24 (see DB); bumping to v3.33.0 is the remedy; close it after verification if the next sweep no longer
    raises it.
 6. The shopping sync became TWO-WAY on 2026-12-04 (d1793f19e, one day after this plan was first written). It now keys on
    `extras.ha_uid` / `extras.ha_state` as well as `ha_synced`, ticks Mealie items off from HA state, and adds HA items into Mealie.
@@ -295,18 +337,24 @@ flux get helmreleases   -A | awk 'NR==1 || $5 != "True"'
 kubectl get pods -n office -l app.kubernetes.io/name=mealie
 gh release list -R mealie-recipes/mealie --limit 3 --json tagName,isPrerelease -q '.[]|"\(.tagName) pre=\(.isPrerelease)"'
 kubectl get helmrelease -n monitoring kube-prometheus-stack -o jsonpath='{.status.history[0].chartVersion}{" deployed "}{.status.history[0].lastDeployed}{"\n"}'
-kubectl get helmrelease -n office mealie -o jsonpath='{.spec.chart.spec.version}{"\n"}'
+kubectl get helmrelease -n office mealie -o jsonpath='{.spec.chart.spec.version}{" deployed "}{.status.history[0].chartVersion}{" at "}{.status.history[0].lastDeployed}{"\n"}'
+git log -1 --format='%h %ci %s' -- kubernetes/apps/office/mealie/app/helmrelease.yaml
 ```
-**PASS:** both flux lists print only the header; mealie `1/1 Running`; the newest non-pre-release tag is `v3.32.0`;
+**PASS:** both flux lists print only the header; mealie `1/1 Running`; the newest non-pre-release tag is `v3.33.0`;
 kube-prometheus-stack `lastDeployed` is older than one hour and not being bumped by this window's Step 0; the mealie chart prints
-`5.3.0`. **A chart move in the same window is a STOP, not a re-plan in flight:** open finding F-c5d55409 (app-template chart
-5.3.0 -> 5.4.0 for mealie) must NOT have landed in this night's Step 0. The premise `helmrelease-on-app-template-5.3.0` already
-fails closed on it; this line only makes the reason explicit (the 3.4 seds and the 3.8/5.0 inverses are dry-tested against the
-5.3.0 values layout, and two HelmRelease changes in one window would make a failure unattributable).
-**If a newer 3.32.x / 3.33.x exists: STOP** and refresh this plan in place for the new target (new release notes, new scan) -
+`5.3.0` or `5.4.0` (spec and `deployed` equal) **and did NOT move in this night's Step 0**: the `at` timestamp and the last git
+commit on the HelmRelease file are both older than this window's start (measured 2026-12-14: `5.3.0 deployed 5.3.0 at
+2026-12-01T08:34:25Z`, commit `89e9523aa` 2026-12-01). **A chart move in the same window is a STOP, not a re-plan in flight:**
+open finding F-c5d55409 / Renovate #712 (app-template 5.3.0 -> 5.4.0) and the `app-template-5.4.0` plan (B2 re-labels this
+HelmRelease) may have landed in an EARLIER window - that is fine, the 3.4/3.8/5.0 seds only touch lines 32 and 66 and were
+dry-tested on a 5.4.0-labelled copy with identical hunks (2026-12-14) - but not tonight: two HelmRelease changes in one window
+would make a failure unattributable. A `lastDeployed` inside this window, or a commit on that file since the window began,
+fails this gate (the premise `helmrelease-on-app-template-5.3.0` accepts 5.3.0/5.4.0 and so cannot see a same-night move; this
+line can). Any chart other than 5.3.0/5.4.0 already fails the premise.
+**If a newer 3.33.x / 3.34.x exists: STOP** and refresh this plan in place for the new target (new release notes, new scan) -
 never bump to a tag whose frontend was not scanned.
 
-**2.2 Re-run the Chrome-108 scan against the v3.32.0 IMAGE (the central gate, re-measured in the window).** Read-only: pulls
+**2.2 Re-run the Chrome-108 scan against the v3.33.0 IMAGE (the central gate, re-measured in the window).** Read-only: pulls
 public layers from ghcr.io and serves them on loopback. Untrusted download goes in its own empty directory; the scripts live in a
 different one.
 
@@ -332,7 +380,7 @@ for l in m["layers"]:
     if any(x.name.endswith(".js") and "/_nuxt/" in x.name for x in mem):
         tf.extractall(out, members=mem, filter="data"); print("extracted", len(mem), "from", l["digest"][:19])
 PY
-python3 -I "$W/tools/pull.py" v3.32.0 "$W/img"
+python3 -I "$W/tools/pull.py" v3.33.0 "$W/img"
 FE="$W/img/opt/mealie/lib/python3.14/site-packages/mealie/frontend"; ls "$FE/_nuxt" | wc -l
 (cd "$FE" && exec python3 -m http.server 18332 --bind 127.0.0.1 >/dev/null 2>&1) & SRV=$!; sleep 2
 python3 runbooks/mealie-chrome108-scan.py http://127.0.0.1:18332; echo "scan_exit=$?"
@@ -348,13 +396,13 @@ for name, (rx, since, cov) in s.FEATURES.items():
     if hits: print("HIT", name, "covered" if cov else ("baseline" if name in s.json.loads(s.BASELINE.read_text()) else "NEW"), len(hits))
 PY
 ```
-**PASS:** `created 2026-12-02T20:03:18...` (a different value means the tag was re-pushed: re-read before going on); `_nuxt`
+**PASS:** `created 2026-12-12T16:55:22...` (a different value means the tag was re-pushed: re-read before going on); `_nuxt`
 lists ~429 entries; the scanner prints `RESULT: no new unpolyfilled APIs` and `scan_exit=0` with **>= 250 chunks scanned**; the
 exhaustive pass prints `files` >= 340 and only `HIT ... covered` / `HIT ... baseline` lines - **no `NEW`**.
 **This gate can fail:** `scan_exit=1` prints `NEW:` lines (a post-108 API not covered) - STOP, follow SOP step 2 (extend the
 polyfill / baseline after review / fork decision) and do not bump in this window. `scan_exit=2` or `only N JS chunks readable`
-means the scan was blind (server not up, wrong path) - never a pass. Measured by the planner on 2026-12-03: 296 chunks, exit 0;
-351 files, hits = covered x5, baseline x1.
+means the scan was blind (server not up, wrong path) - never a pass. Measured by the planner on 2026-12-14 against v3.33.0: 296 chunks, exit 0;
+351 files, hits = covered x5, baseline x1 (same as v3.32.0 on 2026-12-03).
 
 **2.3 Database baseline** (`kubectl exec` cannot be a premise). Section 4 diffs against it.
 
@@ -430,7 +478,10 @@ the 4.3b reference). A non-zero `would_push` is items waiting for the next tick:
 start the window only from a quiet `done:` line.
 Measured 2026-12-12 (this exact helper, live): `lists=1 items=106 ha_synced=106 ha_exclude=0 would_push=0 ha_uid=83
 ha_state_open=1 ha_state_done=105`; Job log `home assistant list holds 102 item(s), 1 open` + the all-zero `done:` line above.
-The helper reads the token from `os.environ["MEALIE_BEARER"]` with no `token =`-shaped assignment (F-1de8bfdb). `haopen.py` is
+These figures are STALE: the live Job log read 2026-12-14 (~08:20Z) says `home assistant list holds 18 item(s), 12 open` with the
+same all-zero `done:` line (the reviewer read `7 item(s), 1 open` earlier the same day) - the household list moves daily. Only the
+in-window readings (`$W/sync-before.txt`, `HA_OPEN_PRE`) are references; never compare against a number printed in this file.
+The helper takes its bearer from the process environment (exported above) and assigns no secret literal (F-1de8bfdb). `haopen.py` is
 used in 4.3b; it is a read-only `todo.get_items` call (dry-run 2026-12-12: `ha_items=102 ha_open=1`, equal to the Job log).
 
 **2.5 Polyfill and OIDC baseline BEFORE the change** (so a section 4 failure is attributable).
@@ -476,7 +527,7 @@ loaded the 4.6 alert gates are inert: STOP and fix the rule first (a rule that i
 **3.1 Active-update marker** (`application-update.md` Step 1).
 
 ```bash
-runbooks/update-marker.sh add mealie office 2 "image v3.31.0->v3.32.0"
+runbooks/update-marker.sh add mealie office 2 "image v3.31.0->v3.33.0"
 ```
 
 **3.2 BACKUP GATE and RESTORE PROOF (mandatory; `rollback_class: backup-restore`).** Nothing is pushed before it passes.
@@ -484,19 +535,19 @@ runbooks/update-marker.sh add mealie office 2 "image v3.31.0->v3.32.0"
 ```bash
 umask 077
 DUMP_DIR="$HOME/backups/mealie"; mkdir -p "$DUMP_DIR"
-DUMP="$DUMP_DIR/mealie-pre-v3.32.0-$(date +%Y%m%d_%H%M%S).dump"; echo "$DUMP"
+DUMP="$DUMP_DIR/mealie-pre-v3.33.0-$(date +%Y%m%d_%H%M%S).dump"; echo "$DUMP"
 # 1. stream the dump out (783235 bytes in the planner's read-only probe, 2026-12-03)
 kubectl exec -n office deploy/mealie-pg -- pg_dump -U mealie -d mealie -Fc > "$DUMP"
 cp "$W/baseline.txt" "$DUMP.counts.txt"; SIZE=$(stat -f %z "$DUMP"); echo "size=$SIZE"
 # 2. copy into the pod (pg_restore needs a seekable file; stdin hangs) and prove both copies identical
-kubectl exec -i -n office deploy/mealie-pg -- sh -c 'cat > /tmp/mealie-pre-v3.32.0.dump' < "$DUMP"
+kubectl exec -i -n office deploy/mealie-pg -- sh -c 'cat > /tmp/mealie-pre-v3.33.0.dump' < "$DUMP"
 LOCAL_SHA=$(shasum -a 256 "$DUMP" | cut -d' ' -f1)
-POD_SHA=$(kubectl exec -n office deploy/mealie-pg -- sha256sum /tmp/mealie-pre-v3.32.0.dump | cut -d' ' -f1)
+POD_SHA=$(kubectl exec -n office deploy/mealie-pg -- sha256sum /tmp/mealie-pre-v3.33.0.dump | cut -d' ' -f1)
 echo "local=$LOCAL_SHA"; echo "pod  =$POD_SHA"
 # 3. list the archive IN THE POD (pg 19 archive; the Mac's pg_restore cannot read it)
-N=$(kubectl exec -n office deploy/mealie-pg -- pg_restore -l /tmp/mealie-pre-v3.32.0.dump | grep -c 'TABLE DATA'); echo "table_data=$N"
+N=$(kubectl exec -n office deploy/mealie-pg -- pg_restore -l /tmp/mealie-pre-v3.33.0.dump | grep -c 'TABLE DATA'); echo "table_data=$N"
 # 4. RESTORE PROOF into a scratch database, diff counts, drop it
-kubectl exec -n office deploy/mealie-pg -- sh -c 'createdb -U mealie mealie_restoretest && pg_restore -U mealie -d mealie_restoretest --no-owner --exit-on-error /tmp/mealie-pre-v3.32.0.dump'; RESTORE_EXIT=$?; echo "restore_exit=$RESTORE_EXIT"
+kubectl exec -n office deploy/mealie-pg -- sh -c 'createdb -U mealie mealie_restoretest && pg_restore -U mealie -d mealie_restoretest --no-owner --exit-on-error /tmp/mealie-pre-v3.33.0.dump'; RESTORE_EXIT=$?; echo "restore_exit=$RESTORE_EXIT"
 for DB in mealie mealie_restoretest; do
   kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d $DB -At \
     -c "select 'alembic_head='||version_num from alembic_version" -c "select 'recipes='||count(*) from recipes" \
@@ -536,7 +587,7 @@ sed -i '' '/^spec:$/a\
 ' "$F"
 git --no-pager diff -U0 -- "$F"
 ```
-**Expected diff (dry-tested on a scratch copy, BSD sed, 2026-12-03; re-tested 2026-12-12 on the current file after adefd461d):**
+**Expected diff (dry-tested on a scratch copy, BSD sed, 2026-12-03; re-tested 2026-12-12 and 2026-12-14 on the current file):**
 `7a8` / `>   suspend: true` - one line.
 
 **3.4 The tag edit plus the attended-run guard** (`application-update.md`: a startup-migration app must not be auto-rolled-back
@@ -544,12 +595,12 @@ mid-attempt - Helm's rollback would put v3.31.0 against a migrated DB and crash-
 
 ```bash
 F=kubernetes/apps/office/mealie/app/helmrelease.yaml
-sed -i '' 's/^\(              tag: \)v3\.31\.0$/\1v3.32.0/' "$F"
+sed -i '' 's/^\(              tag: \)v3\.31\.0$/\1v3.33.0/' "$F"
 sed -i '' '/^  upgrade:/,/^  uninstall:/ s/^      retries: 3$/      retries: 0\
       remediateLastFailure: false/' "$F"
 git --no-pager diff -U0 -- "$F"
 ```
-**Expected diff (dry-tested on a scratch copy, BSD sed, 2026-12-03; identical on re-test 2026-12-12):**
+**Expected diff (dry-tested on a scratch copy, BSD sed, 2026-12-03; re-tested 2026-12-14 with the v3.33.0 replacement):**
 ```
 32c32,33
 <       retries: 3
@@ -559,7 +610,7 @@ git --no-pager diff -U0 -- "$F"
 66c67
 <               tag: v3.31.0
 ---
->               tag: v3.32.0
+>               tag: v3.33.0
 ```
 Only `upgrade.remediation` changes (`install.remediation.retries: 3` is above the range and untouched); the busybox `tag: "1.38.0"`
 line does not match. Do not use `yq -i` (reformats comments/flow maps). Do not add `OIDC_SIGNOUT_ENABLED` or any
@@ -569,10 +620,11 @@ line does not match. Do not use `yq -i` (reformats comments/flow maps). Do not a
 
 ```bash
 cat > "$W/msg1.txt" <<'EOF'
-fix(mealie): image v3.31.0 -> v3.32.0 (attended; 2 migrations; shopping-sync suspended)
+fix(mealie): image v3.31.0 -> v3.33.0 (attended; 2 migrations; shopping-sync suspended)
 
-Family Hub Chrome-108 scan of the v3.32.0 frontend: exit 0, nothing beyond
-the polyfill/baseline. Two Alembic revisions (f3a1ae61d772 -> a136609cde0f).
+Family Hub Chrome-108 scan of the v3.33.0 frontend: exit 0, nothing beyond
+the polyfill/baseline. Two Alembic revisions (f3a1ae61d772 -> a136609cde0f),
+both from v3.32.0 (v3.33.0 adds none).
 Pre-upgrade pg_dump taken and its restore proven in a scratch database.
 
 Window-scoped guards, released in the follow-up commit once verified:
@@ -641,8 +693,10 @@ PASS = at least one sample for `$NEWPOD` (count `1`). If neither the pending ent
 current pod started 2026-12-01 (outside it), and `MealiePodNotReady` has not been pending in the last week - so the window's own
 Recreate gap is the only known-bad sample available.
 
-**etcd-stall note (2026-12-12).** etcd is stalling (`EtcdLeaseRenewalErrorsHigh`); leader-elected controllers, helm-controller
-included, restart several times a day. If after a helm-controller restart the HelmRelease shows a stuck `pending-upgrade` /
+**etcd-stall note (2026-12-12, refreshed 2026-12-14).** etcd stalled on 2026-12-11/12 (`EtcdLeaseRenewalErrorsHigh`, 1,000-1,700
+failed lease calls per 6h) and leader-elected controllers, helm-controller included, restarted several times a day. It has since
+calmed: `sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[6h]))` read 84 on 2026-12-14 ~08:20Z and the alert was
+not firing. A relapse is still possible, so the instruction stands: if after a helm-controller restart the HelmRelease shows a stuck `pending-upgrade` /
 `another operation (install/upgrade/rollback) is in progress`, run `flux reconcile hr mealie -n office --force` ONCE with the
 guards still on (retries 0 / remediateLastFailure false, CronJob suspended). Do not retry by editing git. If it is still stuck,
 stop and go to section 5 by reading the alembic head first.
@@ -659,17 +713,18 @@ sed -i '' '/^  upgrade:/,/^  uninstall:/ {
 s/^      retries: 0$/      retries: 3/
 }' kubernetes/apps/office/mealie/app/helmrelease.yaml
 sed -i '' '/^  suspend: true$/d' kubernetes/apps/office/mealie/app/shopping-sync-cronjob.yaml
-git --no-pager diff -U0 -- kubernetes/apps/office/mealie/app/    # exactly the two inverse hunks; tag stays v3.32.0
-printf 'chore(mealie): release window guards after v3.32.0 verification\n\nPlan: runbooks/maintenance/plans/mealie-3.32.0.md\n' > "$W/msg2.txt"
+git --no-pager diff -U0 -- kubernetes/apps/office/mealie/app/    # exactly the two inverse hunks; tag stays v3.33.0
+printf 'chore(mealie): release window guards after v3.33.0 verification\n\nPlan: runbooks/maintenance/plans/mealie-3.32.0.md\n' > "$W/msg2.txt"
 # append the attribution trailer lines to $W/msg2.txt
 git commit --only kubernetes/apps/office/mealie/app/helmrelease.yaml kubernetes/apps/office/mealie/app/shopping-sync-cronjob.yaml -F "$W/msg2.txt"
 git log -1 --format=%s; git show --stat HEAD
 C2=$(git rev-parse HEAD); git push origin main
 T2=$(date +%s); printf 'C2=%s\nT2=%s\n' "$C2" "$T2" >> "$HOME/backups/mealie/mealie-3.32.0.state.env"
 ```
-**Dry-test result (scratch copies, 2026-12-03):** after 3.3+3.4+3.8 the cronjob file is byte-identical to the original and the
-HelmRelease differs only in `66c66 tag: v3.31.0 -> v3.32.0`.
-Then run 4.3b and 4.6, `runbooks/update-marker.sh clear mealie`, and
+**Dry-test result (scratch copies, 2026-12-03; re-run 2026-12-14 for v3.33.0):** after 3.3+3.4+3.8 the cronjob file is byte-identical to the original and the
+HelmRelease differs only in `66c66 tag: v3.31.0 -> v3.33.0`.
+Then run 4.3b until it has printed `JOB_AFTER_T2` (and passed), and only THEN 4.6 (its KubeJobFailed-after-`T2` conjunct needs
+a post-`T2` Job to judge), `runbooks/update-marker.sh clear mealie`, and
 `gh pr close 666 --comment "landed directly on main with window guards (mealie-3.32.0 plan)"`.
 
 ## 4) Verification
@@ -683,7 +738,7 @@ kubectl get pods -n office -l app.kubernetes.io/name=mealie -o jsonpath='{range 
 kubectl exec -n office deploy/mealie -c main -- python3 -c "import json,urllib.request; print(json.load(urllib.request.urlopen('http://127.0.0.1:9000/api/app/about')).get('version'))"
 kubectl get helmrelease -n office mealie -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 ```
-**PASS:** exactly one pod, image `...:v3.32.0`, `ready=true`; about prints `v3.32.0`; HelmRelease `True`.
+**PASS:** exactly one pod, image `...:v3.33.0`, `ready=true`; about prints `v3.33.0`; HelmRelease `True`.
 Fails visibly on the old generation (`v3.31.0`) or a crash-looping pod (`ready=false`).
 
 ### 4.2 CONTENTS ASSERTION 1 - schema landed exactly, nothing lost
@@ -724,7 +779,7 @@ household, no week entries - measured 2026-12-12), so no group can ever hold two
 set to a global 0..75 numbering, to all-NULL and to all-1 (all three wrong). The new gate recomputes, per bucket, the position the
 upstream backfill assigns - the exact `ORDER BY` of `a136609cde0f.upgrade()` (`end_date`, entry-type rank, `created_at DESC`,
 `id`), numbered 0..n-1 per (`users.household_id`, `date`, `end_date is not null`) - and counts rows whose stored `position`
-differs. Buckets with any row created/updated at or after `T0` (the 3.5 push) are excluded whole, because v3.32.0's
+differs. Buckets with any row created/updated at or after `T0` (the 3.5 push) are excluded whole, because v3.33.0's
 `RepositoryMeals._insert_position` / `reorder` legitimately renumber a bucket on a household add/move (they bump `update_at` via
 the ORM `onupdate`); the backfill's raw `UPDATE ... SET position` does NOT touch `update_at` and `group_meal_plans` has no
 triggers (measured: 0), so backfilled rows stay in scope. On this DB the only correct outcome is `position=0` on every row.
@@ -766,21 +821,50 @@ CronJob suspended `ha_state` should not move at all - if the re-read still diffe
 new version), not household traffic. FAIL => do not run 3.8; section 5.
 
 **4.3b After 3.8 (unsuspend).** Before running 3.8, re-take the HA reading (`HA_OPEN_PRE38`), same commands as in 3.3 but
-`tee "$W/ha-pre38.txt"`. Then the first Job after `T2`:
+`tee "$W/ha-pre38.txt"`. Then the first Job SCHEDULED after `T2` - never the newest Job by name alone (round-3 review
+2026-12-14): before Flux applies the 3.8 unsuspend and the next `*/5` tick, the newest Job is the PRE-window one, which 2.4
+required to end with the all-zero `done:` line, so reading it would print PASS whether or not the extras/links were lost.
 ```bash
+[ -n "$T2" ] || . "$HOME/backups/mealie/mealie-3.32.0.state.env"; echo "T2=${T2:-MISSING}"
 cat "$W/ha-pre.txt" "$W/ha-pre38.txt"
-kubectl get jobs -n office --sort-by=.metadata.creationTimestamp | grep mealie-shopping-sync | tail -2
-kubectl logs -n office "job/$(kubectl get jobs -n office --sort-by=.metadata.creationTimestamp -o name | grep mealie-shopping-sync | tail -1 | cut -d/ -f2)" | tail -2
+# (1) the unsuspend is LIVE (Flux applied C2)
+kubectl get cronjob -n office mealie-shopping-sync -o jsonpath='suspend={.spec.suspend}{"\n"}'
+# (2) the newest Job was SCHEDULED after T2 (CronJob Job-name suffix = scheduled epoch-MINUTES)
+J=$(kubectl get jobs -n office --sort-by=.metadata.creationTimestamp -o name | grep mealie-shopping-sync | tail -1 | cut -d/ -f2); echo "J=${J:-NONE}"
+[ -n "$J" ] && [ -n "$T2" ] && [ $(( ${J##*-} * 60 )) -gt "$T2" ] && echo JOB_AFTER_T2 || echo STALE_JOB_WAIT
+# (3) that Job's outcome and log
+kubectl get job -n office "$J" -o jsonpath='complete={.status.conditions[?(@.type=="Complete")].status}{"\n"}'
+kubectl logs -n office "job/$J" | tail -2
 ```
-**PASS:** the Job is `Complete` and its log ends `done: pushed=0 ha_to_mealie=<a> mealie_ticked=<b> ha_ticked=0 ha_reopened=0
-mealie_reopened=0 linked=0`. `ha_to_mealie` and `mealie_ticked` may be non-zero - voice/Alexa changes on HA build up while the
+**PASS requires all of:** (1) prints `suspend=false`; (2) prints `JOB_AFTER_T2`; (3) prints `complete=True` and the log ends
+`done: pushed=0 ha_to_mealie=<a> mealie_ticked=<b> ha_ticked=0 ha_reopened=0 mealie_reopened=0 linked=0`.
+**On `suspend=true` or `STALE_JOB_WAIT`: wait 5 minutes and re-run the whole block; never accept a pre-`T2` Job.** If it is still
+`suspend=true` 15 minutes after the C2 push, check `flux get kustomizations -n office mealie` (the Kustomization that applies the
+CronJob; verified live 2026-12-14) - do not edit git to retry. A catch-up Job the controller creates on unsuspend for a missed pre-`T2` slot
+(`startingDeadlineSeconds: 120`) also reads `STALE_JOB_WAIT` - deliberately conservative; the next tick is unambiguous.
+**Fail-proof of gate (2)** (measured 2026-12-14 against the live Job `mealie-shopping-sync-29953955`, scheduled 08:35:00Z =
+`29953955*60`, its annotation `batch.kubernetes.io/cronjob-scheduled-timestamp` agrees; same results in zsh and bash):
+
+| Input | Output |
+|---|---|
+| `T2` 2 min before the Job's slot (known-good) | `JOB_AFTER_T2` |
+| `T2` = the Job's slot minute / 1 min after it (pre-window Job, known-bad) | `STALE_JOB_WAIT` / `STALE_JOB_WAIT` |
+| `T2` empty (state file missing) | `STALE_JOB_WAIT` |
+| no Job found (`J` empty) | `STALE_JOB_WAIT` |
+| non-numeric suffix (a manually created Job) | `STALE_JOB_WAIT` |
+
+The `[ -n "$T2" ]` / `[ -n "$J" ]` guards are load-bearing: WITHOUT them zsh evaluates `[ N -gt "" ]` as `N > 0` and printed
+`JOB_AFTER_T2` for an empty `T2` (fail-open, measured), and an empty `J` aborts the line with a math error and no verdict.
+Gate (1) prints `suspend=false` today (live CronJob) and `suspend=true` while the 3.3 guard is applied. Gate (3) prints
+`complete=` (empty) for a failed or still-running Job. `ha_to_mealie` and `mealie_ticked` may be non-zero - voice/Alexa changes on HA build up while the
 CronJob is suspended - but only up to the HA/Alexa list activity during the suspension: `ha_to_mealie` <= the rise of `ha_open`
 from `ha-pre.txt` to `ha-pre38.txt` (plus any items added between that reading and the Job), and `mealie_ticked` <= the items
 ticked/removed on HA in that time. If the HA readings were not taken, accept `ha_to_mealie + mealie_ticked <= 5` as voice traffic.
 **FAIL - links were lost:** `pushed` > 0, `linked` > 0, or `ha_to_mealie` close to the HA open-item count (`ha_open` in
 `ha-pre38.txt`, 1 on 2026-12-12). Then re-suspend (the 3.3 sed, commit by path, push) and go to section 5.
-Reference (2026-12-12, CronJob running normally): `home assistant list holds 102 item(s), 1 open` /
-`done: pushed=0 ha_to_mealie=0 mealie_ticked=0 ha_ticked=0 ha_reopened=0 mealie_reopened=0 linked=0`.
+Shape reference (CronJob running normally): `home assistant list holds <n> item(s), <m> open` /
+`done: pushed=0 ha_to_mealie=0 mealie_ticked=0 ha_ticked=0 ha_reopened=0 mealie_reopened=0 linked=0`. The counts are not a
+reference: 102/1 on 2026-12-12, 7/1 and 18/12 on 2026-12-14 - use the in-window `ha-pre.txt` / `ha-pre38.txt` readings.
 
 ### 4.4 CONTENTS ASSERTION 3 - the Family Hub still renders (the reason this plan exists)
 
@@ -810,7 +894,11 @@ redirected to Authentik's end-session page - that would mean `OIDC_SIGNOUT_ENABL
 Fails on: a changed redirect (scope/redirect_uri drift), an authlib error at the callback (`[OIDC]` lines in
 `kubectl logs -n office deploy/mealie -c main --tail=100`), or an unexpected IdP logout redirect.
 
-### 4.6 Settle, alerts, instruments (10 minutes after the rollout)
+### 4.6 Settle, alerts, instruments (10 minutes after the rollout, and only after 4.3b printed `JOB_AFTER_T2`)
+
+**Ordering precondition (round-3 review 2026-12-14):** run 4.6 only once 4.3b has printed `JOB_AFTER_T2` for a Job that is
+`complete=True`. Before that, "no office mealie-shopping-sync Job failed after `T2`" is vacuously true - no post-`T2` Job exists
+yet - so an empty KubeJobFailed list would mean nothing. Record that Job name (`J`) in the run log next to the 4.6 result.
 
 > **CONTROL:** alertname MealiePodNotReady - not firing (rule loaded per 2.7).
 > **CONTROL:** alertname MealiePodCrashLooping - not firing.
@@ -849,11 +937,11 @@ kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie -At -c "sele
 
 **5.0 The rollback commit R1 changes the TAG only and keeps (or re-applies) the guards.** Never `git revert` C1/C2 here: reverting
 C1 also restores `retries: 3` and unsuspends the CronJob at the moment v3.31.0 is guaranteed to crash-loop on the migrated DB, and
-Helm remediation would then roll FORWARD to v3.32.0 onto a half-restored DB. Never revert by `HEAD` either (shared worktree).
+Helm remediation would then roll FORWARD to v3.33.0 onto a half-restored DB. Never revert by `HEAD` either (shared worktree).
 
 ```bash
 HR=kubernetes/apps/office/mealie/app/helmrelease.yaml; CJ=kubernetes/apps/office/mealie/app/shopping-sync-cronjob.yaml
-sed -i '' 's/^\(              tag: \)v3\.32\.0$/\1v3.31.0/' "$HR"
+sed -i '' 's/^\(              tag: \)v3\.33\.0$/\1v3.31.0/' "$HR"
 grep -q '^      remediateLastFailure: false$' "$HR" || sed -i '' '/^  upgrade:/,/^  uninstall:/ s/^      retries: 3$/      retries: 0\
       remediateLastFailure: false/' "$HR"
 grep -q '^  suspend: true$' "$CJ" || sed -i '' '/^spec:$/a\
@@ -861,7 +949,7 @@ grep -q '^  suspend: true$' "$CJ" || sed -i '' '/^spec:$/a\
 ' "$CJ"
 git --no-pager diff -U0 -- kubernetes/apps/office/mealie/app/
 ```
-**Dry-tested (scratch copies, 2026-12-03) from BOTH start states** (guards still in after 3.5; guards released after 3.8): both
+**Dry-tested (scratch copies, 2026-12-03; the released-guards start state re-run 2026-12-14 with the v3.33.0 tag) from BOTH start states** (guards still in after 3.5; guards released after 3.8): both
 produce the same files = pre-window files + the two guard hunks, tag `v3.31.0`.
 ```bash
 printf 'fix(mealie): roll back image to v3.31.0 (guards kept until the DB is verified)\n\nPlan: runbooks/maintenance/plans/mealie-3.32.0.md\n' > "$W/msg-r1.txt"
@@ -878,7 +966,7 @@ unchanged schema. Go to 5.3.
 **5.2 Head moved (`08880d089634` or `a136609cde0f`): R1 + ONE DB step.**
 
 *Option A - `alembic downgrade` (PREFERRED here; keeps everything written since the upgrade; costs only the new meal-plan order and
-the enrich flag).* Both revisions have plain `drop_column` downgrades (section 1.3). Run it from the **v3.32.0** pod, i.e. BEFORE
+the enrich flag).* Both revisions have plain `drop_column` downgrades (section 1.3). Run it from the **v3.33.0** pod, i.e. BEFORE
 pushing R1 (the v3.31.0 image does not have the scripts):
 
 ```bash
@@ -886,7 +974,7 @@ kubectl exec -n office deploy/mealie -c main -- sh -c 'cd /tmp && /opt/mealie/bi
 kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie -At -c "select version_num from alembic_version" \
   -c "select count(*) from information_schema.columns where (table_name='group_meal_plans' and column_name='position') or (table_name='ai_provider_settings' and column_name='enrich_non_ai_imports')"
 ```
-**Expected:** `f3a1ae61d772` and `0`. Then push R1 (5.0). If the v3.32.0 pod is not running (cannot exec), or the output differs,
+**Expected:** `f3a1ae61d772` and `0`. Then push R1 (5.0). If the v3.33.0 pod is not running (cannot exec), or the output differs,
 use Option B. Not rehearsed on this database; `alembic current` through the same binary and ini was verified 2026-12-03.
 
 *Option B - exact restore from the 3.2 dump (AUTHORITATIVE; loses writes made after the dump - minutes of an attended window).*
@@ -895,23 +983,55 @@ use Option B. Not rehearsed on this database; `alembic current` through the same
 # 1. push R1 first; v3.31.0 crash-loops on the unknown head - expected, it holds no sessions
 kubectl get pods -n office -l app.kubernetes.io/name=mealie
 # 2. make sure the in-pod dump copy is the one you took
-kubectl exec -n office deploy/mealie-pg -- ls -l /tmp/mealie-pre-v3.32.0.dump \
-  || kubectl exec -i -n office deploy/mealie-pg -- sh -c 'cat > /tmp/mealie-pre-v3.32.0.dump' < "$DUMP"
-POD_SHA=$(kubectl exec -n office deploy/mealie-pg -- sha256sum /tmp/mealie-pre-v3.32.0.dump | cut -d' ' -f1)
+kubectl exec -n office deploy/mealie-pg -- ls -l /tmp/mealie-pre-v3.33.0.dump \
+  || kubectl exec -i -n office deploy/mealie-pg -- sh -c 'cat > /tmp/mealie-pre-v3.33.0.dump' < "$DUMP"
+POD_SHA=$(kubectl exec -n office deploy/mealie-pg -- sha256sum /tmp/mealie-pre-v3.33.0.dump | cut -d' ' -f1)
 LOCAL_SHA=$(shasum -a 256 "$DUMP" | cut -d' ' -f1); echo "pod=$POD_SHA local=$LOCAL_SHA"   # must be equal and non-empty
-# 3. rebuild the database (drops the new columns too - pg_restore --clean would leave them)
-kubectl exec -n office deploy/mealie-pg -- sh -c 'dropdb -U mealie --force mealie && createdb -U mealie mealie && pg_restore -U mealie -d mealie --no-owner --exit-on-error /tmp/mealie-pre-v3.32.0.dump'; echo "restore_exit=$?"
-# 4. verify against the sidecar
-kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie -At \
+# 3. restore into a SIDE database (the 3.2 restore-proof path) - the live `mealie` DB is never empty at any moment.
+#    (Round-3 review 2026-12-14: the old drop+create+restore IN PLACE left an empty `mealie` DB for the length of the restore;
+#    the crash-looping v3.31.0 pod restarting in that gap runs init_db -> `alembic upgrade head` on the empty DB, and
+#    --exit-on-error then fails with no recovery branch.) createdb fails if a stale mealie_restore exists: drop it first then.
+kubectl exec -n office deploy/mealie-pg -- sh -c 'createdb -U mealie mealie_restore && pg_restore -U mealie -d mealie_restore --no-owner --exit-on-error /tmp/mealie-pre-v3.33.0.dump'; echo "restore_exit=$?"
+# 4. verify the SIDE database against the sidecar BEFORE it goes live
+kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie_restore -At \
   -c "select 'alembic_head='||version_num from alembic_version" -c "select 'recipes='||count(*) from recipes" \
   -c "select 'users='||count(*) from users" -c "select 'mealplans='||count(*) from group_meal_plans" \
   -c "select 'tables='||count(*) from information_schema.tables where table_schema='public'"
 cat "$DUMP.counts.txt"
-# 5. let v3.31.0 come up (safe: Recreate, single replica, RWO)
+# 5. SWAP in one psql session on the `postgres` maintenance DB (owner + superuser: role mealie, rolsuper=t, owns both DBs and
+#    `postgres` - measured 2026-12-14). ALLOW_CONNECTIONS false stops the crash-looping pod reconnecting between terminate and
+#    rename; ON_ERROR_STOP aborts at the first error.
+kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d postgres -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE mealie WITH ALLOW_CONNECTIONS false" \
+  -c "SELECT count(pg_terminate_backend(pid)) AS terminated FROM pg_stat_activity WHERE datname='mealie' AND pid<>pg_backend_pid()" \
+  -c "ALTER DATABASE mealie RENAME TO mealie_failed" \
+  -c "ALTER DATABASE mealie_restore RENAME TO mealie"; echo "swap_exit=$?"
+kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d postgres -At \
+  -c "select datname||' allowconn='||datallowconn from pg_database where datname like 'mealie%' order by 1"
+kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d mealie -At \
+  -c "select 'alembic_head='||version_num from alembic_version" -c "select 'recipes='||count(*) from recipes"
+# 6. let v3.31.0 come up (safe: Recreate, single replica, RWO)
 kubectl delete pod -n office -l app.kubernetes.io/name=mealie
 kubectl rollout status deploy/mealie -n office --timeout=10m
+# 7. ONLY after 5.3 passes: drop the forensic copy of the failed DB
+kubectl exec -n office deploy/mealie-pg -- dropdb -U mealie --force mealie_failed
+kubectl exec -n office deploy/mealie-pg -- psql -U mealie -d postgres -At -c "select 'mealie_dbs='||string_agg(datname,',') from pg_database where datname like 'mealie%'"
 ```
-**Expected step 4:** `restore_exit=0`, `alembic_head=f3a1ae61d772`, counts equal the sidecar, `tables=70`.
+**Expected:** step 3 `restore_exit=0`; step 4 `alembic_head=f3a1ae61d772`, counts equal the sidecar, `tables=70` - any
+difference is a STOP before the swap (live `mealie` is untouched, nothing to undo but `dropdb mealie_restore`); step 5
+`swap_exit=0`, then `mealie allowconn=true` and `mealie_failed allowconn=false` (no `mealie_restore` line), and the live `mealie`
+reads `alembic_head=f3a1ae61d772`; step 7 `mealie_dbs=mealie`.
+**Swap recovery:** if step 5 stops at the first RENAME (`database "mealie" is being accessed by other users`), re-run step 5 as
+is (the first statement is idempotent). If it stops at the SECOND rename (`mealie` already renamed, so there is briefly NO
+`mealie` DB and v3.31.0 just fails to connect - no writes possible), run only
+`... psql -U mealie -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE mealie_restore RENAME TO mealie"`. Never re-create an
+empty `mealie`.
+**Dry-tested 2026-12-14** on a throwaway local PostgreSQL 16 in the scratch dir (mealie = superuser, `mealie` holding a live
+session, `mealie_restore` stamped `f3a1ae61d772`): rename WITHOUT the terminate fails `ERROR: database "mealie" is being
+accessed by other users` (exit 1, the known-bad case); the step-5 block exits 0 (`terminated=1`), the new `mealie` reads
+`alembic_head=f3a1ae61d772`, a reconnect to `mealie_failed` is refused (`not currently accepting connections`), `DROP DATABASE
+mealie_failed` succeeds, and a re-run of the second rename once `mealie_restore` is gone fails `does not exist` (exit 1).
+Not rehearsed on the PG19 server itself (read-only planner); the statements are unchanged between 16 and 19.
 
 **5.3 Confirm the cluster is back - by the cluster, not by `git log`:**
 ```bash
@@ -935,15 +1055,16 @@ same window. A re-attempt needs a FRESH dump.
 - **Outage:** Mealie (internet-facing, family-used) is down 1-3 minutes during `Recreate` + migration. The OpenClaw `mealie` /
   `mealplan` / `shoplist` skills and the `mealie-shopping-sync` CronJob (suspended anyway) see errors in that gap. Prefer a slot
   outside the 07:00 briefing.
-- **conflicts_with** carries everything that shares the surface (status re-read 2026-12-12, after the round-2 scheduling
-  commit 5b9b3310d): the mealie-pg server (postgres-fleet-19.0 executed, postgres-fleet-18.7-bookworm and
-  postgres-digest-refresh-2026-11 superseded - all three kept only as harmless names), the Envoy data plane that carries the Family
-  Hub polyfill and the login (envoy-gateway-1.10.0 executed 2026-12-01; envoy-proxy-config x2 blocked), platform re-renders of every
-  app-template HR (flux-oci-chart-sources, draft, window sun-attended:2026-12-20; helm-drift-detection, vetted, window
-  sat-attended:2026-12-19 - this plan must not share either of those windows), substrate rolls (longhorn-1.13.0, talos, cilium),
-  the instrument (kube-prometheus-stack-94.5.0 is superseded with no successor plan yet; 2.1 still refuses a kps roll younger than
-  one hour), and Home Assistant (the two-way shopping-sync's counterpart; an HA restart in the same batch is the known F-5c26f490 /
-  F-004234b4 false-positive trigger, and HA-side list changes during the suspension show up in 4.3b).
+- **conflicts_with** carries everything that shares the surface (status re-read 2026-12-14; only open plans are listed - retired
+  ids were removed): the Envoy data plane that carries the Family Hub polyfill and the login (envoy-gateway-1.10.1, draft;
+  envoy-proxy-config x2 blocked), platform re-renders of every app-template HR (flux-oci-chart-sources, vetted, window
+  sun-attended:2026-12-20; helm-drift-detection, vetted, window sat-attended:2026-12-19 - this plan must not share either of those
+  windows), substrate rolls (longhorn-1.13.0, longhorn-priority-class-critical, talos, cilium), the instrument
+  (kube-prometheus-stack-94.7.1, draft; 2.1 still refuses a kps roll younger than one hour), the office alert view
+  (nextcloud-notify-push-35.0.4, draft: its 2.7 Alertmanager silence is namespace-wide for `office` and would hide the Mealie*
+  alerts 4.6 reads), Authentik (authentik-2026.11.0, the 4.5 login), and Home Assistant (the two-way shopping-sync's counterpart;
+  an HA restart in the same batch is the known F-5c26f490 / F-004234b4 false-positive trigger, and HA-side list changes during the
+  suspension show up in 4.3b). No open plan changes the mealie-pg image (the PG19 roll is executed); a future one must be added.
 - **longhorn-priority-class-critical (added at round-2 review 2026-12-12).** That plan detaches every Longhorn volume: it scales
   deploy/mealie and deploy/mealie-pg to 0 and back, suspends and later restores cronjob/mealie-shopping-sync (its restore would
   silently undo this plan's 3.3 suspension, or its suspend would make 3.8 a no-op), suspends helmrelease/mealie together with 59
@@ -953,10 +1074,31 @@ same window. A re-attempt needs a FRESH dump.
   this planner).
 - **pgvector-fleet-1.0.0** already lists `mealie-3.32.0` (office namespace, shared Prometheus instrument); the reciprocal entry was
   added here. home-assistant-2026.11.3 already lists `mealie-3.32.0`.
-- **Cluster state (2026-12-12):** etcd is stalling and helm-controller restarts several times a day - see the 3.6 / 5.4 note on a
-  stuck `pending-upgrade`.
-- `postgres-fleet-18.7-bookworm` still lists `mealie-pg` as a member, but mealie-pg is already on `postgres:19.0-bookworm`
-  (commits 26d9d4fbe / bdc2cb110); that plan looks stale for this member. Flagged, not acted on.
+- **Added at the 2026-12-14 re-plan:** `kube-prometheus-stack-94.7.1` (draft) and `authentik-2026.11.0` (draft) both already list
+  `mealie-3.32.0` in their `conflicts_with`; the reciprocal entries are now here. kps is the 4.6 instrument; Authentik is the 4.5
+  login. `redis-fleet-8.12.2` and `nextcloud-mcp-0.263.0` mention this plan only as alert-diff noise (same `office`/monitoring
+  readings, no shared object) - not a conflict.
+- **Added at the 2026-12-14 review fix:** `envoy-gateway-1.10.1` (draft) and `nextcloud-notify-push-35.0.4` (draft) both already
+  list `mealie-3.32.0`; the reciprocal entries are now here. envoy-gateway-1.10.1 is the successor of the executed 1.10.0 and
+  rolls the envoy-external data plane that injects the polyfill (4.4) and carries the OIDC login (4.5).
+- **Open Renovate PRs / plans on the same files (2026-12-14):** #712 (app-template 5.3.0 -> 5.4.0, also edits
+  `kubernetes/apps/office/mealie/app/helmrelease.yaml`; = F-c5d55409), carried out by the `app-template-5.4.0` plan (draft, risk
+  low, B2 consumer office/mealie; now in conflicts_with), must not land in the same window - 2.1 fails closed on a same-night
+  chart move. Landing it in an EARLIER window is fine: the premise `helmrelease-on-app-template-5.3.0` accepts 5.3.0 or 5.4.0,
+  and the 3.4/3.8/5.0 seds (lines 32 and 66) were dry-tested on a 5.4.0-labelled copy with identical hunks. #697 (postgres digest refresh for the db-dump CronJobs,
+  including `backup/db-dumps/office/cronjob-mealie-pg.yaml`) does not touch mealie-pg itself, but if it lands in the same night
+  the 2.6 "newest `db-dump-mealie-pg-*` Job is Complete" reading may be from the old image - the 3.2 dump, not that Job, is the
+  backup gate, so this is informational.
+- **Cluster state (2026-12-14):** etcd has calmed (84 failed lease calls in 6h, down from 1,000-1,700 per 6h on 12-11/12;
+  `EtcdLeaseRenewalErrorsHigh` not firing). Keep the 3.6 / 5.4 instruction for a stuck `pending-upgrade`: one
+  `flux reconcile hr mealie -n office --force`, guards still on, never a git edit to retry.
+- **Window (scheduler note, 2026-12-14):** sat-attended:2026-12-19 is full, sun-attended:2026-12-20 holds flux-oci-chart-sources
+  (in conflicts_with) and sun-attended:2026-12-27 is exclusive (longhorn-priority-class-critical), so the earliest legal slot is
+  sat-attended:2026-12-26. It needs a NEW operator GO for v3.33.0 - the 2026-12-12 GO covered v3.32.0. **The GO request text
+  must name the target tag explicitly:** "mealie-3.32.0 (target ghcr.io/mealie-recipes/mealie v3.33.0)". Approvals are keyed
+  by plan_id (`maintenance-plan.py::answered_plan_ids`), and the plan_id stays `mealie-3.32.0`, so the plan_id alone cannot say
+  which tag was approved. Re-checked 2026-12-14 09:03 snapshot: `approved_pending_exec` = [plex-1.43.6.11212] only - no mealie
+  approval is pending, the old v3.32.0 GO does not carry over.
 - No reboot, no Gateway/route/cert/DNS edit, no PVC create/delete; storage-safety rules are not engaged (no CIFS/SMB/NFS PVC).
 - **Not a nightly-unattended candidate:** `capability_change: true` + `rollback_class: backup-restore` + an operator-in-the-loop
   gate (the fridge and the browser login). Fits a sat/sun attended slot (45 min + 15 min rollback budget).

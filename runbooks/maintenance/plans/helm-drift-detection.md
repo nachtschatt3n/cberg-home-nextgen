@@ -63,6 +63,7 @@ touches:
     # names which shared surface it would touch.
 depends_on: []
 conflicts_with:
+  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): flux-fleet-0.64.1, kube-prometheus-stack-94.5.0, frigate-reolink-go2rtc-flv
   # 2026-12-12 rewrite: pruned terminal refs postgres-digest-refresh-2026-11 (superseded),
   # jellyfin-12.1 (superseded), redis-fleet-8.10.3 (superseded), otel-operator-0.23.0
   # (executed). window-scheduler.py and run-now.py enforce a conflicts_with pair in EITHER
@@ -71,11 +72,8 @@ conflicts_with:
   # by their own declaration; the four added below are the ones whose same-window landing
   # would invalidate a P1 gate directly (named here so the reason is readable in this file):
   # - redis-fleet-8.12.1 (RESOLVED 2026-12-12: executed now:2026-12-12 + retired 5977fefab; dead ref removed per the dead-ref convention)
-  - flux-fleet-0.64.1                 # moves the flux distribution off v2.9.6: the CLI==controller
                                       # kustomize pin (§3.0.0 step 1, premises) would no longer hold
   - intel-fleet-0.37.3                # upgrades intel-device-plugin-gpu/-npu = 2 of the 3 day-1 drifted HRs
-  - kube-prometheus-stack-94.5.0      # upgrades the 3rd day-1 drifted HR (Prometheus /spec/paused)
-  - frigate-reolink-go2rtc-flv   # reciprocal, added 2026-10-26 (sweep a1721200 plan review)
   # 2026-10-25: pruned dead refs flux-fleet-0.60.0, chart-patches-coredns-reloader-blackbox, app-template-5.2.1, penpot-chart-1.10.0 (executed/retired)
   # RESOLVED 2026-09-27: talos-1.14.1 EXECUTED (cad2bd3f; 3-node roll in sun-attended:2026-09-27) and retired together with the superseded talos-1.14.0 -- refs removed per the dead-ref convention.
   # - grafana-13.2.6 (RESOLVED 2026-09-30: executed + retired in nightly:2026-09-30, a64bb61e; ref removed per the dead-ref convention)

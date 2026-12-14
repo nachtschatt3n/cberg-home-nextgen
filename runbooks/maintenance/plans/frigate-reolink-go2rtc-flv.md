@@ -28,8 +28,8 @@ capability_change: true
 rollback_class: git-revert
 finding_refs: [F-54d97a8b, F-e4c22b35]
 review: ready-for-go@2026-10-26   # plan-reviewer 2026-10-26 re-review: ready-for-go, 5 blockers fixed; accuracy fixes applied after. HUMAN-GATED: needs HTTP enabled on both cameras + operator GO
-status: vetted
-window: null
+status: superseded   # 2026-12-14 final scheduler: RETIRED not-needed: operator declined HTTP on the Reolinks 2026-11-02; live config moved past the plan (frigate 0.18.4, go2rtc section exists); 0 respawns in 6h
+window: null   # 2026-12-14: retired, no window
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/frigate-memory-leak.md
