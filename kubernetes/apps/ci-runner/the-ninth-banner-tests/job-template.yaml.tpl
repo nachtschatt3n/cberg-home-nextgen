@@ -106,6 +106,24 @@ spec:
                 labelSelector:
                   matchExpressions:
                     - { key: app.kubernetes.io/name, operator: In, values: [home-assistant, openclaw] }
+            # 2026-12-15: a second, OpenClaw-only term, so OpenClaw's node
+            # scores -200 (not -100) and loses to the spread constraint more
+            # rarely. Deliberately SOFT, unlike both ARC pools (required):
+            # up to 24 shard pods (1-2 CPU each) do not fit the other two
+            # nodes, and scripts/ninth-banner-capacity.py first-fits shards
+            # into EVERY node's free CPU, so a hard rule would admit
+            # parallelism the scheduler cannot place (Pending shards burning
+            # the Job deadline). Shards are bounded instead by the 3 CPU
+            # container limit and ci-runner-quota limits.cpu 26 (2026-12-14).
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: ai
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: openclaw
       initContainers:
         - name: clone
           # Pinned by multi-arch INDEX digest; tag kept for readability. Bump

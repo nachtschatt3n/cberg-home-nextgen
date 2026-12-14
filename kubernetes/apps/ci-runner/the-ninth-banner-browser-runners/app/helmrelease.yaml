@@ -107,6 +107,18 @@ spec:
             # of all three pools may share a node. The thermal gate was removed
             # 2026-10-06, so the scheduler places every pod; this preferred
             # term spreads them and the pool maxRunners bound the load.
+            # 2026-12-15: HARD rule, never on the node running OpenClaw (ai),
+            # same as ninth-banner-k8s (sizing there). Every node has 5 i915
+            # slots, so the iGPU does not tie this pool to OpenClaw's node.
+            # Rollback: git revert.
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: ai
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: openclaw
             preferredDuringSchedulingIgnoredDuringExecution:
               - weight: 100
                 podAffinityTerm:

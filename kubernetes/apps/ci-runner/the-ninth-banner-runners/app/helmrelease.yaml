@@ -135,6 +135,23 @@ spec:
             # of all three pools may share a node. The thermal gate was removed
             # 2026-10-06, so the scheduler places every pod; this preferred
             # term spreads them and the pool maxRunners bound the load.
+            # 2026-12-15: HARD rule, never on the node running OpenClaw (ai):
+            # the soft term below still let a runner land there (2026-12-14
+            # 18:30: load 63, voice warm-up 23 s -> 91 s). Follows OpenClaw if
+            # it reschedules (no node pin). Fits: this pool at max 5 x 1.05
+            # CPU / 6.1Gi + the browser runner (2.1 / 6.1Gi) = 7.35 CPU /
+            # 37Gi requests vs ~11.6 CPU / ~49Gi free for CI on the other two
+            # nodes (2026-12-15). A runner that fits nowhere stays Pending and
+            # its job waits; OpenClaw (priority 0) preempts a ci-low runner
+            # that blocks its move. Rollback: git revert.
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: ai
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: openclaw
             preferredDuringSchedulingIgnoredDuringExecution:
               - weight: 100
                 podAffinityTerm:
