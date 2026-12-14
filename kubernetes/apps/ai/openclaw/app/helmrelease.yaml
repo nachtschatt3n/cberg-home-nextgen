@@ -1521,6 +1521,25 @@ spec:
                   cfg.agents.defaults.models['anthropic/claude-haiku-5-5'].params =
                     Object.assign({}, cfg.agents.defaults.models['anthropic/claude-haiku-5-5'].params,
                       { cacheRetention: 'long' });
+                  // Context budget 150k for Haiku (operator choice 2026-12-14, budget).
+                  // With the bundled 1M window, safeguard compaction fired only near
+                  // ~980k, so the Telegram chats grew to ~300k and every turn paid
+                  // the >100k-token price tier. A per-model contextTokens lands in
+                  // OpenClaw's configuredTokenCache (models.providers.<p>.models[]
+                  // is the non-legacy path; agents.defaults.contextTokens is
+                  // migrated away by doctor), so compaction triggers ~150k minus
+                  // the reserve. Limits/cost mirror the bundled manifest entry.
+                  // ROLLBACK: delete this block and the voice contextTokens below.
+                  {
+                    cfg.models = cfg.models || {};
+                    cfg.models.providers = cfg.models.providers || {};
+                    const ap = cfg.models.providers.anthropic = cfg.models.providers.anthropic || {};
+                    ap.models = (ap.models || []).filter((m) => m.id !== 'claude-haiku-5-5');
+                    ap.models.push({ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5',
+                      reasoning: true, input: ['text', 'image'],
+                      contextWindow: 1000000, contextTokens: 150000, maxTokens: 128000,
+                      cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 } });
+                  }
                   // GPT-5.6 family (GA 2026-07-09) is missing from the pinned
                   // @openclaw/codex 2026.6.11 plugin's openai catalog (stops at
                   // gpt-5.5), so a 5.6 ref FailoverErrors at request time. Fix
@@ -1697,7 +1716,7 @@ spec:
                     api: 'anthropic-messages',
                     models: [{ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5 (voice)',
                       reasoning: true, input: ['text', 'image'],
-                      contextWindow: 1000000, maxTokens: 128000,
+                      contextWindow: 1000000, contextTokens: 150000, maxTokens: 128000,
                       cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 } }],
                   };
                   cfg.agents.defaults.models['anthropic-voice/claude-haiku-5-5'] =
