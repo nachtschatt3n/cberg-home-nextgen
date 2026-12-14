@@ -45,48 +45,25 @@ touches:
     - "30 chart PrometheusRules, 11 chart ServiceMonitors, 28 chart ConfigMaps, 10 CRDs (label change only; CRD schemas identical)"
   shared:
     - monitoring                  # kube_* series (KSM) are read by the gates of many other plans; Prometheus itself is not restarted
+    - gateway/envoy
+    - flux
+    - grafana
+    - node-power-thermal
 depends_on: []                    # deliberately NOT talos-linux-1.14.6 (section 1.6)
-conflicts_with:                   # Derived 2026-12-12 from EVERY non-terminal plan whose body reads Prometheus/Alertmanager or
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5, dashcast-1.6.64, descheduler-0.37.0, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2, frigate-reolink-go2rtc-flv, home-assistant-2026.11.3, nextcloud-mcp-0.202.1, nextcloud-mcp-0.206.0, nextcloud-mcp-0.213.2, nocodb-2026.10.1, paperless-ngx-fleet-3.5.0, penpot-cache-9.2
-                                  # whose touches.shared names monitoring. Excluded on purpose: mac-tooling-pins-2026-11 and
-                                  # bitnamilegacy-exit-nextcloud-db (mention Prometheus once, no gate reads it),
-                                  # absenty-drop-npm-runtime, float-tag-pinning, media-naming-p3 (no Prometheus read).
-  - anythingllm-1.20
-  - authentik-2026.11.0
-  - etcd-timeouts-5000-500
-  - flux-oci-chart-sources        # sun-attended:2026-12-20; its etcd gate reads Prometheus; its body forbids a kps bump in its slot
-  - flux-reconciler-impersonation
-  - helm-drift-detection          # sat-attended:2026-12-19; re-applies Prometheus/kube-prometheus-stack spec.paused (P2)
-  - intel-fleet-0.37.3
-  - longhorn-1.13.0
-  - longhorn-priority-class-critical
-  # 2026-12-14 review: mcpo-0.0.22 dropped (executed 2026-12-13, plan file removed)
-  - mealie-3.32.0                 # draft, re-planned 2026-12-14, window null
-  - open-webui-0.14.0
-  - otbr-0.4.0
-  - otbr-thread-rcp-recovery
-  - paperclip-26.04
-  - pgvector-fleet-1.0.0
-  - phonon-tts-0.8.2
-  - plex-1.43.6.11212             # awaiting-go, sat-attended:2026-12-19 (operator GO 2026-12-14)
-  - talos-linux-1.14.6            # EXCLUSIVE node roll; 24 h Prometheus lookback (section 1.6)
-  - talos-power-tuning-ab
-  - trmnl-ha-0.15.10
-  # 2026-12-14 review: the 12 non-terminal plans written since 2026-12-12 that already list this plan and read
-  # Prometheus. Bookkeeping only: `exclusive: true` already keeps them out of this slot.
-  - edot-collector-0.167.0
-  - envoy-gateway-1.10.1
-  - flux-fleet-0.65.0             # rolls flux-operator, which re-applies the Flux controllers; its gate 4.4 asserts helm-controller
-                                  # does NOT roll, and a helm-controller restart is exactly what pre-check 3 here guards against
-  - grafana-14.9.0                # rolls deployment/grafana; gate G7 here reads the Grafana datasource-plugin count
-  - makemkv-26.12.2
-  - memgraph-3.15.0
-  - nextcloud-mcp-0.263.0
-  - nextcloud-notify-push-35.0.4
-  - otel-operator-0.29.1
-  - pgadmin-9.20.0
-  - redis-fleet-8.12.2
-  - superset-0.23.1
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - authentik-2026.11.0               # (c) kps restarts Prom rules; its 0b alert-inactive + G4/G6 alert gates unjudgeable after
+  - flux-oci-chart-sources            # (c) kps re-applies rules/KSM under its etcd gate 2(0); its 1.00 rule 5 forbids kps in slot
+  - helm-drift-detection              # (a) both touch prometheus/kube-prometheus-stack (its P2 3.2.0 re-applies it)
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes -> helm-controller restart; kps pre-check 3 refuses
+  - flux-reconciler-impersonation     # (b) rewires/restarts helm+kustomize-controller that apply kps; (c) pre-check 3
+  - longhorn-1.13.0                   # (b) storage swap under Prom TSDB/AM volumes; (c) G4/G6 unjudgeable during re-attach
+  - longhorn-priority-class-critical  # (a) edits prometheus/alertmanager CR spec kps re-applies; (b) re-attaches all volumes
+  - mealie-3.32.0                     # (c) KSM replaced = source of its 4.6 CONTROL kube_pod_status_ready; its pre-check 2.1
+  - pgvector-fleet-1.0.0              # (c) KSM replaced = only source of its section-4 CONTROL gates
+  - talos-linux-1.14.6                # (b) node roll + etcd bump; (c) 24h Prom lookback, never same day (section 1.6)
+  - redis-fleet-8.12.2                # (c) KSM replaced = source of its section-4 GATING CONTROL (9 ready pods)
+  - superset-0.23.1                   # (c) KSM replaced = source of its gate G5 restarts_total series
 exclusive: true                   # The deny rule's own wording: "Apply it deliberately, in its own slot, when no plan is
                                   # mid-flight." Also covers plans not written yet and the reciprocity gap of section 6.
 security_ref: F-679e160b          # a security finding exists on the CURRENT kube-state-metrics image (detail in the DB only).
@@ -102,7 +79,7 @@ finding_refs: [F-ec382720, F-679e160b]   # `policy-cli.py finding list --grep ku
                                          # alert-gate keys (honoured in section 4, G6), not something this plan answers.
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "nightly:2026-12-21"   # 2026-12-14 final scheduler: nightly, AUTO-NIGHT low-risk pre-approved; spread one plan per night (window-scheduler dry-run would have packed 3 into 12-15); exclusive, alone; not the same night as makemkv (G1b/G8 read Prometheus)
+window: "sat-attended:2026-12-26"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): moved OFF nightly:2026-12-21 - derived class is now HUMAN-GATED (not pre-approved: touches flux), so attended with an operator GO. exclusive: true -> alone in the slot; 40/160 min, risk 1/10. Earliest attended slot that is not fixed/exclusive.
 premises:
   - id: helmrelease-still-pinned-94.4.0
     why: "`current:` claims 94.4.0. If the live pin already moved the work is done or mid-flight; prints the actual pin on failure."

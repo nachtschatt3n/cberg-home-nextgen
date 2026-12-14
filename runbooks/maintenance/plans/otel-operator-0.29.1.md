@@ -30,23 +30,18 @@ touches:
     - monitoring                       # the cluster's ONLY pod-log / host-metric / kubelet-stats / k8s-event collection
                                        # path into edot-collector -> Elasticsearch; each node loses ~10-30 s of pod logs
                                        # during its collector roll (filelog, no storage extension)
+    - flux                             # shared Flux/helm-controller apply path (ordering only)
 depends_on: []
-conflicts_with:                        # ONLY this field is honoured by window-scheduler.py.
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5
-                                       # Built 2026-12-14 from every non-terminal plan's frontmatter.
-  - edot-collector-0.167.0             # SAME telemetry path: the daemon collectors export OTLP to edot-collector; an edot roll in
-                                       # the same window makes 4.2/4.4 (ES per-node presence of k8s_attributes-enriched logs)
-                                       # unattributable, and edot's own ES gates would read this plan's per-node log gaps.
-                                       # Reciprocal: edot-collector-0.167.0 declares otel-operator-0.29.1 back.
-  - kube-prometheus-stack-94.7.1       # section 4 reads Prometheus (shared window instrument); also EXCLUSIVE
-  - talos-linux-1.14.6                 # re-creates every collector pod; 4.4 per-node gate cannot attribute a node
-  - talos-power-tuning-ab              # EXCLUSIVE machine-config apply on every node: restarts the collector DaemonSet pods
-  - longhorn-1.13.0                    # storage-engine move re-attaches the ES / Prometheus volumes this plan reads in section 4
-  - flux-fleet-0.65.0                  # helm-controller restart while this HR upgrades = the 5.3 remediation trap
-  - helm-drift-detection               # writes spec.driftDetection into every HelmRelease incl. this one
-  - flux-oci-chart-sources             # rewrites spec.chart -> chartRef in this same helmrelease.yaml
-  - flux-reconciler-impersonation      # EXCLUSIVE, changes how every HelmRelease (this one) is applied
-  - etcd-timeouts-5000-500             # etcd/apiserver disturbance during a Flux apply is the 5.3 trap on this HR
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - edot-collector-0.167.0             # (c) single OTLP path: collector roll skews edot gates 4.1/4.5 volume baselines
+  - flux-oci-chart-sources             # (a) Stage 5 rewrites spec.chart -> chartRef in this same helmrelease/otel-operator
+  - talos-linux-1.14.6                 # (b) rolling reboot re-creates every collector pod; 4.4 per-node gate unattributable
+  - longhorn-1.13.0                    # (b) one-way engine upgrade under Prometheus/ES PVCs; 4.1/4.2/4.4 unjudgeable
+  - helm-drift-detection               # (a) writes spec.driftDetection into helmrelease/otel-operator; (c) its no-upgrade gate
+  - flux-reconciler-impersonation      # (b) swaps the Flux apply layer/SA under this HR upgrade; unattributable
+  - etcd-timeouts-5000-500             # (b) etcd restarts on all CP nodes during this HR upgrade = the 5.3 remediation trap
+  - longhorn-priority-class-critical   # (b)+(c) storage fully down, Prometheus ~45 min down; otel 4.1/4.4 unjudgeable
 exclusive: false
 security_ref: null                     # not security-driven (brief: "Security evidence: none")
 capability_change: false               # same appVersion, same CR spec, same pipelines, same CRDs; the only new chart field
@@ -59,7 +54,7 @@ finding_refs: [F-60ebcdb5]             # VERIFIED 2026-12-14 (`policy-cli.py fin
                                        # F-76387378 (edot ES metric drops, a baseline in 4.4), F-e918a007 (resolved patch line).
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "nightly:2026-12-16"   # 2026-12-14 final scheduler: nightly, AUTO-NIGHT low-risk pre-approved; spread one plan per night (window-scheduler dry-run would have packed 3 into 12-15)
+window: "nightly:2026-12-21"   # 2026-12-14 reslot, AUTO-NIGHT SD-10. 2026-12-14 post-verify fix: moved off nightly:2026-12-16 so plex has that night alone (plex push slot ~04:32 would push this plan past 05:00). Alone on 12-21 (kube-prometheus-stack left that night for sat-attended:2026-12-26).
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/auto-update.md

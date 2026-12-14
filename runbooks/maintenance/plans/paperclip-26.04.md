@@ -18,21 +18,16 @@ touches:
     - helmrelease/paperclip                    # one image line in the tools container
     - deployment/paperclip                     # pod template changes -> Recreate (app down ~1-3 min)
     - pvc/paperclip-data                       # detached/re-attached by the Recreate; not written by this change
-  shared: []                                   # no gateway/envoy change (HTTPRoute untouched), no
+  shared: ["helmrelease/ai/paperclip (drift adds the spec.driftDetection field only; run paperclip before drift's §2.0 baseline B)"]                                   # no gateway/envoy change (HTTPRoute untouched), no
                                                # shared DB (paperclip-postgresql is not restarted), no
                                                # storage-engine change. Falco/Wazuh suppression 100413
                                                # keys on repository docker.io/library/ubuntu, which
                                                # does not change.
 depends_on: []
-conflicts_with:                       # none of these name a paperclip image, but each either
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): postgres-digest-refresh-2026-11, paperclip-postgresql-18.6
-  # 2026-10-25: pruned dead refs kube-prometheus-stack-92.11.0 (executed/retired)
-                                      # re-renders every HelmRelease incl. helmrelease/paperclip or
-                                      # snapshots workloads incl. deploy/paperclip; a same-night
-                                      # paperclip roll would make their gates unattributable.
-  - helm-drift-detection              # adds spec.driftDetection to every HR incl. paperclip
-  - flux-oci-chart-sources            # may rewrite paperclip's chart source (bjw-s app-template)
-  - flux-reconciler-impersonation     # exclusive; changes the identity that applies ai/
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same HelmRelease+file: ai/paperclip helmrelease.yaml app-template version line
+  - flux-reconciler-impersonation     # (b) swaps the Flux apply identity under ai/; paperclip git-revert rollback needs it
 exclusive: false
 security_ref: null                    # driver is currency. The HOLD this plan lifts was a
                                       # posture decision recorded on F-afa93406 (cited in §1);

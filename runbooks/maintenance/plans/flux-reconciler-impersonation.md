@@ -40,13 +40,41 @@ touches:
                                       # depends on; monitoring because section 4
                                       # reads Prometheus and Alertmanager.
 depends_on: []
-conflicts_with:                       # exclusive: true already keeps the slot empty;
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): redis-fleet-8.10.3
-  # 2026-10-25: pruned dead refs flux-fleet-0.60.0, kube-prometheus-stack-91.9.0 (executed/retired)
-  - flux-oci-chart-sources            # these name WHY. Rewrites Flux sources.
-  - helm-drift-detection              # changes HelmRelease behaviour cluster-wide.
-  # RESOLVED 2026-09-26: kube-prometheus-stack-91.4.1 EXECUTED -- ref removed per the dead-ref convention.
-  # RESOLVED 2026-09-27: talos-1.14.1 EXECUTED (cad2bd3f; 3-node roll in sun-attended:2026-09-27) and retired together with the superseded talos-1.14.0 -- refs removed per the dead-ref convention.
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime          # (b) swaps reconcile identity under its helmrelease/absenty roll
+  - absenty-production-rebaseline     # (b) swaps reconcile identity under its absenty roll + rollback commit
+  - anythingllm-1.20                  # (b) swaps helm-controller apply identity under its HR upgrade gate 3.3
+  - app-template-5.4.0                # (a) edits same app-template HRs (serviceAccountName); (b) apply identity swap
+  - authentik-2026.11.0               # (b) reworks helm-controller apply layer under its forward-only upgrade
+  - bitnamilegacy-exit-nextcloud-db   # (b) apply-identity swap under its office/nextcloud git-revert rollback
+  - edot-collector-0.167.0            # (b) swaps identity under its flux reconcile + git-revert rollback
+  - envoy-gateway-1.10.1              # (b) apply-identity swap under its cluster-scoped CRD/HR apply
+  - flux-fleet-0.65.0                 # (a)+(b) same fluxinstance/flux patches; control-plane identity swap
+  - flux-oci-chart-sources            # (a)+(b) same fluxinstance/flux + cluster-meta; identity swap
+  - helm-drift-detection              # (a)+(c) same cluster-apps ks.yaml object; drift gates confounded
+  - talos-linux-1.14.6                # (b) node roll restarts controllers; (c) breaks gates C1/C3
+  - etcd-timeouts-5000-500            # (b) etcd restart restarts controllers; (c) breaks gates C1/C3
+  - longhorn-1.13.0                   # (b) one-way storage swap; (c) reconcile storm confounds gates C3/C5
+  - longhorn-priority-class-critical  # (c) suspends 72 Flux objects, gate C3 floors unreachable; (b) storage
+  - grafana-14.9.0                    # (b) apply-identity swap under its Step 4 reconcile + git-revert
+  - intel-fleet-0.37.3                # (b) identity swap + new RBAC in kube-system under its HRs
+  - kube-prometheus-stack-94.7.1      # (b) restarts helm-controller; (c) breaks its pre-check 3
+  - makemkv-26.12.2                   # (b) swaps identity for media ns under its delivery + revert
+  - mealie-3.32.0                     # (b) swaps identity for office ns under its HR + revert
+  - memgraph-3.15.0                   # (b) swaps identity for databases ns under its HR upgrade
+  - nextcloud-mcp-0.263.0             # (b) rolls controllers + identity under its apply + git-revert
+  - nextcloud-notify-push-35.0.4      # (b) rolls controllers + office identity under its nextcloud HR upgrade
+  - open-webui-0.14.0                 # (b) swaps ai apply identity under its forward-only HR + revert
+  - otbr-0.4.0                        # (b) flips home-automation identity; (c) not-Ready==0 gate confounded
+  - otel-operator-0.29.1              # (b) restarts controllers + identity under its HR upgrade
+  - paperclip-26.04                   # (b) swaps ai apply identity under its HR + git-revert
+  - pgadmin-9.20.0                    # (b) swaps databases apply identity under its delivery + revert
+  - pgvector-fleet-1.0.0              # (b) rolls controllers + databases/office identity under its HRs
+  - plex-1.43.6.11212                 # (b) swaps media identity under its HR, G2 gate + git-revert
+  - redis-fleet-8.12.2                # (a)+(b) same HR download/tube-archivist-redis; identity swap
+  - superset-0.23.1                   # (b) swaps databases identity under its helm upgrade + revert
+  - trmnl-ha-0.15.10                  # (b) swaps identity applying helmrelease/trmnl-ha
 exclusive: true                       # No other change may be IN FLIGHT while the
                                       # identity Flux applies under is being swapped:
                                       # a concurrent plan's git-revert rollback needs a

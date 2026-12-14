@@ -60,37 +60,20 @@ touches:
 depends_on: []            # authentik-web-max-requests and authentik-pg18-lockstep are both status executed and
                           # due for deletion (README: executed plans are retired); referencing them would become a
                           # DEAD-REF. The real prerequisite (PG19 soak) has no plan file: pre-check 2 gates it.
-conflicts_with:                          # Re-derived 2026-12-12. Dropped as retired (they would turn into DEAD-REFs when
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): envoy-proxy-config-distroless-v1.40.2, envoy-proxy-config-distroless-v1.40.0, coredns-1.50.5, cilium-1.20.5, nocodb-2026.10.1, frigate-reolink-go2rtc-flv
-                                         # their files are deleted): postgres-fleet-18.7-bookworm (superseded),
-                                         # postgres-fleet-19.0 (executed), kube-prometheus-stack-93.3.0 (superseded).
-  - flux-oci-chart-sources               # vetted, sun-attended:2026-12-20 carries its STAGE 3 ONLY (no authentik). Its stage 5
-                                         # moves THIS HelmRelease to an OCI chartRef and rolls authentik; stage 5 is unscheduled.
-                                         # Same file, same roll; never the same window, and whichever lands second must re-read
-                                         # the other's diff.
-  - helm-drift-detection                 # vetted, sat-attended:2026-12-19: patches null-bearing HelmReleases incl. kube-system/authentik
-  - flux-reconciler-impersonation        # exclusive (blocked): changes how helm-controller applies this HR
-  - kube-prometheus-stack-94.7.1         # draft, exclusive (PR #678; lists us back): G4/G6 and the pre-check 0b etcd gate read
-                                         # Prometheus, the window's instrument. ANY same-night kube-prometheus-stack bump is
-                                         # forbidden, including the open major Renovate PR #735 (94.4.0 -> 96.2.1), which has no plan.
-  - longhorn-priority-class-critical     # vetted, exclusive, sun-attended:2026-12-27: Longhorn control-plane change under
-                                         # authentik-pg-data while this plan migrates it forward; never the same window.
-  - talos-linux-1.14.6                   # blocked, exclusive: node roll evicts authentik pods mid-migration
-  - longhorn-1.13.0                      # draft, exclusive: engine work under authentik-pg-data during forward migrations
-  - etcd-timeouts-5000-500               # blocked: etcd/apiserver must be quiet during the roll
-  - mealie-3.32.0                        # draft, re-planned in place to v3.33.0 on 2026-12-14, window null; its 4.5 gate is an
-                                         # Authentik OIDC login; never the same window (lists this plan back).
-  - envoy-gateway-1.10.1                 # draft, exclusive; lists this plan: restarts the Envoy data plane that carries every
-                                         # extAuth call and the authentik-server route
-  - pgadmin-9.20.0                       # draft; lists this plan: its 4.5 login gate is an OAuth2 round-trip through Authentik
-  - grafana-14.9.0                       # draft: restarts Grafana, which is G5b's OIDC login target; its own gate checks the
-                                         # Authentik OAuth button
-  - flux-fleet-0.65.0                    # draft: rolls flux-operator, which re-applies the FluxInstance that owns helm-controller
-                                         # (its 4.4 gate asserts the controllers do NOT restart); step 4 reads helm-controller's
-                                         # upgrade/remediation behaviour and Rollback B depends on it
-  - superset-0.23.1                      # draft, window null: its G4 ends in a browser login "via Authentik at the Superset
-                                         # hostname"; in the same window a failed login is ambiguous (does not list us yet)
-                                         # which step 6 re-images (its section 4 still names the retired authentik-2026.8.5)
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - flux-oci-chart-sources               # (a)+(b) stage 5 rewrites helmrelease/kube-system/authentik to OCI chartRef + rolls it
+  - helm-drift-detection                 # (a) patches the same HR kube-system/authentik (driftDetection)
+  - flux-reconciler-impersonation        # (b) reworks helm-controller, the layer applying this forward-only upgrade
+  - kube-prometheus-stack-94.7.1         # (c) Prometheus restart resets alert state; pre-check 0b and G4/G6 unjudgeable
+  - longhorn-priority-class-critical     # (b) swaps Longhorn control plane under authentik-pg-data mid-migration
+  - talos-linux-1.14.6                   # (b)+(c) node roll + etcd bump evicts authentik mid-migration; breaks 0b gate
+  - longhorn-1.13.0                      # (b) storage-layer swap under authentik-pg-data during forward migrations
+  - etcd-timeouts-5000-500               # (b)+(c) etcd restarts; pre-check 0b etcd gate cannot be judged
+  - mealie-3.32.0                        # (c) mealie gate 4.5 OIDC login via Authentik ambiguous after this upgrade
+  - envoy-gateway-1.10.1                 # (b) swaps gateway data plane carrying extAuth + authentik route; G5/G6 depend on it
+  - pgadmin-9.20.0                       # (c) gate 4.5 OAuth2 round-trip; both sides of the handshake change
+  - grafana-14.9.0                       # (c) G5b fresh OIDC login to Grafana; Grafana is the login target
 exclusive: false
 security_ref: F-550353b8              # open security finding on the LIVE ghcr.io/goauthentik/proxy:2026.8.7 tag, rated fixable by a
                                       # newer upstream tag (the 17 outposts this plan pushes in step 6). Also driven by F-dde4caa6,

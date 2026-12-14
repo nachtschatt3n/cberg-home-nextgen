@@ -26,25 +26,20 @@ touches:
                                                 # pre-kps-12011947-grafana-config, Completed 2026-12-01)
     - configmap/grafana           # re-rendered; data identical, labels only
     - servicemonitor/grafana      # label only; Prometheus must re-find the new pod
-  shared: [monitoring]            # Grafana is a tenant of ns monitoring, not infrastructure; it restarts no shared component.
+  shared: [monitoring, kube-state-metrics, postgresql, flux]  # Grafana is a tenant of ns monitoring, not infrastructure; it restarts no shared component.
                                   # Declared because verification READS the shared monitoring instrument (Prometheus) and the
                                   # pellets (shared postgresql) / TeslaMate / InfluxDB / Elasticsearch backends via datasource health.
 depends_on: []
-conflicts_with:                   # ONLY this field is honoured by the scheduler. Read from every non-terminal plan 2026-12-14.
-  - kube-prometheus-stack-94.7.1  # draft, exclusive: replaces kube-state-metrics; section 4 reads Prometheus (count(kube_pod_info) is a KSM series)
-  - longhorn-1.13.0               # grafana-config is a Longhorn volume; this plan snapshots/backs it up and may revert/restore it
-  - longhorn-priority-class-critical  # vetted sun-attended:2026-12-27, exclusive: detaches every volume incl. grafana-config
-  - helm-drift-detection          # vetted sat-attended:2026-12-19: edits spec of every HelmRelease incl. grafana (same object; also
-                                  # changes whether the Rung-2 manual scale-to-0 in section 5 is reverted by Flux)
-  - flux-oci-chart-sources        # vetted sun-attended:2026-12-20: re-sources charts and its stage 5 ROLLS deployment/grafana
-  - talos-linux-1.14.6            # blocked, exclusive: node roll evicts grafana mid-gate
-  - pgvector-fleet-1.0.0          # draft: restarts the shared postgresql (pellets datasource) -> section 4 datasource-health gate unattributable
-  - edot-collector-0.167.0        # draft: lists grafana-14.9.0 back ("monitoring-namespace attribution"); same namespace, same night = a
-                                  # failed gate is unattributable
-  - flux-fleet-0.65.0             # draft: rolls flux-operator; Step 4 of this plan depends on Flux reconciling the HR. It also
-                                  # recommends sat-attended:2026-12-26: the two must NOT share that window (section 6)
-  - authentik-2026.11.0           # draft: lists grafana-14.9.0 back (Grafana is its OIDC login target); this plan's Authentik
-                                  # SSO-button gate shares the surface
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - authentik-2026.11.0           # (c) authentik G5b browser OIDC login targets Grafana; gate unjudgeable mid-roll
+  - flux-oci-chart-sources        # (a) stage 5 re-sources helmrelease/grafana and rolls deployment/grafana
+  - longhorn-1.13.0               # (b) one-way storage upgrade under grafana-config; breaks snapshot/backup restore path
+  - longhorn-priority-class-critical  # (a)(b) detaches grafana-config, scales grafana to 0, rolls longhorn-manager
+  - helm-drift-detection          # (a) edits helmrelease/grafana; (c) its no-upgrade P1 gate broken by grafana chart bump
+  - talos-linux-1.14.6            # (b) node roll + etcd bump evicts grafana mid Recreate roll and section 4 gates
+  - flux-reconciler-impersonation # (b) swaps helm-controller apply identity under grafana Step 4 reconcile + Rung 1 rollback
+  - etcd-timeouts-5000-500        # (b) restarts etcd on all CP nodes under grafana roll, HR reconcile and kubectl gates
 exclusive: false
 security_ref: F-ea1a5d45          # open security warning on the running grafana image ("newer upstream tag available"). Detail stays in the DB.
                                   # 13.4.0 is that newer tag and its release notes carry a Security section, so this bump is the remediation.
@@ -58,8 +53,7 @@ finding_refs: [F-c01c08c6, F-ea1a5d45]   # F-c01c08c6 version finding "grafana: 
                                   # policy-cli finding list --grep grafana, 2026-12-14.
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sun-attended:2027-01-24"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED capability_change); shares only with mac-tooling-pins-2026-11 (no shared surface, no conflict): 55+90=145/180
-                                  # takes LOW risk only). Recommended sat-attended:2026-12-26 (section 6)
+window: "sun-attended:2027-01-10"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change). Run order 01-10: flux-fleet-0.65.0, then grafana SECOND (the window's only irreversible plan, backup-restore), then memgraph-3.15.0, trmnl-ha-0.15.10; 165/220 min, risk 5/10. Not sat-attended:2026-12-26 (suggested in section 6): kube-prometheus-stack-94.7.1, exclusive, holds it.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/grafana-image-changes.md

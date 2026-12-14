@@ -37,13 +37,44 @@ touches:
     - monitoring                      # the gates' instrument (Prometheus is reached through the same apiserver VIP)
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): redis-fleet-8.10.3, talos-linux-1.14.5, talos-linux-1.14.2, n8n-2.39.8, paperless-db-13.0.2
-                                      # above, sun 11-22, AFTER this plan). Kept so the pairing stays visible in the record.
-  - talos-power-tuning-ab             # talosctl apply-config on the same 3 nodes (live SysfsConfig A/B); a config apply from
-                                      # two plans in one slot makes "the config on the node" ambiguous
-  - multus-macvlan-foundation         # reference plan, also talosctl apply-config on the same nodes
-  - longhorn-1.13.0                   # exclusive storage-engine upgrade (11-15): its gates also read etcd health; one risky
-                                      # change per window
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime  # (b)+(c) restarts etcd on all 3 CP nodes under absenty's runner scheduling/Flux roll; IUA suspend/resume collides with its unsuspend
+  - absenty-production-rebaseline  # (b) restarts etcd per CP node (quorum 2/3); IUA push-freeze collides with its suspended-automation premise
+  - anythingllm-1.20  # (b) etcd restarts stall apiserver under its HR apply/Recreate roll and exec census gates; backup-restore rollback
+  - app-template-5.4.0  # (b)+(c) etcd restarts blind its per-batch etcd gate (4.4 lease 5xx); its 77-upgrade burst confounds ours
+  - authentik-2026.11.0  # (b)+(c) etcd restarts; its pre-check 0b hard etcd gate cannot be judged during/after them
+  - bitnamilegacy-exit-nextcloud-db  # (b)+(c) etcd restarts/timeout change blind its pre-check 2a etcd lease-renewal GO gate
+  - edot-collector-0.167.0  # (b) etcd restarts disturb apiserver for its kubectl gates (edot_settle, 4.4/4.6) and RWO re-attach
+  - envoy-gateway-1.10.1  # (b) etcd restarts stall apiservers/VIP under CRD apply, controller/proxy rolls, k8s-gateway restarts (3.6)
+  - talos-power-tuning-ab  # (a)+(c) both talosctl apply-config on talos-machineconfig/k8s-nuc14-01..03; live config ambiguous
+  - longhorn-1.13.0  # (c) either order: longhorn write burst lands in our promgate 1h WAL-fsync start gate, or our restarts blind its gates
+  - talos-linux-1.14.6  # (b)+(d) rolls all 3 nodes + etcd 3.7.1->3.7.4; we re-plan AFTER the roll + >=24h zero-election soak
+  - float-tag-pinning  # (b) etcd restarts/node reboots under float-tag's helm upgrade and two rollouts
+  - flux-fleet-0.65.0  # (b)+(c) etcd restarts blind its window-start gate 2 a0 and 4.1/4.2 etcd-timeout attribution
+  - flux-oci-chart-sources  # (b)+(c) etcd/apiserver restarts hit its 2(0) hard etcd gate run between releases
+  - flux-reconciler-impersonation  # (b) etcd restarts cost Flux leader election; breaks gates C1/C3 and its reconcile-based revert
+  - grafana-14.9.0  # (b) etcd restarts under grafana's Recreate roll, HR reconcile and kubectl section-4 gates
+  - helm-drift-detection  # (b)+(c) etcd/apiserver restarts make rev-gate.py rc 2 (6.8); all-HR-ready premise/3.0.0 step 8 unjudgeable
+  - intel-fleet-0.37.3  # (b)+(c) etcd restarts threaten phase B leader lease d1c7b6d5.intel.com and blind its 2.00 etcd gate
+  - kube-prometheus-stack-94.7.1  # (b) etcd restarts provoke helm-controller restarts; kps pre-check 3 refuses within 60 min
+  - longhorn-priority-class-critical  # (b)+(c) etcd restarts blind its 2.3 start gate and ~320 attach/scale writes
+  - makemkv-26.12.2  # (b) restarts etcd/apiserver on all 3 CP nodes under any co-tenant
+  - mealie-3.32.0  # (b) etcd restarts under mealie's Flux apply, Recreate roll and 3.6/4.x gates
+  - media-naming-p3  # (b) etcd restarts under its mnp3 ConfigMap/Job create/delete, rollback-input capture and 4(e) gates
+  - memgraph-3.15.0  # (b) etcd restarts stall apiservers under memgraph HR upgrade, Recreate re-attach, 4.2/4.5 reads
+  - nextcloud-mcp-0.263.0  # (b) etcd restarts stall apiserver/VIP for its 4.1 Flux Ready and 4.2 imageID gates
+  - nextcloud-notify-push-35.0.4  # (b) etcd restarts under helmrelease/nextcloud upgrade with temporary values; blinds G1-G9
+  - open-webui-0.14.0  # (b)+(c) etcd restarts blind its 2.9 ETCD_GATE (EtcdLeaseRenewalErrorsHigh)
+  - otbr-0.4.0  # (b) etcd/apiserver restarts + machine-config on k8s-nuc14-03 (otbr's pinned node) under its gates
+  - otbr-thread-rcp-recovery  # (b) etcd restarts + talos-machineconfig/k8s-nuc14-03; its gates 4.3/4.8 unjudgeable
+  - otel-operator-0.29.1  # (b) etcd/apiserver stalls during its Helm upgrade = the 5.3 remediation trap
+  - pgadmin-9.20.0  # (b) etcd restarts under pgadmin's Flux reconcile and rollout
+  - pgvector-fleet-1.0.0  # (b) etcd restarts under its stage-2 Flux prune/recreate of immutable Jobs and git-revert rollback
+  - phonon-tts-0.8.2  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
+  - plex-1.43.6.11212  # (b) etcd restarts under plex's StatefulSet roll, G2 HR reconcile and rollback path
+  - redis-fleet-8.12.2  # (b) etcd restarts make redis's wait_img applies read as NOT_ROLLED
+  - superset-0.23.1  # (b) etcd restarts + Flux push freeze under its helm upgrade path and 5.1 git-revert rollback
+  - trmnl-ha-0.15.10  # (b) etcd/apiserver restarts under trmnl's HelmRelease upgrade and roll
 exclusive: false                      # not exclusive: nothing structural forbids a no-risk co-tenant, but see nocodb above
 security_ref: null
 capability_change: true               # TRUE: node-loss failover goes from ~1-2 s to ~5-10 s (randomised election timeout 5-10 s),

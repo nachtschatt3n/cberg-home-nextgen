@@ -38,39 +38,24 @@ touches:
     - authentik                       # READ dependency only (the 4.5 OIDC login). Not perturbed.
     - gateway/envoy                   # READ dependency only: the Family Hub polyfill is an Envoy Lua filter on envoy-external.
                                       # No Gateway/route/policy edit; listed so an Envoy change in the same window is flagged.
+    - office                          # 2026-12-14: ordering-only overlap (ed9255bf1)
+    - db-migration/office             # 2026-12-14: ordering-only overlap (ed9255bf1)
+    - alertmanager-silence/office     # 2026-12-14: ordering-only overlap (ed9255bf1)
     # NOT storage/longhorn: no PVC created/resized/deleted. No CIFS/SMB/NFS PVC is involved at all.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2, cilium-1.20.5, home-assistant-2026.11.3
-  # The 4.4 fridge gate rides the Envoy Lua polyfill; the 4.5 login rides envoy-external + Authentik.
-  - envoy-gateway-1.10.1              # draft (2026-12-14); changes the Envoy data plane that carries the Family Hub polyfill (4.4)
-                                      # and the login (4.5); its conflicts_with already lists mealie-3.32.0 - reciprocal added here
-  # Platform plans that re-render every app-template HelmRelease (this HR is one) or restart the substrate.
-  - flux-oci-chart-sources            # vetted 2026-12-12, window sun-attended:2026-12-20
-  - helm-drift-detection              # vetted 2026-12-12 (P1 warn only), window sat-attended:2026-12-19
-  # Added at the 2026-12-14 review: app-template-5.4.0 (draft, risk low) re-labels office/mealie's HelmRelease to chart 5.4.0
-  # in its B2 commit - the SAME file this plan edits (kubernetes/apps/office/mealie/app/helmrelease.yaml, line 12). It already
-  # lists mealie-3.32.0. Not in the same window; an EARLIER window is fine (premise accepts 5.3.0 or 5.4.0, seds dry-tested on both).
-  - app-template-5.4.0
-  - longhorn-1.13.0                   # its section 4.4 restarts deploy/mealie as the attach probe
-  # Round-2 review 2026-12-12: was missing. Full-detach plan (exclusive: true, draft, proposed sun-attended:2026-12-27): scales
-  # deploy/mealie AND deploy/mealie-pg to 0 and back, suspends+restores cronjob/mealie-shopping-sync (would clobber this plan's
-  # 3.3/3.8 suspend state), suspends helmrelease/mealie with 59 others, and uses deploy/mealie (mealie-data) as its 4.3 RWO
-  # write probe. It does not list mealie-3.32.0; the scheduler should add the reciprocal entry there.
-  - longhorn-priority-class-critical
-  # Reciprocal: pgvector-fleet-1.0.0 (draft) already lists mealie-3.32.0 - it restarts office/affine-pg + office/sure-pg and
-  # reads the same Prometheus in its section 4; listed here so the pair is symmetric for --validate and the scheduler.
-  # Same-database-server reason: any future plan that changes the mealie-pg image confounds the migration and the restore
-  # path and must be added here (none open on 2026-12-14; the PG19 roll is done).
-  - pgvector-fleet-1.0.0
-  - talos-linux-1.14.6
-  # Same-night kube-prometheus-stack bump would blind 4.6 (the window's instrument); 2.1 still gates on kps lastDeployed in-window.
-  - kube-prometheus-stack-94.7.1      # draft (2026-12-14); its conflicts_with already lists mealie-3.32.0 - reciprocal added here
-  # Namespace-wide Alertmanager silence for office in its 2.7 would hide this plan's Mealie* alerts in 4.6.
-  - nextcloud-notify-push-35.0.4      # draft; its conflicts_with already lists mealie-3.32.0 - reciprocal added 2026-12-14
-  # mealie-shopping-sync pushes into Home Assistant; an HA restart in the same slot fails that Job (F-5c26f490 / F-004234b4).
-  # The 4.5 gate is a real Authentik OIDC login; an Authentik server roll in the same slot makes a 4.5 failure unattributable.
-  - authentik-2026.11.0               # draft; its conflicts_with already lists mealie-3.32.0 - reciprocal added 2026-12-14
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) its B2 edits the same file office/mealie helmrelease.yaml + helmrelease/mealie
+  - authentik-2026.11.0               # (c) 4.5 OIDC login gate unattributable if authentik migrations/blueprints run in-window
+  - envoy-gateway-1.10.1              # (b)+(c) swaps gateway layer + k8s-gateway DNS; blinds 4.4 polyfill gate and 4.5
+  - kube-prometheus-stack-94.7.1      # (c) replaces kube-state-metrics; 4.6 ready_series_sum + 3.6 MealiePodNotReady read it
+  - flux-oci-chart-sources            # (b) edits cluster-meta + rolls cilium/longhorn-manager under 3.5 apply and 3.8 restore
+  - helm-drift-detection              # (a)+(c) re-generates helmrelease/mealie; its no-upgrade gate vs our planned upgrade
+  - longhorn-1.13.0                   # (a)+(b) its 4.4 restarts deploy/mealie; one-way storage engine upgrade under our PVCs
+  - longhorn-priority-class-critical  # (a)+(b) scales mealie/mealie-pg, suspends cronjob+HR mealie; detaches all volumes
+  - talos-linux-1.14.6                # (b) rolls all nodes + etcd; moves mealie/mealie-pg pods and RWO volumes mid-window
+  - flux-reconciler-impersonation     # (b) swaps the kustomize/helm-controller identity for office; edits cluster-apps/meta
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all 3 CP nodes under our Flux apply, roll and 3.6/4.x gates
 exclusive: false
 security_ref: F-3db1cd24              # security finding on v3.31.0; remedy is this bump (detail in sweep_findings only).
                                       # v3.33.0 is labelled a security release upstream (dependency swap, section 1.2).
@@ -97,7 +82,7 @@ finding_refs: [F-9848e326, F-616558a1]   # F-9848e326 = sweep version row "meali
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
                 #   plan-reviewer pass. HUMAN-GATED (capability-changing), weekend_attended only, never nightly.
-window: "sat-attended:2027-01-16"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED capability_change): a NEW GO naming v3.33.0 is required (the 2026-12-12 GO named v3.32.0); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sat-attended:2027-01-02"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change); a NEW GO naming v3.33.0 is required (the 2026-12-12 GO named v3.32.0). Run order 01-02: mealie FIRST (the window's only irreversible plan, backup-restore), then mac-tooling-pins-2026-11; 142/160 min, risk 4/10.
 premises:
   - id: live-image-is-v3.31.0
     why: >-

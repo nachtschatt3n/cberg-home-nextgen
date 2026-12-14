@@ -42,24 +42,19 @@ supersedes:                           # stale nextcloud-mcp plans still in a non
   - nextcloud-mcp-0.206.0             # status blocked (same)
   - nextcloud-mcp-0.213.2             # status blocked (same)
   - nextcloud-mcp-0.229.1             # already superseded; its section 0 is the fork procedure this plan retires
-conflicts_with:                       # re-read from every open plan's frontmatter 2026-12-14 (all refs below exist as files)
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): coredns-1.50.5, cilium-1.20.5, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2
-  - helm-drift-detection              # vetted sat-attended:2026-12-19; adds a spec field to every HelmRelease incl. this one.
-  - flux-oci-chart-sources            # vetted sun-attended:2026-12-20; re-points the bjw-s app-template sourceRef of this HR.
-  - longhorn-priority-class-critical  # vetted sun-attended:2026-12-27, exclusive; listed so the dependency is explicit.
-  - longhorn-1.13.0                   # draft; storage engine under Nextcloud's volumes (every section 4 read goes there).
-  - talos-linux-1.14.6                # blocked; node roll evicts this pod and Nextcloud.
-  - etcd-timeouts-5000-500            # blocked; restarts etcd on all control-plane nodes (blinds every kubectl gate).
-  - bitnamilegacy-exit-nextcloud-db   # draft, exclusive; swaps Nextcloud's DB engine (quiesces Nextcloud). Lists this plan.
-  - envoy-gateway-1.10.1              # draft, exclusive; rolls deploy/network/envoy-internal (3 pods), the data plane of the
-                                      # Claude Desktop path in 4.13. Its own conflicts_with marks the two entries below
-                                      # "blocked + stale (unblock delivered by envoy-gateway-1.10.0)".
-  - nextcloud-notify-push-35.0.4      # draft; Nextcloud SERVER bump with occ upgrade (forward-only migrations). Every section 4
-                                      # contents gate is a live call into that server. Lists this plan.
-  - flux-fleet-0.65.0                 # draft; rolls the Flux controllers. Steps 3 and 5 depend on `flux reconcile`.
-  - app-template-5.4.0                # draft; PR #712, re-renders helmrelease/nextcloud-mcp (its batch B2). Lists this plan.
-  - redis-fleet-8.12.2   # draft; leg 8 swaps office/nextcloud-redis and drops every Nextcloud session, so every section 4 contents gate reads a restarting server
-  - kube-prometheus-stack-94.7.1   # draft, exclusive; 2.5/4.11/4.12 read Prometheus
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - flux-oci-chart-sources            # (b) re-added 2026-12-14 after verify: its stage 3 edits cluster-meta (wait:true) under every app's delivery/rollback; flux-oci §6 forbids sharing its window
+  - app-template-5.4.0                # (a) same object: helmrelease/office/nextcloud-mcp helmrelease.yaml (batch B2 chart bump)
+  - bitnamilegacy-exit-nextcloud-db   # (c) quiesces Nextcloud + one-way DB cutover; 2.4/4.5/4.6/4.8 contents gates unjudgeable
+  - helm-drift-detection              # (a)+(c) edits same HR nextcloud-mcp; its 4.1 revision-identity gate assumes no HR upgrade
+  - longhorn-priority-class-critical  # (b) detaches all Longhorn volumes incl. Nextcloud + MariaDB under gates 4.5-4.9/4.13
+  - longhorn-1.13.0                   # (b) storage engine swap under Nextcloud config/data/DB volumes read by gates 4.5-4.9
+  - talos-linux-1.14.6                # (b) node roll evicts nextcloud-mcp + Nextcloud and restarts etcd
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes; stalls apiserver for gates 4.1/4.2
+  - envoy-gateway-1.10.1              # (b)+(c) rolls envoy-internal, the gateway under the Claude Desktop half of gate 4.13
+  - nextcloud-notify-push-35.0.4      # (c) Nextcloud server bump + forward-only occ upgrade under every section-4 contents gate
+  - flux-reconciler-impersonation     # (b) rolls kustomize/helm-controller + changes apply identity under step 3 and section-5 revert
 exclusive: false
 security_ref: F-7f7a2cbd              # `security` finding on OUR fork image 0.233.0-fix1 (2026-12-05). Detail on the record (1.4).
 capability_change: true               # vs LIVE 0.233.0-fix1: -3 tools (0.259.0), open_document loses `redact_text`/`review`,
@@ -76,7 +71,7 @@ finding_refs: [F-7f7a2cbd]            # `finding list --grep nextcloud-mcp` 2026
                                       # 5.3.0 -> 5.4.0, PR #712, plan app-template-5.4.0, NOT this plan). Re-read 2026-12-14.
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-02"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED); the GO must accept the new write tools; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sat-attended:2027-01-16"   # 2026-12-14 post-verify fix: moved off sun-attended:2026-12-20 (flux-oci §6: no other plan shares its window; conflict re-added). Next attended slot with room (sun 01-10 would be 220/220). Alone in the slot. Operator GO required (HUMAN-GATED capability_change: accept the new write tools).
 premises:
   - id: image-is-fork-0.233.0-fix1
     why: >-

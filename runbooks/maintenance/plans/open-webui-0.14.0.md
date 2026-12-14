@@ -27,31 +27,19 @@ touches:
     - httproute/open-webui              # READ only (4.6, the public path through envoy-external); not modified
     # NOT rolled: deployment/open-webui-pipelines (pipelines subchart 0.12.2 in both 18.5.0 and 19.0.0; render diff shows no change to its
     # template), pvc/open-webui-pipelines-new, service/open-webui (LB 192.168.55.28), secret/open-webui-tts-secret (read by env only).
-  shared: [monitoring]                  # 4.3 reads Prometheus (kube-state-metrics), the window's instrument. No gateway, storage-class, DNS or CNI change.
+  shared: [monitoring, flux, flux/helm-releases]                  # 4.3 reads Prometheus (kube-state-metrics), the window's instrument. No gateway, storage-class, DNS or CNI change.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2
-  # Same Renovate PR (#675) / same coverage group (shared redis repo, F-8792dba3):
-  - redis-fleet-8.12.2                  # draft - owns the other 8 redis stores (5 still on 8.12.0, 3 on 8.12.1); its CONDITIONAL leg 9 edits
-                                        # the SAME open-webui redis tag line when this plan has no window stamp (its 1.5). Separate windows so
-                                        # each plan's redis-restart gates are attributable and the #675 rebase is seen in between (section 6).
-  # Same app / same release / same chart source:
-  # 2026-12-14 review: dead ref mcpo-0.0.22 pruned (executed 2026-12-13, plan file retired).
-  - phonon-tts-0.8.2                    # draft - the TTS backend open-webui's Read Aloud uses (operator check step 5)
-  - flux-oci-chart-sources              # vetted, sun-attended:2026-12-20 (moved from 12-13 by the operator, etcd) - re-points THIS chart source and rolls statefulset/open-webui + redis (stage 5)
-  - helm-drift-detection                # vetted, sat-attended:2026-12-19 - asserts Helm revisions identical; this plan makes open-webui revision N+1 and N+2
-  - flux-reconciler-impersonation       # blocked - changes WHO applies the HelmRelease this plan relies on
-  - flux-fleet-0.65.0                   # draft (recommends sat-attended:2026-12-26) - Flux controllers roll: the GitOps apply path; lists this plan reciprocally
-  # Storage / nodes / network under a forward-only migration:
-  - longhorn-1.13.0                     # draft - open-webui-20g is the volume we copy and may restore from
-  - talos-linux-1.14.6                  # blocked - node drains/reboots would confound the single-replica pod gates
-  - etcd-timeouts-5000-500              # blocked - control-plane timing change during the StatefulSet roll
-  - envoy-gateway-1.10.1                # draft 2026-12-14 - rolls the envoy-gateway controller on the public edge 4.6 reads; its own gates
-                                        # (its 2.4) read this app's external HTTPRoute. Not yet reciprocal (section 6).
-  # The window's instrument (4.3 reads Prometheus):
-  - kube-prometheus-stack-94.7.1        # draft - a same-night kube-prometheus-stack roll confounds the 2.9 and 4.3 gates; lists this plan reciprocally
-  # plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned (executed + retired 2026-12-12, 5977fefab).
-  # 2026-12-12 review fix: superseded kube-prometheus-stack-94.5.0 and flux-fleet-0.63.0/0.63.1/0.64.0/0.64.1 replaced by their live drafts.
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - flux-oci-chart-sources              # (a) Stage 5 re-sources helmrelease/open-webui and rolls statefulset/open-webui
+  - redis-fleet-8.12.2                  # (a) conditional leg 9 edits the same open-webui redis tag line + rolls open-webui-redis
+  - phonon-tts-0.8.2                    # (c) operator check step 5 (Read Aloud via phonon-tts) cannot be judged mid-phonon change
+  - flux-reconciler-impersonation       # (b) swaps the Flux apply identity this forward-only upgrade and its revert rely on
+  - longhorn-1.13.0                     # (b) engine upgrade under open-webui-20g, sole copy of webui.db we migrate/restore
+  - talos-linux-1.14.6                  # (b) node drains/reboots reschedule open-webui-0; voids 4.0 timing and 4.3/4.4 gates
+  - etcd-timeouts-5000-500              # (b)+(c) restarts etcd; 2.9 ETCD_GATE cannot be judged during/after
+  - envoy-gateway-1.10.1                # (b)+(c) rolls gateway layer; 4.6 reads open-webui via envoy-external, its 2.4 reads ours
+  - longhorn-priority-class-critical    # (b) full storage downtime detaches open-webui-20g during the forward-only migration
 exclusive: false
 security_ref: F-4030f552              # detail lives in the DB only (docs/sops/vulnerability-disclosure.md)
 capability_change: true               # user-visible new capabilities and behaviour changes (section 1.4): Teams/sharing, programmable automations,

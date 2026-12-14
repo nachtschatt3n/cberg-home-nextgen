@@ -49,25 +49,17 @@ touches:
                                       # gateway/envoy NOT perturbed: HTTPRoute and Gateways are not edited.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): intel-fleet-0.37.2, makemkv-26.12.1, frigate-reolink-go2rtc-flv, kube-prometheus-stack-94.5.0
-  - media-naming-p3                   # renames files under cifs-plex-media and drives Plex
-                                      # re-identification; G4 library counts would move for a reason
-                                      # that is not the image.
-                                      # allocatable (memory: project_intel_device_plugin_operator_stale_ds);
-                                      # our new pod is a GPU pod and G8 asserts the GPU. Attribution and
-                                      # schedulability both break if they interleave. Kept while that
-                                      # draft is open (0.37.3 is its successor).
-  - intel-fleet-0.37.3                # open draft successor of 0.37.2; lists plex-1.43.6.11212
-                                      # ("reciprocal moves here"). Same GPU-plugin roll hazard.
-                                      # same media namespace; its GPU probes and G8 would confuse each other.
-  - helm-drift-detection              # adds driftDetection to every HR incl. media/plex; its P2
-                                      # intel-gpu-plugin roll means NEW GPU pods cannot schedule ~1 min/node.
-  - flux-oci-chart-sources            # premise-lists the plex GitRepository and baselines Plex; interleaving
-                                      # breaks attribution.
-                                      # change on either side confuses G8.
-                                      # Open plan (now targeting 94.6.0); lists plex-1.43.6.11212 back.
-                                      # 93.3.0 is status: superseded (applied at 94.4.0).
-  - talos-linux-1.14.6                # exclusive node roll (GPU node, CIFS remounts).
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - intel-fleet-0.37.3                # (c) G8 GPU/i915 gate unattributable mid GPU-plugin mount migration
+  - media-naming-p3                   # (a)+(c) both write Plex library DB on plex-config; G4 counts move
+  - flux-oci-chart-sources            # (b) swaps flux-source layer; plex bump + git-revert ride cluster-apps
+  - talos-linux-1.14.6                # (b) rolls all nodes incl GPU node, etcd, Longhorn under plex-config
+  - longhorn-1.13.0                   # (b) swaps storage layer under pvc/plex-config holding the migrated DB
+  - longhorn-priority-class-critical  # (b) detaches/reattaches all Longhorn volumes incl plex-config
+  - etcd-timeouts-5000-500            # (b) restarts etcd; plex roll, G2 HR reconcile and rollback ride on it
+  - envoy-gateway-1.10.1              # (b) swaps gateway data plane; G6/G7 proxied gates unattributable
+  - flux-reconciler-impersonation     # (b) swaps flux reconcile identity under media/plex HR; G2 + rollback
+  - talos-power-tuning-ab             # (c) plex post-start analysis loads nuc14-01, voids A/B power measure
 exclusive: false
 security_ref: null                    # no security_evidence for this group. Upstream "(Security)" category
                                       # items exist in the notes; they are not reproduced here (§1.2).
@@ -95,7 +87,7 @@ finding_refs: [F-4b7ecd9c]            # "plex: image plexinc/pms-docker 1.43.5.1
                                       # (plex chart source UNRESOLVED) is a different job, not answered here.
 review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 9/9 PASS; G5 2-line quick_check gate replay-tested
 status: awaiting-go  # 2026-12-14 OPERATOR GO recorded in home-operation (approve, exec pending) for the ATTENDED window sat-attended:2026-12-19; stays awaiting-go until the window agent executes (maintenance-plan.py approved_pending_exec). Prior: nightly:2026-12-14 (cron, unattended): premises 9/9 PASS but DEFERRED by the dispatcher rule "unattended applies only low-risk plans" (risk medium, forward-only DB migration, backup-restore rollback). 2026-12-12: vetted after round-3 review; G5 requires quick_check == ok on the whole 2-line output.
-window: "sat-attended:2026-12-19"   # 2026-12-14 RE-SLOTTED on operator GO (attended, not nightly). Run plex FIRST; helm-drift-detection P1 stays the LAST HelmRelease-changing plan of that window. Earlier slot nightly:2026-12-14 (deferred: unattended = low-risk only).
+window: "nightly:2026-12-16"   # 2026-12-14 reslot: operator "backup + clear rollback => nightly, no GO needed". AUTO-BACKUP-GATED, SD-11 pre-approved; backup gate §3.2 (SQLite .backup copy) + restore proof §3.2b. 2026-12-14 post-verify fix: ALONE on the night: its §2.7 push slot (:32-:50 past the hour, ~04:32) leaves no room for a second plan in 03:30-05:00; otel-operator moved to nightly:2026-12-21. Moved off sat-attended:2026-12-19.
 premises:
   - id: sts-image-is-current
     why: >-

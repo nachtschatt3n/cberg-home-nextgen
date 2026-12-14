@@ -48,17 +48,41 @@ touches:
     - auto-update                     # Step 0 batch auto-revert would try to DOWNGRADE longhorn (F-35cbe783) — §6
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): postgres-digest-refresh-2026-11, redis-fleet-8.10.3, kube-prometheus-stack-93.3.0, otbr-0.5.0
-  # Re-derived 2026-11-28 from every open plan's frontmatter (rule 4). Superseded talos-linux-1.14.5,
-  # anythingllm-1.19 and icloud-drive-fleet-2.3.0 dropped (status: superseded; their successors are covered
-  # by exclusive: true). otbr-0.5.0 added (attaches the ruled detached volume).
-  - etcd-timeouts-5000-500            # reciprocal; status blocked. Both read etcd health -> never the same slot
-  - talos-linux-1.14.6                # node roll restarts instance-managers + rebuilds replicas; depends_on THIS plan
-  - flux-oci-chart-sources            # moves the longhorn HelmRepository source (shared storage/longhorn, flux)
-  - flux-reconciler-impersonation     # Flux control-plane change (status blocked); same storm reasoning
-  - bitnamilegacy-exit-nextcloud-db   # allocates a new Longhorn volume (status blocked)
-  - otbr-thread-rcp-recovery          # scales otbr 0 -> 1 = ATTACHES otbr-data (pvc-da17b5c6-…), the ruled detached volume
-  - otbr-0.4.0                        # same pod/volume; same reason
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime          # (b) one-way storage-engine swap under absenty PVCs + Flux storm vs its Flux roll/pod gates
+  - absenty-production-rebaseline     # (b) rolls manager/IMs under absenty's 2 longhorn PVCs during its Recreate re-attach
+  - anythingllm-1.20                  # (b) storage-layer swap; engine live-upgrade of the same volume anythingllm detaches/re-attaches
+  - app-template-5.4.0                # (b) storage swap under 11 chart PVCs/43 RWO consumers; (c) its 4.3/4.1 gates unjudgeable mid-flight
+  - authentik-2026.11.0               # (b) one-way storage-layer swap under authentik-pg-data during forward-only migrations
+  - bitnamilegacy-exit-nextcloud-db   # (b) engine live-upgrade under source mariadb + new nextcloud-db-data; restore gates unjudgeable
+  - edot-collector-0.167.0            # (b) storage swap under edot queue PVC; step-3 HARD GATE (no Multi-Attach) unattributable
+  - etcd-timeouts-5000-500            # (c) CR/IM storm bursts etcd disk IO inside its 1h WAL-fsync pre-start gate, either order
+  - flux-fleet-0.65.0                 # (b)+(c) storage swap + 25-dependent storm; its gates 4.6/4.3 unjudgeable mid-storm
+  - flux-oci-chart-sources            # (a)+(b) both change helmrelease/longhorn (version vs source) and roll longhorn-manager
+  - flux-reconciler-impersonation     # (b)+(c) storage swap + storm; its C3 re-reconcile and C5 not-Ready gates unjudgeable
+  - grafana-14.9.0                    # (b) storage swap under grafana-config; its backup gate 2.5 and snapshot-revert rollback ride on Longhorn
+  - helm-drift-detection              # (b)+(c) 25-dependent storm breaks its all-HR-ready premise, rev-gate and SSA dry-run gate
+  - kube-prometheus-stack-94.7.1      # (b) engine upgrade under TSDB/Alertmanager volumes; (c) G4/G6 unjudgeable while re-attaching
+  - talos-linux-1.14.6                # (b) node roll restarts IMs; (d) depends_on this plan, later Sunday after >=2 green nightly backups
+  - otbr-thread-rcp-recovery          # (a)+(c) same volume otbr-data: attach breaks detached-set premise and 2.5/4.3/4.7 census gates
+  - otbr-0.4.0                        # (a)+(c) same volume otbr-data; Recreate attach shifts $DETACHED census in gates 2.5/4.3/4.7
+  - longhorn-priority-class-critical  # (a) same objects: helmrelease/longhorn values, longhorn-manager DS, CSI, instancemanagers, volumes
+  - talos-power-tuning-ab             # (c)+(d) replica rebuild/IM load contaminates its A/B thermal gates; needs a quiet night between
+  - makemkv-26.12.2                   # (b) engine live-upgrade under makemkv-config, which its Recreate detaches/re-attaches
+  - mealie-3.32.0                     # (a)+(b) its 4.4 restarts deploy/mealie as IO probe; engine upgrade under mealie volumes
+  - media-naming-p3                   # (b) engine upgrade under media-server config volumes; its 4(b)/4(e) re-identification gates unjudgeable
+  - memgraph-3.15.0                   # (b)+(a) engine live-upgrade of memgraph-data, the volume its Recreate detaches/re-attaches
+  - nextcloud-mcp-0.263.0             # (b) engine upgrade under Nextcloud config/data/DB volumes its 4.5-4.9 contents gates read
+  - nextcloud-notify-push-35.0.4      # (b) storage swap under nextcloud-config/mariadb it writes; its 2.6 snapshots and 5.3 revert ride on it
+  - open-webui-0.14.0                 # (b) engine upgrade under open-webui-20g, sole copy of webui.db it migrates in place and may restore
+  - otel-operator-0.29.1              # (b) engine upgrade under Prometheus/ES PVCs; its 4.1/4.2/4.4 gates unjudgeable across it
+  - pgadmin-9.20.0                    # (b) engine upgrade under pgadmin-data, which its Recreate detaches/re-attaches
+  - pgvector-fleet-1.0.0              # (b) engine upgrade under its 3 data volumes + loads backup target its restore proofs need
+  - phonon-tts-0.8.2                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
+  - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward
+  - redis-fleet-8.12.2                # (b) one-way engine upgrade under redis-data/tube-archivist-redis-data its legs remount
+  - superset-0.23.1                   # (b) engine swap under superset-pg18-data; its 2.4 dump, G3 contents gate and 5.2 restore ride on it
+  - trmnl-ha-0.15.10                  # (b) Longhorn control-plane swap under trmnl-ha-data (RWO, Recreate)
 exclusive: true                       # the storm fans out to 25 dependents; any other plan's Flux-Ready gate in the
                                       # same slot reads false-red, and a one-way storage change must not share attribution.
 security_ref: F-878b4088              # csi-provisioner (highest of the set); detail stays in the DB

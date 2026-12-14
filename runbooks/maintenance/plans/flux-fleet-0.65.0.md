@@ -37,26 +37,15 @@ touches:
                                       # flux_instance_info / flux_operator_info, the instrument behind
                                       # FluxResourceNotReady, FluxSourceStalled, FluxMetricsAbsent.
 depends_on: []
-conflicts_with:                       # Derived 2026-12-12 from every non-terminal plan's frontmatter (superseded/executed
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): coredns-1.50.5, cilium-1.20.5, nocodb-2026.10.1
-                                      # plans left out: a ref to a retired file becomes a DEAD-REF).
-  - flux-oci-chart-sources            # sun-attended:2026-12-20; may move these two HRs to chartRef (premise hrs-use-chart-spec)
-  - helm-drift-detection              # sat-attended:2026-12-19; adds spec.driftDetection to every HR incl. these two
-  - flux-reconciler-impersonation     # rewrites FluxInstance patches + controller identity (blocked, exclusive)
-  - etcd-timeouts-5000-500            # apiserver/etcd restarts under the operator's SSA apply + the helm upgrade (attribution)
-  - talos-linux-1.14.6                # exclusive node roll; restarts the controllers gate 4.4 asserts did NOT restart
-  - talos-power-tuning-ab             # exclusive; node-level change, same reason
-  - longhorn-1.13.0                   # exclusive storage move; its reconcile storm shares this plan's revert path
-  - longhorn-priority-class-critical  # sun-attended:2026-12-27, exclusive (listed so the scheduler never proposes that slot)
-  - open-webui-0.14.0                 # lists flux-fleet (0.63/0.64 drafts) as its apply/revert path; reciprocity
-                                      # mcpo-0.0.22 dropped 2026-12-14: executed 2026-12-13, plan file retired (dead ref)
-  - kube-prometheus-stack-94.7.1      # draft, exclusive; upgrades the monitoring HelmRelease through the same helm-controller
-                                      # (KSM replaced, Prometheus/Alertmanager/rules re-applied): perturbs the instrument 2 a0,
-                                      # 2 f and 4.2/4.3/4.5/4.6 read. It does not list this plan back (written first); reciprocity owed
-                                      # float-tag-pinning dropped 2026-12-14: its live file has no flux-fleet reference and
-                                      # is status blocked pending its own Batch O re-plan; the earlier "reciprocity" note was
-                                      # false. Re-add when that re-plan is written, if it reconciles through these controllers.
-  - redis-fleet-8.12.2                # lists flux-fleet-0.65.0 (helm-/kustomize-controller apply every leg); reciprocity
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - flux-oci-chart-sources            # (a)+(b) same FluxInstance (Stage 10 patches, gate 4.5); swaps Flux source layer
+  - helm-drift-detection              # (a) adds driftDetection to flux-operator/flux-instance HRs; must be day's last HR change
+  - flux-reconciler-impersonation     # (a)+(b) rewrites fluxinstance/flux patches + controller apply identity
+  - etcd-timeouts-5000-500            # (b)+(c) etcd restarts; gate 2 a0 and 4.1/4.2 attribution unjudgeable
+  - talos-linux-1.14.6                # (b) node roll restarts Flux controllers (gate 4.4) and etcd (gate 2 a0)
+  - longhorn-1.13.0                   # (b)+(c) storage swap + reconcile storm; gates 4.3/4.6 unjudgeable
+  - longhorn-priority-class-critical  # (b)+(c) full storage downtime, mass suspends; invalidates gates 4.3/4.6
 exclusive: false                      # the six controllers do not roll (1.4, gated in 4.4); only the operator pod restarts
 security_ref: null                    # no security driver for this group
 capability_change: false              # Same-behaviour bump for this cluster. Operator-binary changes (1.2): web-UI CEL health
@@ -177,12 +166,7 @@ premises:
     expect_exact: "2"
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2026-12-26"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED weekend_attended, cluster-core flux; window-scheduler dry-run pick); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
-                                      # 12-19 helm-drift-detection and 12-20 flux-oci-chart-sources slots, and not the
-                                      # exclusive 12-27 longhorn-priority-class-critical slot). Any attended slot works only
-                                      # if the 2 a0 etcd gate PASSES at its start. Re-measured 2026-12-14 ~09:20 CET:
-                                      # lease5xx_6h=84.1, rule=inactive -> both lines PASS (it failed 2026-12-12 at 1267.8,
-                                      # firing). Never the nightly (autonomy_override, deny lane).
+window: "sun-attended:2027-01-10"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, autonomy_override, cluster-core flux). Run order 01-10: flux-fleet FIRST, then grafana-14.9.0, memgraph-3.15.0, trmnl-ha-0.15.10; 165/220 min, risk 5/10. Starts only if the 2 a0 etcd gate passes. Never the nightly.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/flux-upgrade.md

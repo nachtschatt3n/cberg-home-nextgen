@@ -29,18 +29,20 @@ touches:
     - deployment/superset-redis-official      # broker/cache; not edited, worker/beat reconnect
     - job/db-dump-superset-pg18-pre0231       # created in §2.4 from cronjob/db-dump-superset-pg18 (writes to pvc/db-dumps, cifs-db-dumps, Retain)
     - httproute/superset                      # unchanged; 503 during the web Recreate
-  shared: [monitoring]                        # §4 reads Alertmanager/Prometheus (SupersetPod* alerts); read-only
+  shared: [monitoring, flux]                        # §4 reads Alertmanager/Prometheus (SupersetPod* alerts); read-only
 depends_on: []
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
 conflicts_with:
-  - redis-fleet-8.12.2                # draft: restarts superset-redis-official + superset-worker/-celerybeat; two rolls of the same
-                                      # consumers in one slot would make §4's worker gate unattributable
-  - kube-prometheus-stack-94.7.1      # draft: §4 CONTROL lines read Prometheus/Alertmanager; the instrument must not roll the same night
-                                      # (reciprocal entry still to be added on that plan - see report)
-  - helm-drift-detection              # vetted sat-attended:2026-12-19: patches every HelmRelease spec (superset + its 3 Deployments are
-                                      # in its Reloader scope) and must be the last/only HR-changing plan of its window
-  - flux-oci-chart-sources            # vetted sun-attended:2026-12-20: re-points Flux chart sources (apache-superset is in its stage 7);
-                                      # our delivery path is the source it changes
-  - flux-fleet-0.65.0                 # draft: rolls the Flux controllers that deliver this HelmRelease
+  - kube-prometheus-stack-94.7.1      # (c) kps replaces kube-state-metrics, the source of G5's restart-count series
+  - redis-fleet-8.12.2                # (a)+(c) both edit superset-redis-official/worker/celerybeat; gates collide both ways
+  - helm-drift-detection              # (a)+(c) P1 patches helmrelease/databases/superset; its rev/values gate needs a stable HR
+  - flux-oci-chart-sources            # (b) swaps the flux-source layer superset's delivery and git-revert rollback ride on
+  - talos-linux-1.14.6                # (b) rolls all nodes + etcd upgrade; restarts superset-pg18 and its Longhorn replicas
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes + freezes Flux pushes; our deploy/revert path runs through it
+  - longhorn-1.13.0                   # (b) swaps storage engine under superset-pg18-data; §2.4 dump, G3 and 5.2 restore depend on it
+  - longhorn-priority-class-critical  # (b) full storage downtime, pg18 scaled to 0, 60 HRs suspended; HR delivery/init-db/G3 cannot run
+  - envoy-gateway-1.10.1              # (b)+(c) rolls envoy-internal + k8s-gateway DNS; G4 browser login via Authentik cannot be judged
+  - flux-reconciler-impersonation     # (b) swaps the SA helm/kustomize-controller apply under; RBAC change under our upgrade/revert
 exclusive: false
 security_ref: null                    # no security driver (brief: security evidence none)
 capability_change: false              # same app (6.1.0, same digest), same config; the chart change only feeds the existing secret to

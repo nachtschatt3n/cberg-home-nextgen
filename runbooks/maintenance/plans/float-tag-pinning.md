@@ -29,20 +29,14 @@ touches:
     - deployment/oc8-caddy                # pod template image string changes -> 1 rollout
     - deployment/oc8-redis                # pod template image string changes -> 1 rollout (in-memory streams emptied)
     - configmap/oc8-caddy                 # the Caddyfile, re-mounted by the new caddy pod; NOT modified
-  shared: []                              # oc8-redis serves oc8 alone (CLIENT LIST 2026-12-14: oc8-worker and
+  shared: [postgresql, flux, monitoring] # oc8-redis serves oc8 alone (CLIENT LIST 2026-12-14: oc8-worker and
                                           # oc8-ingestion-worker only). Gates READ Prometheus (G4) but do not
                                           # perturb it; that coupling is declared in conflicts_with below.
 depends_on: []
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
 conflicts_with:
-  - pgvector-fleet-1.0.0                  # its stage 1 restarts the shared postgresql that oc8 uses. Same-night
-                                          # oc8 gates (worker restarts, G3 reconnect) would be unattributable. Lists
-                                          # this plan already.
-  - flux-fleet-0.65.0                     # moves helm-controller, which applies the oc8 HelmRelease this plan edits.
-                                          # Lists this plan already.
-  - kube-prometheus-stack-94.7.1          # G4 reads kube_pod_container_info / kube_pod_container_status_restarts_total
-                                          # from kube-state-metrics, which that plan replaces. NOT yet reciprocal:
-                                          # its comment still says this plan has no Prometheus read (true of the old
-                                          # Batch M text only). Its side needs to add this plan.
+  - talos-linux-1.14.6                    # (b) rolls nodes; cold-node re-pull of current floats breaks byte-neutral digest premises
+  - etcd-timeouts-5000-500                # (b) etcd restart + per-node reboots under the helm upgrade/rollouts; same re-pull risk
 exclusive: false
 security_ref: null                        # floating-tag hygiene, not a CVE-driven change: the pin keeps today's
                                           # bytes. The image CVE posture stays on the finding records.
@@ -54,7 +48,7 @@ capability_change: false                  # same bytes, same config; only the im
 rollback_class: git-revert                # see section 5 for what a revert actually resolves to
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "nightly:2026-12-22"   # 2026-12-14 final scheduler: nightly, AUTO-NIGHT low-risk pre-approved; spread one plan per night (window-scheduler dry-run would have packed 3 into 12-15)
+window: "nightly:2026-12-19"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): nightly, AUTO-NIGHT SD-10; moved up from 12-22 (re-pack). Alone in the night; finishes ~5h before sat-attended 12-19 (helm-drift-detection stays that day's LAST HelmRelease change).
 generated: "2026-12-14"                   # re-planned in place 2026-12-14 (Batch O). The Batch M body (makemkv) is gone.
 sops_refs:
   - docs/sops/application-update.md

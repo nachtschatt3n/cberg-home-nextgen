@@ -41,14 +41,16 @@ depends_on: []
   # 2026-12-05: the predecessor talos-sysfs-power-caps is executed/retired (its soak gate and baselines are gone with it); no hard dependency.
   # Ordering vs the pending talos-linux-1.14.6 roll is in conflicts_with + section 1 (A/B runs AFTER that roll).
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): talos-linux-1.14.5, talos-linux-1.14.4, intel-fleet-0.37.2, talos-linux-1.14.2, jellyfin-12.1, jellyfin-config-rwo-migration, k8s-1.36.5
-  - talos-linux-1.14.6   # re-plan 2026-12-05: rolling reboot + kernel 6.18.51 -> 6.18.65; run the A/B AFTER that roll (renders, fact 1-7 and no-reboot verdict must be re-proven on the new kernel)
-  - longhorn-1.13.0      # re-plan 2026-12-05: replica rebuild / instance-manager load on 01/03 contaminates the CI timing A/B and the package-heat gates
-  - intel-fleet-0.37.3   # re-plan 2026-12-05: same
-  # 2026-10-25: pruned dead refs talos-sysfs-power-caps, kube-prometheus-stack-91.9.0, immich-machine-learning-3.2.4, nextcloud-fleet-35.0.1 (executed/retired)
-  - multus-macvlan-foundation         # also talosctl apply-config on the same nodes
-  # - mariadb-28.1.1  # RESOLVED 2026-10-06: executed green now:2026-10-05, plan retired in 5af1e51f
-  - helm-drift-detection              # its P2 rolls intel-gpu-plugin (re-registers gpu.intel.com/i915 on every node)
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime            # (c) its ARC image builds trip the A/B CI_NOT_QUIET guard / CI-quiet rule
+  - etcd-timeouts-5000-500              # (a)+(c) both talosctl apply-config the same 3 node machineconfigs
+  - helm-drift-detection                # (c) its P2 intel-gpu-plugin roll re-registers i915, voids iGPU/e2e A/B gates
+  - intel-fleet-0.37.3                  # (c) intel-gpu-plugin rolls twice; gate 4.3 ab-works.py --check unjudgeable
+  - longhorn-1.13.0                     # (c)+(d) replica rebuild load on 01/03 skews CI-timing/thermal gates; quiet night between
+  - phonon-tts-0.8.2                    # (c) its V3 TTFA/RTF perf gates unjudgeable while an EPP/RAPL variant is live
+  - plex-1.43.6.11212                   # (c) plex on nuc14-01: post-start analysis load voids that node's variant power/thermal reading
+  - talos-linux-1.14.6                  # (a)+(d) same 3 nodes machine config; A/B re-proven on new kernel in a later window
+  - longhorn-priority-class-critical    # (b)+(c) restarts the storage layer + iGPU consumers under the A/B; gate 4.3
 security_ref: null
 capability_change: true               # TRUE: the winner changes the CPU energy/performance bias (and for D the burst budget) of
                                       # every workload on every node: user-visible throughput and heat. Never unattended.

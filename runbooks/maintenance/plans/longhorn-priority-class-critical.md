@@ -52,17 +52,42 @@ touches:
     - etcd                            # 160 attach/detach + 160 scale writes on a control plane with lease stalls (§2.3)
 depends_on: []
 conflicts_with:
-  # Read from every open plan's frontmatter 2026-12-12 (rule 4). exclusive: true below already keeps any other
-  # plan out of the slot; these are listed so the reason survives and --validate can see them.
-  - longhorn-1.13.0                   # same component, one-way chart upgrade + engine drain; must not share attribution
-  - flux-oci-chart-sources            # Stage 6 moves the longhorn HelmRepository source and rolls longhorn-manager
-  # kube-prometheus-stack-94.5.0 dropped 2026-12-12 (status superseded, no open KPS plan). Any KPS bump that
-  # reappears must be added here: it restarts Prometheus/Alertmanager = this plan's §2/§4 instrument (rule 4).
-  - helm-drift-detection              # changes how helm-controller treats the kubectl scale of HR workloads (§6)
-  - talos-linux-1.14.6                # node roll restarts instance-managers + rebuilds replicas
-  - etcd-timeouts-5000-500            # both read etcd health; never the same slot
-  - otbr-0.4.0                        # scales otbr 0 -> 1 = attaches otbr-data, a baseline-detached volume
-  - otbr-thread-rcp-recovery          # same pod/volume
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime           # (b) full storage detach; scales absenty pods to 0
+  - absenty-production-rebaseline      # (a)+(b) scales deployment/absenty to 0; detaches all volumes
+  - anythingllm-1.20                   # (b) detaches anythingllm volume; scales deployment/anythingllm to 0
+  - app-template-5.4.0                 # (a) suspends/scales the same app-template HRs+Deployments; (b) storage roll
+  - authentik-2026.11.0                # (b) swaps Longhorn under authentik-pg-data during forward-only migrations
+  - bitnamilegacy-exit-nextcloud-db    # (a)+(b) scales nextcloud+DB to 0; detaches nextcloud-mariadb
+  - edot-collector-0.167.0             # (a) scales deployment/edot-collector + its PVC; (b) storage roll
+  - envoy-gateway-1.10.1               # (c) Prometheus/Alertmanager/DNS down: envoy 4.2/4.5 not-firing gates unjudgeable
+  - flux-fleet-0.65.0                  # (b)+(c) suspends Flux objects: breaks gates 4.3 suspended-baseline and 4.6 notready=0
+  - flux-oci-chart-sources             # (a)+(b) Stage 6 re-sources the same helmrelease/longhorn
+  - flux-reconciler-impersonation      # (c) 72 suspended Flux objects: gate C3 reconcile floors unreachable; (b)
+  - grafana-14.9.0                     # (a)+(b) detaches grafana-config, scales deployment/grafana to 0
+  - helm-drift-detection               # (b)/(c) suspends HRs: P1 no-suspended-HR/all-ready gates unjudgeable
+  - kube-prometheus-stack-94.7.1       # (a) pauses/edits the same prometheus+alertmanager CRs; (b) detaches TSDB
+  - longhorn-1.13.0                    # (a) same helmrelease/longhorn, longhorn-manager, instance-managers, volumes
+  - talos-linux-1.14.6                 # (b) rolls all nodes, restarts etcd + instance-managers
+  - etcd-timeouts-5000-500             # (b) restarts etcd; (c) §2.3 etcd-stall start gate unjudgeable
+  - otbr-0.4.0                         # (a)+(c) attaches otbr-data: breaks §3.5/§4 baseline-detached gates
+  - otbr-thread-rcp-recovery           # (a)+(c) scales otbr 0->1, attaches otbr-data: breaks §3.5/§4 gates
+  - makemkv-26.12.2                    # (a)+(b) detaches makemkv-config, scales deployment/makemkv to 0
+  - mealie-3.32.0                      # (a)+(b) same deploy/mealie, mealie-pg, cronjob suspend state; storage detach
+  - media-naming-p3                    # (b) detaches plex/jellyfin config volumes: 4(b)/4(e) unjudgeable
+  - memgraph-3.15.0                    # (a)+(b) detaches memgraph-data, scales deployment/memgraph to 0
+  - nextcloud-mcp-0.263.0              # (b) scales Nextcloud+MariaDB to 0 under its §4 live gates
+  - nextcloud-notify-push-35.0.4       # (b) storage roll under the volumes it writes + its 5.3 revert
+  - open-webui-0.14.0                  # (b) detaches open-webui-20g during its forward-only webui.db migration
+  - otel-operator-0.29.1               # (b)+(c) Prometheus down ~45 min: otel 4.1/4.4 gates unjudgeable
+  - pgadmin-9.20.0                     # (a)+(b) detaches pgadmin-data, scales deployment/pgadmin to 0
+  - pgvector-fleet-1.0.0               # (b) detaches postgresql/affine/sure pg volumes under pgvector
+  - phonon-tts-0.8.2                   # (b) detaches the RWO phonon-tts-model volume
+  - plex-1.43.6.11212                  # (b) detaches plex-config; rolls longhorn-manager/CSI/instance-managers
+  - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
+  - superset-0.23.1                    # (b) scales superset-pg18 to 0; suspends HRs: init-db hook + G3 cannot run
+  - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
+  - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same

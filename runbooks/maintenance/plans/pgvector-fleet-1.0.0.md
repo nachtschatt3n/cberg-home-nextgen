@@ -55,38 +55,16 @@ touches:
     - monitoring                       # section 4 reads Prometheus (the window's instrument)
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): nocodb-2026.10.1, coredns-1.50.5
-  # The window's instrument:
-  - kube-prometheus-stack-94.7.1       # draft, exclusive (already names this plan): replaces kube-state-metrics, the source of the kube_pod_status_ready /
-                                       # kube_job_status_succeeded CONTROLs in section 4. (Replaces the superseded kube-prometheus-stack-94.5.0.)
-  # Same shared postgresql server:
-  # One database event per namespace per window (attribution) + office plans that restart this plan's gate subjects:
-  - redis-fleet-8.12.2                 # draft (already names this plan): restarts office/affine-redis + office/sure-redis and forces a sure-worker restart,
-                                       # which trips the 4.3 "AFFiNE pods restart count unchanged" and 4.4 "sure-web / sure-worker no new restarts" gates
-  - mealie-3.32.0                      # draft, window null (re-planned in place to v3.33.0 on 2026-12-14; names this plan, reciprocal):
-                                       # dump/restore + Alembic migration of mealie-pg in office
-  - nextcloud-notify-push-35.0.4       # draft (names this plan: office namespace): occ migrations + Mail gate in office, one office DB event per window
-  # Other plans whose gates read this plan's servers / namespace (both name this plan):
-  - grafana-14.9.0                     # draft: its datasource-health gate reads the pellets / sweep datasources on the shared postgresql
-  - pgadmin-9.20.0                     # draft: its 4.5 connection smoke opens postgresql.databases, which stage 1 restarts
-  # Same `databases` namespace (6.1 "no other plan touches databases after stage 1 starts"; neither names this plan yet):
-  - superset-0.23.1                    # draft: chart bump in databases (superset-init-db Job also carries app.kubernetes.io/component=init there)
-  - memgraph-3.15.0                    # draft: image bump in databases
-  # Platform serialisation:
-  - longhorn-1.13.0                    # exclusive: engine upgrade under all three volumes; the restore proofs need a quiet backup target
-  - talos-linux-1.14.6                 # exclusive: node roll; all three servers run on k8s-nuc14-01
-  - helm-drift-detection               # vetted sat-attended:2026-12-19: switches drift detection on every HelmRelease incl. affine-pg / sure-pg
-  - flux-oci-chart-sources             # vetted sun-attended:2026-12-20: re-sources app-template charts (affine-pg / sure-pg use bjw-s app-template)
-  - flux-fleet-0.65.0                  # draft: moves the Flux distribution; stage 2 depends on Flux pruning the 5 old Jobs and creating the
-                                       # renamed ones, and stages 1-4 roll back via git revert -> Flux. Same night = a failed prune is unattributable.
-  # Clients of the shared postgresql (added 2026-12-12, review):
-  - float-tag-pinning                  # status blocked (Batch O, ai/oc8 init images, not yet planned); does NOT name this plan. Kept one-way:
-                                       # once re-planned it rolls ai/oc8 backend/workers, clients of the shared postgresql that stage 1
-                                       # restarts, so same-night oc8 health gates would be unattributable
-                                       # tooling) reconnects after stage 1 by Service DNS; nocodb-2026.10.1 and float-tag-pinning declare it for
-                                       # the same reason
-  # Dropped 2026-12-12 (reviewer): postgres-fleet-19.0 (status executed - db-dump clients already on 19.0) and
-  # postgres-fleet-18.7-bookworm (status superseded). plan-refine 2026-12-12: dead ref(s) redis-fleet-8.12.1 pruned.
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                 # (a) same objects: B2 bumps app-template on helmrelease/office/affine-pg + office/sure-pg
+  - kube-prometheus-stack-94.7.1       # (c) replaces KSM, sole source of the section-4 kube_pod_status_ready/kube_job_status_succeeded gates
+  - longhorn-1.13.0                    # (b) engine upgrade under all 3 data volumes + the backup target the restore proofs need
+  - talos-linux-1.14.6                 # (b) node roll; all three pgvector servers run on k8s-nuc14-01
+  - helm-drift-detection               # (a) P1 adds driftDetection to affine-pg/sure-pg HRs; (c) its revision-identity gate 4.1
+  - flux-oci-chart-sources             # (b) swaps Flux source layer (cluster-meta wait gates cluster-apps); stage 6 rolls longhorn+cilium
+  - longhorn-priority-class-critical   # (b) full storage downtime: detaches all Longhorn volumes incl. the 3 pgvector data volumes
+  - etcd-timeouts-5000-500             # (b) restarts etcd on all 3 CP nodes; stage 2 Job prune/recreate + git-revert need stable etcd
+  - flux-reconciler-impersonation      # (b) swaps Flux apply layer: rolls kustomize/helm-controller, changes the identity applying office/databases
 exclusive: false
 security_ref: null                     # not security-driven, and it does NOT clear the open AR-104 image-scan finding F-50232c7f: checked 2026-12-12 against
                                        # the target digest and against the trixie variant - neither 1.0.0 variant resolves it. Detail stays in the DB; section 6.4.
@@ -133,10 +111,7 @@ finding_refs: [F-2ce7475a, F-abc2af59, F-2d3724bc, F-f3e4efda, F-2ef6f82a, F-1bd
                                        #   does not clear it (security_ref comment, section 6.4).
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-30"   # 2026-12-14 final scheduler: attended, operator GO required at the window (risk medium: attended although class AUTO-NIGHT/pre-approved; slotted explicitly so it is not auto-placed into nightly); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
-                                       # "risk medium (needs low)" and the unattended nightly dispatcher applies only LOW-risk plans. Either
-                                       # sat-attended (2.0 proofs run within 24h before the window, 50 min in-window) or sun-attended (2.0 run
-                                       # in-window: 50 + 25 = 75 of 180 min). Section 6.1.
+window: "nightly:2026-12-22"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): NIGHTLY, no GO needed: AUTO-NIGHT + SD-11 interruption-tolerant pre-approved (git-revert; backup gate 2.6 pg_dump). Moved off sat-attended:2027-01-30. Alone in the night. PREREQUISITE: the 2.0 restore proofs must be run in the ops console on Mon 2026-12-21 after 03:30 CET (< 24h before start, after that night's Longhorn backup completed); no pass record at 2.0b = DEFER. Not 12-19..12-21: conflicts helm-drift-detection (12-19) and flux-oci-chart-sources (12-20), and the proofs should not run on the flux-oci day.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/immutable-job-image-bumps.md

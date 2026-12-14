@@ -38,22 +38,22 @@ touches:
     - device/slzb-06p7-thread-192.168.33.238   # spinel-over-TCP RCP; FLOW_CONTROL=1 changes the RCP URL
     - storage/longhorn                # otbr-data detach/attach on Recreate (same node)
     - monitoring                      # gate 4.8 reads kube-state-metrics through Prometheus
+    - host/k8s-nuc14-03
 depends_on:
   - otbr-thread-rcp-recovery          # HARD (added 2026-12-02, the repo correction otbr-0.5.0 section 6 asked for).
                                       #   otbr is at replicas 0 with a dead RCP; this plan needs a running, proven-stable
                                       #   pod as its regression baseline. Premise otbr-available fails until then.
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): otbr-0.5.0, cilium-1.20.5, kube-prometheus-stack-93.3.0, home-assistant-2026.11.3
-  # 2026-12-02 re-plan: dropped superseded talos-linux-1.14.2/1.14.4 (-> 1.14.6); added the two other otbr plans,
-  # cilium/longhorn/kube-prometheus-stack/home-assistant per the authoring rules (shared node / instrument).
-  - otbr-thread-rcp-recovery          # same Deployment/HR; never the same slot (it is also our depends_on)
-  - talos-linux-1.14.6                # node roll reboots k8s-nuc14-03 (our pinned node) and flushes host netfilter
-  - longhorn-1.13.0                   # Recreate detaches/attaches otbr-data; never during a Longhorn engine move
-  - flux-oci-chart-sources            # rewrites this HR's chart source (bjw-s app-template)
-  - helm-drift-detection              # adds spec.driftDetection to every HR incl. helmrelease/otbr
-  - flux-reconciler-impersonation     # changes the identity helm-controller applies home-automation/ with
-  - talos-power-tuning-ab             # node-level change on the same node set (power caps); keep attribution clean
-  - multus-macvlan-foundation         # cni-adjacent work in home-automation that names otbr (stays hostNetwork)
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same HelmRelease/file: B3 bumps helmrelease/otbr chart 5.3.0 -> 5.4.0
+  - longhorn-1.13.0                   # (a)+(c) same volume otbr-data; Recreate shifts longhorn gates 2.5/4.3/4.7 detached count
+  - longhorn-priority-class-critical  # (a) rolls deployment/otbr + attaches otbr-data; (c) its 3.5/4 detached-count gates break
+  - otbr-thread-rcp-recovery          # (a) same HR/Deployment/PVC; (d) hard depends_on with >=24h soak (pre-check 2.2) spans windows
+  - talos-linux-1.14.6                # (b) reboots k8s-nuc14-03 (pinned node), etcd/CNI/storage; flushes host netfilter (gates 2.5/4.x)
+  - flux-oci-chart-sources            # (b) Stage 6 rolls longhorn-manager under otbr-data (HR chart source NOT touched: Stage 7 parked)
+  - helm-drift-detection              # (a) patches helmrelease/otbr; (c) its 3.0.0 steps 6/8 "no Helm upgrade after patch" gate
+  - flux-reconciler-impersonation     # (b) Stage C swaps flux apply identity for home-automation; (c) "not-Ready == 0" gate
+  - etcd-timeouts-5000-500            # (b) restarts etcd/apiserver per node, machine-config on k8s-nuc14-03 (otbr's node)
 exclusive: false
 security_ref: null                    # not security-driven by a version. NOTE for the operator: the open ingress
                                       # filter is a posture regression on this host; the register records for this

@@ -16,20 +16,19 @@ needs_reboot: false
 touches:
   namespaces: [databases]
   resources: [helmrelease/memgraph, deployment/memgraph, pvc/memgraph-data, service/memgraph]
-  shared: [monitoring]                # READ-only: §4.5 reads Prometheus (kube-state-metrics + rule state). No gateway, CNI,
+  shared: [monitoring, kube-state-metrics, flux, helmrelease-spec-fleet]  # READ-only: §4.5 reads Prometheus (kube-state-metrics + rule state). No gateway, CNI,
                                       # DNS or shared DB touched. deployment/memgraph-lab spec is unchanged by this diff
                                       # (Lab stays memgraph/lab:3.14.3, the newest Lab release) so it does not roll.
 depends_on: []
-conflicts_with: [longhorn-1.13.0, longhorn-priority-class-critical, flux-oci-chart-sources, kube-prometheus-stack-94.7.1, helm-drift-detection, talos-linux-1.14.6]
-                                      # longhorn-1.13.0 / longhorn-priority-class-critical: Recreate detaches/re-attaches
-                                      #   memgraph-data; never during a storage-engine upgrade or the all-volume detach
-                                      #   (both are exclusive: true anyway).
-                                      # flux-oci-chart-sources: moves the bjw-s app-template source this HR renders from.
-                                      # kube-prometheus-stack-94.7.1: §4.5 reads Prometheus; a same-night stack bump restarts
-                                      #   the instrument. Serialized here (not by a version premise: only co-landing matters).
-                                      # helm-drift-detection: changes HelmRelease drift settings fleet-wide; its fixed slot
-                                      #   sat-attended:2026-12-19 is full and §4.2 must read a clean revision (§6).
-                                      # talos-linux-1.14.6: node reboots roll this RWO pod (exclusive: true there anyway).
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - app-template-5.4.0                # (a) same file+HelmRelease: chart version line in databases/memgraph helmrelease.yaml
+  - longhorn-1.13.0                   # (b)+(a) engine live-upgrade of every attached volume incl. memgraph-data
+  - longhorn-priority-class-critical  # (a)+(b) detaches all volumes incl. memgraph-data; scales deployment/memgraph 0 and back
+  - flux-oci-chart-sources            # (b) swaps the flux chart-source layer under this HelmRelease upgrade
+  - talos-linux-1.14.6                # (b) rolls all nodes + etcd, rebuilds Longhorn replicas, evicts the RWO pod
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes; HR upgrade + §4.2/§4.5 reads hit a restarting control plane
+  - flux-reconciler-impersonation     # (b) swaps the identity helm-controller applies this HelmRelease under (databases ns)
 exclusive: false
 security_ref: F-83471196              # co-benefit citation only (not the driver): a scanner finding on the CURRENT image whose
                                       # remedy is "newer upstream tag". Detail stays in sweep_findings. Whether 3.15.0 clears
@@ -77,7 +76,7 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: null   # 2026-12-14 final scheduler: vetted but NOT slotted: no interference-free attended slot before 2027-01-31 (every weekend slot to 01-30 holds one monitoring-sharing plan or is fixed/exclusive); HUMAN-GATED so the scheduler will not auto-place it; operator may take an on-demand now: slot or the next free weekend (sun 2027-01-31 / sat 2027-02-06)
+window: "sun-attended:2027-01-10"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change). Run order 01-10: flux-fleet-0.65.0, grafana-14.9.0, then memgraph THIRD, trmnl-ha-0.15.10 last; 165/220 min, risk 5/10.
 generated: "2026-12-14"
 ---
 

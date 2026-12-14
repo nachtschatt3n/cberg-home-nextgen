@@ -41,22 +41,20 @@ touches:
     - matter-server                   # same node, consumes Thread routes; 0 commissioned devices today
     - storage/longhorn                # one volume attach (otbr-data)
     - monitoring                      # gate 4.4 cross-checks kube-state-metrics through Prometheus
+    - kube-state-metrics
+    - talos-machineconfig/k8s-nuc14-03
+    - node-power-thermal
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, home-assistant-2026.11.3
-  - otbr-0.4.0                        # rolls the SAME Deployment; it depends_on THIS plan and needs a running pod.
-                                      #   Never the same slot (and it must be re-targeted to v0.5.0, section 6)
-  - talos-linux-1.14.6                # node roll reboots k8s-nuc14-03 (otbr's pinned node) and flushes host netfilter
-  - talos-power-tuning-ab             # node-level apply-config on the same node set; keep attribution clean
-  - longhorn-1.13.0                   # reciprocal: scale-up ATTACHES otbr-data; never during a Longhorn engine move
-  - kube-prometheus-stack-94.7.1      # reciprocal (open draft): gate 4.4 reads Prometheus, the window's shared instrument
-                                      #   host networking/netfilter attribution for a hostNetwork pod
-  - helm-drift-detection              # injects driftDetection into every HR incl. helmrelease/otbr; the scale-up is a
-                                      #   Helm upgrade of that release. Attribution
-  - longhorn-priority-class-critical  # reciprocal (exclusive, sun-attended:2026-12-27): same pod/volume
-  # otbr-0.5.0 is RETIRED (status executed/obsolete 2026-12-12): v0.5.0 landed via Renovate #627, its runtime proof is
-  #   folded into this plan (sections 1.2, 3.6, 4.9-4.11, 5.2). kube-prometheus-stack-93.3.0 removed (superseded).
-  # plan-refine 2026-11-26: dead ref(s) music-assistant-skill-b1ef33a, iobroker-v12.0.0-digest-005ba9c pruned
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same HelmRelease: its B3 chart bump edits helmrelease/otbr, which our 3.5 re-versions
+  - longhorn-1.13.0                   # (a)+(c) same volume otbr-data: Phase B re-points it while detached; our scale-up attaches it
+  - longhorn-priority-class-critical  # (a)+(c)/(b) attaching otbr-data breaks its baseline-detached gates; it detaches all volumes
+  - otbr-0.4.0                        # (a)+(d) same HR/Deployment/PVC; its hard depends_on needs our pod soaked >= 24h (pre-check 2.2)
+  - talos-linux-1.14.6                # (b) node roll reboots k8s-nuc14-03 (otbr's node), flushes netfilter; gates 4.3/4.5/4.6
+  - helm-drift-detection              # (a)+(c) P1 edits helmrelease/otbr; its Helm-revision identity gate vs our 3.5 upgrade
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes incl. k8s-nuc14-03; gates 4.3/4.8 unjudgeable mid-flight
+  - flux-oci-chart-sources            # (b) stage 6 rolls longhorn-manager + cilium under our otbr-data attach and hostNetwork pod
 exclusive: false
 security_ref: null
 capability_change: false              # restores the behaviour that ran 2026-09-03 .. 2026-10-28. The core flash adds no
@@ -75,7 +73,7 @@ finding_refs: [F-16d94a1b, F-6b96ab0c, F-9ee883ad, F-fd31dccc]
                                       #   F-3264f551/F-647d65c6 resolved 10-30
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sun-attended:2027-01-03"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED, operator-only SLZB flash); 130m needs sun: 12-20 has 80m left, 12-27 is exclusive; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sun-attended:2027-01-03"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, operator-only SLZB flash). Run order 01-03: otbr-thread-rcp-recovery FIRST (the window's only irreversible plan, one-way; longhorn/storage/talos shared), then edot-collector-0.167.0; 180/220 min, risk 4/10; overlap only monitoring = SERIALIZE note.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/zigbee2mqtt.md          # 4d-bis (read-only SLZB endpoints; never guess /api2 actions) and 4f rung 5

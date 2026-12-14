@@ -39,27 +39,17 @@ touches:
                                       #   jellyfin, makemkv, memory-machine-app, plex, ci-runner GPU shards; live 2026-12-12)
     - npu                             # npu.intel.com/accel (frigate)
     - monitoring                      # §4.3 reads kube-state-metrics through Prometheus
+    - kube-state-metrics              # 2026-12-14: ordering-only overlap (was a conflict)
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): frigate-reolink-go2rtc-flv
-  - flux-oci-chart-sources            # Stage 3 (vetted, sun-attended:2026-12-20) rewrites the SAME three helmrelease.yaml files
-                                      #   (HelmRepository -> OCIRepository+chartRef) and reads the live VER. Either order
-                                      #   works across windows, never the same window; after Stage 3 this plan's edits no
-                                      #   longer apply (premise `gpu-hr-source-is-helmrepo-intel` fails closed -> re-plan).
-  - helm-drift-detection              # its P2 re-applies GpuDevicePlugin/intel-gpu-plugin -> DaemonSet roll; two actors
-                                      #   rewriting the same operator-owned DS in one window confound both gates.
-  - plex-1.43.6.11212                 # i915 consumer; lists this plan reciprocally (nightly:2026-12-14).
-  - makemkv-26.12.2                   # i915 consumer (nuc14-02); lists this plan reciprocally (added 2026-12-12).
-  - talos-power-tuning-ab             # iGPU A/B measurement on nuc14-01/03; a plugin roll mid-variant voids it
-  - talos-linux-1.14.6                # node roll; every GPU pod re-schedules -> needs i915 allocatable intact
-  - kube-prometheus-stack-94.7.1      # open draft re-plan successor of the superseded 94.5.0 (93.3.0 is superseded/applied,
-                                      #   entry dropped 2026-12-12); replaces kube-state-metrics, which §4.3 and §2.00 read
-                                      #   through Prometheus (authoring rule 4). It lists this plan reciprocally. §6: ANY
-                                      #   same-night kube-prometheus-stack plan conflicts, whatever its version.
-  - etcd-timeouts-5000-500            # (blocked) restarts etcd/apiserver; phase B needs a stable leader lease (§2.00)
-  - redis-fleet-8.12.2                # (draft) touches deployment/immich-server (an i915 consumer §4.6 asserts unchanged) and
-                                      #   its immich fallback runs `kubectl rollout restart deploy/immich-server -n media`, which
-                                      #   would false-FAIL §4.6 in a shared window. It does not list this plan (yet).
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - flux-oci-chart-sources            # (a) Stage 3 rewrites the same three intel-device-plugin helmrelease.yaml files
+  - helm-drift-detection              # (a) both change gpudeviceplugin/intel-gpu-plugin + its DS; (c) gates confounded
+  - plex-1.43.6.11212                 # (c) plex G8 (DRI_OK, i915 limit) unattributable during/after the GPU plugin migration
+  - talos-power-tuning-ab             # (c) Gate 4.3 ab-works.py needs a stable intel-gpu-plugin + i915 allocatable
+  - talos-linux-1.14.6                # (b) rolls all 3 nodes; i915 allocatable (§4.1/§4.3) + §4.6 unjudgeable
+  - etcd-timeouts-5000-500            # (b)+(c) restarts etcd; phase B needs a stable leader lease; §2.00 etcd gate
+  - flux-reconciler-impersonation     # (b) swaps Flux reconciler identity/RBAC under this plan's three HelmReleases
 exclusive: false
 security_ref: null
 capability_change: true               # Phase B: the operator's 0.37.3 DaemonSet template mounts the host's WHOLE /dev
@@ -77,7 +67,7 @@ finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu vers
                                       # (patch)", last_seen 2026-12-10; carried over from the superseded intel-fleet-0.37.2).
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-23"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED capability_change); 70m = full sat budget; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sat-attended:2027-01-09"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change). Run order 01-09: app-template-5.4.0 FIRST, then intel-fleet; 150/160 min, risk 3/10. plex (a conflict) runs 3+ weeks earlier.
 premises:
   - id: operator-chart-is-0.37.1
     why: "current: claims the operator HR pins 0.37.1. 0.37.3 means #652 was merged outside this plan (Step 0 or by hand): stop and run §4 as a health check instead. Empty means flux-oci Stage 3 moved it to chartRef: re-plan."

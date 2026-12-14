@@ -51,21 +51,41 @@ touches:
     - "deployment/grafana, deployment+statefulset/open-webui, deployment/anythingllm, deployment/nextcloud, deployment/otel-operator + daemonset/otel-operator-daemon-collector (stage 5, ROLL)"
     - "runbooks/check-all-versions.py + runbooks/coverage.py (Stage 0 — chartRef blindness; DONE 97c3e913)"
     - "fluxinstance/flux spec.kustomize.patches (Stage 10 — emptyDir sizeLimit)"
-  shared: [flux-sources, cni-adjacent, cert-manager, storage/longhorn, monitoring, authentik, public-dns]
+  shared: [flux-sources, cni-adjacent, cert-manager, storage/longhorn, monitoring, authentik, public-dns, node-power-thermal]
 depends_on: []
-conflicts_with:                         # Re-derived 2026-12-12 from every non-terminal plan's frontmatter (the scheduler
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): flux-fleet-0.64.1, cilium-1.20.5, coredns-1.50.5, kube-prometheus-stack-94.5.0, intel-fleet-0.37.2, paperless-ngx-fleet-3.5.0, descheduler-0.37.0, frigate-reolink-go2rtc-flv
-                                        # honours either side; superseded talos-linux-1.14.5, anythingllm-1.19,
-                                        # redis-fleet-8.10.3, postgres-digest-refresh-2026-11 dropped for their live successors).
-                                        # Flux control-plane change makes a Stage 3 reconcile failure unattributable. Lists us back.
-  - flux-reconciler-impersonation       # rewrites FluxInstance patches + controller identity (every reconcile)
-  - helm-drift-detection                # sat-attended:2026-12-19 (the eve): adds spec.driftDetection to all 6 Stage 3 HRs
-  - etcd-timeouts-5000-500              # etcd/apiserver restarts: the very instability this slice's gate refuses to run under
-  - talos-linux-1.14.6                  # node roll restarts source-controller (cold cache) + every Stage 3 workload
-  - talos-power-tuning-ab               # node-level change; same reason
-  - longhorn-1.13.0                     # storage control-plane move; its reconcile storm shares this plan's revert path
-  - intel-fleet-0.37.3                  # same three files; lists us back
-  # plan-refine 2026-12-13: dead ref(s) mcpo-0.0.22 pruned
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - nextcloud-mcp-0.263.0             # (b) re-added 2026-12-14 after verify: stage 3 edits cluster-meta under its delivery/rollback (§6)
+  - absenty-drop-npm-runtime          # (b) Stage 6 rolls cilium under the arc-build runner's egress mid-build
+  - anythingllm-1.20                  # (a)+(b) same HR/Deployment: Stage 5 moves helmrelease/ai/anythingllm to chartRef and rolls it
+  - app-template-5.4.0                # (b) swaps flux-source layer + rolls cilium/longhorn; (c) etcd gates unjudgeable after write burst
+  - authentik-2026.11.0               # (a)+(b) same HR helmrelease/kube-system/authentik (chartRef) + chart-source swap
+  - bitnamilegacy-exit-nextcloud-db   # (a) same HR/file helmrelease/office/nextcloud; Stage 5 gate points at its mariadb STS
+  - edot-collector-0.167.0            # (b) flux-source swap + cilium/longhorn roll under edot PVC; (c) Stage 5 otel rolls
+  - envoy-gateway-1.10.1              # (b) Stage 6 rolls cilium (LB-IPAM/L2 for gateway VIPs) + cert-manager under the data plane
+  - flux-fleet-0.65.0                 # (a)+(b) both edit fluxinstance/flux; flux source-layer swap
+  - flux-reconciler-impersonation     # (a)+(b) both edit fluxinstance/flux + cluster-meta; swaps controller identity
+  - helm-drift-detection              # (a)+(d) same 6 Stage 3 HRs; Step 1 baseline must be taken after its P1 commit
+  - etcd-timeouts-5000-500            # (b)+(c) etcd/apiserver restarts break the §2(0) etcd gate
+  - talos-linux-1.14.6                # (b) node roll restarts source-controller/etcd, rebuilds Longhorn replicas
+  - longhorn-1.13.0                   # (a)+(b) same helmrelease/longhorn (Stage 6); one-way storage-layer swap
+  - intel-fleet-0.37.3                # (a) same three intel-device-plugin helmrelease.yaml files
+  - kube-prometheus-stack-94.7.1      # (c) kps upgrade moves the §2(0) etcd gate instrument; §1.00 rule 5
+  - longhorn-priority-class-critical  # (a)+(b) same helmrelease/longhorn; full storage downtime
+  - grafana-14.9.0                    # (a) same helmrelease/grafana (Stage 5 re-source + roll)
+  - open-webui-0.14.0                 # (a) same helmrelease/open-webui (Stage 5 re-source + roll)
+  - otel-operator-0.29.1              # (a) same helmrelease/otel-operator (Stage 5 chartRef)
+  - nextcloud-notify-push-35.0.4      # (a) same helmrelease/nextcloud (Stage 5 re-source)
+  - redis-fleet-8.12.2                # (a) leg 9 edits helmrelease/open-webui, re-sourced + rolled in Stage 5
+  - mac-tooling-pins-2026-11          # (c) swaps the flux/helm render-validation gate for every commit
+  - mealie-3.32.0                     # (b) cluster-meta wait gate + cilium/longhorn roll under mealie apply/restore
+  - media-naming-p3                   # (b) cilium/longhorn-manager/flux-source rolls under its in-window Jobs + checks
+  - memgraph-3.15.0                   # (b) flux-source/CNI/storage swap under its delivery (bjw-s itself untouched)
+  - otbr-0.4.0                        # (b) Stage 6 rolls longhorn-manager + cilium under otbr (HR itself not re-sourced)
+  - otbr-thread-rcp-recovery          # (b) Stage 6 longhorn/cilium roll under otbr-data attach + hostNetwork pod
+  - pgvector-fleet-1.0.0              # (b) cluster-meta wait gate + longhorn/cilium roll under its git-revert rollback
+  - plex-1.43.6.11212                 # (b) Stage 3 swaps flux-source layer + cluster-meta under plex bump/revert
+  - superset-0.23.1                   # (b) flux-source layer swap under its delivery/rollback (Stage 7 parked)
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
                                        # does not have today (spec.verify fails CLOSED), and
@@ -141,7 +161,7 @@ status: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (rea
                   # RE-PLANNED 2026-12-12 (operator decision): back to draft for a fresh plan-reviewer pass. The 2026-11-03
                   # ready-for-go review (2419784a) no longer covers this text: new window, new hard etcd gate (section 2(0)),
                   # helm CLI now v4.3.2, conflicts_with re-derived. HUMAN-GATED: needs a fresh operator GO for 12-20 (§1.00).
-window: "sun-attended:2026-12-20"   # MOVED 2026-12-12 from sun-attended:2026-12-13 on operator decision ("do NOT run it on 12-13, etcd
+window: "sun-attended:2026-12-20"   # MOVED 2026-12-12 from sun-attended:2026-12-13 on operator decision (etcd). 2026-12-14 post-verify fix: ALONE in the slot again (§6); nextcloud-mcp moved to sat-attended:2027-01-16.
                                        # too unstable; run on 12-20 only if etcd has calmed"). History: scheduled 2026-10-05; moved 2026-11-02 from
                                        # sun-attended:2026-11-22 (talos-linux-1.14.5); moved 2026-12-12 to 12-20. Slot checked 2026-12-12 with
                                        # maintenance-plan.py --open: no other plan holds sun-attended:2026-12-20; helm-drift-detection holds sat 12-19.

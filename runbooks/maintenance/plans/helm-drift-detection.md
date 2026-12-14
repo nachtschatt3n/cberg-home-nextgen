@@ -63,45 +63,31 @@ touches:
     # names which shared surface it would touch.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): flux-fleet-0.64.1, kube-prometheus-stack-94.5.0, frigate-reolink-go2rtc-flv
-  # 2026-12-12 rewrite: pruned terminal refs postgres-digest-refresh-2026-11 (superseded),
-  # jellyfin-12.1 (superseded), redis-fleet-8.10.3 (superseded), otel-operator-0.23.0
-  # (executed). window-scheduler.py and run-now.py enforce a conflicts_with pair in EITHER
-  # direction, so the ~30 open plans that name THIS plan (flux-fleet-0.63.x/0.64.x,
-  # intel-fleet-0.37.x, kube-prometheus-stack-94.5.0, adguard-home-1.0.0, ...) are enforced
-  # by their own declaration; the four added below are the ones whose same-window landing
-  # would invalidate a P1 gate directly (named here so the reason is readable in this file):
-  # - redis-fleet-8.12.1 (RESOLVED 2026-12-12: executed now:2026-12-12 + retired 5977fefab; dead ref removed per the dead-ref convention)
-                                      # kustomize pin (§3.0.0 step 1, premises) would no longer hold
-  - intel-fleet-0.37.3                # upgrades intel-device-plugin-gpu/-npu = 2 of the 3 day-1 drifted HRs
-  # 2026-10-25: pruned dead refs flux-fleet-0.60.0, chart-patches-coredns-reloader-blackbox, app-template-5.2.1, penpot-chart-1.10.0 (executed/retired)
-  # RESOLVED 2026-09-27: talos-1.14.1 EXECUTED (cad2bd3f; 3-node roll in sun-attended:2026-09-27) and retired together with the superseded talos-1.14.0 -- refs removed per the dead-ref convention.
-  # - grafana-13.2.6 (RESOLVED 2026-09-30: executed + retired in nightly:2026-09-30, a64bb61e; ref removed per the dead-ref convention)
-  # - affine-redis-8.10.2 (RESOLVED 2026-09-26: executed + retired in now:2026-09-26; ref removed) # §4.1 revision-identity diff: that plan upgrades
-                                      # office/affine-redis (rev 14 -> 15). Reciprocal of
-                                      # its own declaration; added 2026-09-26 (plan review).
-  - flux-reconciler-impersonation     # Reciprocal of its own declaration (it swaps the identity
-                                      # helm-controller applies under; drift correction under
-                                      # impersonation is untested). Added 2026-09-26 (review).
-                                      # intel-device-plugin-0.37.0 and falco-9.2.0 also name this
-                                      # plan but are NOT listed: both run/ran in the 2026-09-26
-                                      # main NOW run and are retired on execution, and a ref to a
-                                      # deleted plan is a --validate DEAD-REF.
-  # Added 2026-09-28 (P1 re-plan). Two reasons, both about the P1 gates' validity:
-  - flux-oci-chart-sources            # rewrites chart sources on HelmReleases incl. kube-system/
-                                      # authentik (a null-bearing HR) — a same-window HR spec
-                                      # change invalidates values-gate snapshot B.
-  # - uptime-kuma-2.5.5-slim-rootless (RESOLVED 2026-10-04: executed sat-attended:2026-10-03 + retired d60d14f7; dead ref removed per the dead-ref convention)
-    # edits monitoring/uptime-kuma HR values (null-bearing). Reciprocal.
-  # Reciprocals of plans that already name this one (a HelmRelease change in the P1 run
-  # breaks rev-gate/values-gate attribution, and P1 must be the day's LAST HR change):
-  # - librechat-2.0.14 (RESOLVED 2026-09-30: executed + retired in nightly:2026-09-30, c75c5c39; ref removed)
-  # - mariadb-chart-27.3.0 (RESOLVED 2026-10-04: executed + retired 418faa1e (now:2026-10-03); dead ref removed per the dead-ref convention)
-  # - mariadb-28.1.1  # RESOLVED 2026-10-06: executed green now:2026-10-05, plan retired in 5af1e51f
-  # traccar-6.16.0 REMOVED 2026-09-29: executed green in nightly:2026-09-29 (3a943035), plan retired (1a40b257)
-  # REMOVED 2026-11-03 (plan retired cdf1cf53, chart live via 5aa609d5; dead ref) - otel-operator-0.26.1              # same HelmRelease family; reciprocal added 2026-11-02 (plan-reviewer)
-  # plan-refine 2026-11-26: dead ref(s) tube-archivist-0.6.0, tube-archivist-elasticsearch-9.5.5 pruned
-  # plan-refine 2026-12-13: dead ref(s) mcpo-0.0.22 pruned
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-production-rebaseline     # (a) P1 driftDetection gives helmrelease/absenty a new generation; same object
+  - app-template-5.4.0                # (a) same 77 app-template HRs + cluster ks.yaml; (d) 7-day P1->P2 warn soak
+  - authentik-2026.11.0               # (a) same HR kube-system/authentik; (c) its no-Helm-upgrade gate
+  - envoy-gateway-1.10.1              # (a) same HR network/envoy-gateway; (c) rev-gate settled/--require-warn gate
+  - flux-fleet-0.65.0                 # (a) same HRs flux-operator/flux-instance; P1 must be day's last HR change
+  - flux-oci-chart-sources            # (a)+(d) same six Stage 3 HRs; its baseline must follow the P1 commit
+  - flux-reconciler-impersonation     # (a) both edit kubernetes/flux/cluster/ks.yaml (cluster-apps); (c) drift gates
+  - grafana-14.9.0                    # (a) same HR monitoring/grafana; (c) P1 no-Helm-upgrade gate
+  - intel-fleet-0.37.3                # (a) same gpudeviceplugin/intel-gpu-plugin + DaemonSet; (c) intel gates
+  - etcd-timeouts-5000-500            # (b) restarts etcd/apiserver; (c) rev-gate rc 2 / §3.0.0 step 8 unjudgeable
+  - talos-linux-1.14.6                # (b) rolling reboot of all 3 nodes; P1 Ready/rev-gate unjudgeable (§6.5)
+  - longhorn-1.13.0                   # (b) swaps storage layer; (c) P1 ready premise + rev-gate + §2.1 SSA dry-run
+  - longhorn-priority-class-critical  # (b)/(c) full storage downtime, suspends HRs; P1 gates unjudgeable
+  - kube-prometheus-stack-94.7.1      # (a) same prometheus/kube-prometheus-stack (P2 §3.2.0 re-apply) + HR
+  - talos-power-tuning-ab             # (c) P2 intel-gpu-plugin DaemonSet roll voids its A/B iGPU timing gates
+  - mealie-3.32.0                     # (a) same HR mealie; (c) P1 no-Helm-upgrade gate
+  - nextcloud-mcp-0.263.0             # (a) same HR office/nextcloud-mcp; (c) §4.1 revision-identity + rev-gate
+  - nextcloud-notify-push-35.0.4      # (a) same HR nextcloud (its temporary remediation/startupProbe values)
+  - otbr-0.4.0                        # (a) same HR otbr; (c) §3.0.0 steps 6/8 no-Helm-upgrade gate
+  - otbr-thread-rcp-recovery          # (a) same HR otbr (its step 3.5 Helm upgrade); (c) §4.1 revision-identity gate
+  - otel-operator-0.29.1              # (a) same HR otel-operator; (c) §3.0.0 step 6/8 no-Helm-upgrade gate
+  - pgvector-fleet-1.0.0              # (a) same HRs office/affine-pg + sure-pg; (c) §4.1 revision-identity gate
+  - superset-0.23.1                   # (a) same HR databases/superset; (c) rev-gate/values-gate §4.1
+  - trmnl-ha-0.15.10                  # (a) same HR trmnl-ha; (c) rev-gate no-Helm-upgrade gate, P1 must be last HR change
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the
                                       # same manifests, it merely starts to notice edits
@@ -128,7 +114,7 @@ status: vetted  # 2026-12-12 final scheduler: vetted for P1 only, slot sat-atten
                 # upgrades (influxdb, homepage, adguard-home); fix = JSON6902 child patch (§1.5).
                 # Lifecycle after review: vetted -> (GO already on record) run P1 -> close-out
                 # sets `awaiting-soak` + window null + generated refresh (§3.0.0 step 10).
-window: "sat-attended:2026-12-19"   # RE-SLOTTED 2026-12-12 by the sat-attended window agent after the stale-text abort (58e0181af); kept by the 2026-12-12 rewrite. P1 only, as the LAST/only HelmRelease-changing plan of that window (§7). Earlier slots: sat-attended:2026-12-12 (aborted at pre-checks, nothing edited), sat-attended:2026-11-28 (deferred, no GO), sat-attended:2026-11-07 (moved for otel-operator-0.26.1).
+window: "sat-attended:2026-12-19"   # RE-SLOTTED 2026-12-12 by the sat-attended window agent after the stale-text abort (58e0181af); kept by the 2026-12-12 rewrite. P1 only, as the LAST/only HelmRelease-changing plan of that window (§7). Earlier slots: sat-attended:2026-12-12 (aborted at pre-checks, nothing edited), sat-attended:2026-11-28 (deferred, no GO), sat-attended:2026-11-07 (moved for otel-operator-0.26.1). 2026-12-14 reslot: window unchanged (GO); run order 12-19: redis-fleet-8.12.2 FIRST, helm-drift-detection P1 LAST; plex-1.43.6.11212 moved to nightly:2026-12-16; 145/160 min.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/flux-upgrade.md

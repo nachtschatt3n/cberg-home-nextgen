@@ -27,19 +27,19 @@ touches:
     - secret/pgadmin                  # unchanged (read: OAuth2 + SERVER_MODE + MASTER_PASSWORD_REQUIRED)
     - kustomization/pgadmin           # Flux Kustomization in ns databases
     - "docker.io/dpage/pgadmin4"
-  shared: []                          # DELIBERATE: restarts nothing shared. pgAdmin only opens client connections to Postgres servers
+  shared: [monitoring, postgresql, flux]  # DELIBERATE: restarts nothing shared. pgAdmin only opens client connections to Postgres servers
                                       # on demand. Authentik is READ by the login gate (4.5), Prometheus/kube-state-metrics by the
                                       # CONTROL gate -> both expressed in conflicts_with, not shared.
 depends_on: []
-conflicts_with:                       # checked 2026-12-14 against every non-terminal plan touching databases/monitoring/storage/auth/nodes
-  - kube-prometheus-stack-94.7.1      # restarts Prometheus/kube-state-metrics, the instrument the CONTROL gate in section 4 reads
-  - authentik-2026.11.0               # the 4.5 login gate is an OAuth2 round-trip through Authentik; a rolling IdP reads as a 9.20 regression
-  - pgvector-fleet-1.0.0              # rolls postgresql.databases, the server the 4.5 connection smoke opens
-  - longhorn-1.13.0                   # exclusive storage-engine move; the PVC must stay attached through the Recreate roll
-  - longhorn-priority-class-critical  # exclusive, detaches every volume including pgadmin-data
-  - talos-linux-1.14.6                # node roll (reboot) evicts the pod mid-gate
-  - envoy-gateway-1.10.1              # gate 4.4 curls the route through envoy-internal; a same-night gateway roll reads as a pgAdmin failure
-  - flux-fleet-0.65.0                 # 3.3 relies on the Flux webhook + pgadmin Kustomization reconcile
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - authentik-2026.11.0               # (c) gate 4.5 OAuth2 round-trip: both sides of the handshake change (9.20 callback + oauth2 migrations)
+  - longhorn-1.13.0                   # (b) one-way storage-engine upgrade under pvc/pgadmin-data; exclusive
+  - longhorn-priority-class-critical  # (a)/(b) rolls instance-managers, detaches pgadmin-data, scales deploy/pgadmin to 0; exclusive
+  - talos-linux-1.14.6                # (b) rolling node reboot evicts pgadmin + re-attaches RWO volume; exclusive
+  - envoy-gateway-1.10.1              # (b)/(c) rolls envoy-internal + k8s-gateway DNS; gate 4.4 route curl unjudgeable; exclusive
+  - flux-reconciler-impersonation     # (a)/(b) swaps the Flux apply layer for kustomization/pgadmin that step 3.3 relies on
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all 3 control-plane nodes under pgadmin's reconcile and rollout
 exclusive: false
 security_ref: F-ca43d87e              # security-lane finding on the 9.19 tag, remediated by this bump; detail on the DB record only
 capability_change: false              # FACT: rendered delta is one image tag. No new route, listener, permission, Secret, env var or

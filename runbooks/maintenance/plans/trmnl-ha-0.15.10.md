@@ -16,9 +16,14 @@ touches:
   shared: [monitoring]                # READ-only: section 4 reads Prometheus (restart/memory series, ALERTS). No gateway, Authentik, DNS, CNI or Longhorn change.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): home-assistant-2026.11.3
-  - kube-prometheus-stack-94.7.1      # section 4 reads Prometheus; that plan is exclusive: true and lists this plan back (replaces the superseded 94.5.0 ref)
-  - app-template-5.4.0                # added 2026-12-14: its B3 batch bumps the chart line (version: 5.3.0, helmrelease.yaml:11) of this same helmrelease.yaml and lists trmnl-ha-0.15.10 back; a same-window chart upgrade makes checks 1-3 unattributable
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same HelmRelease + file: trmnl-ha helmrelease.yaml chart line (B3); reciprocal
+  - longhorn-priority-class-critical  # (a)+(b) scales deployment/trmnl-ha itself and detaches pvc/trmnl-ha-data; exclusive
+  - longhorn-1.13.0                   # (b) swaps Longhorn control plane under RWO pvc/trmnl-ha-data; one-way, exclusive
+  - talos-linux-1.14.6                # (b) node roll evicts trmnl-ha pod, voids check 6 (restart=0) and roll attribution
+  - etcd-timeouts-5000-500            # (b) restarts etcd/apiserver (per-node reboots) under the HelmRelease upgrade + roll
+  - helm-drift-detection              # (a)+(c) patches helmrelease/trmnl-ha; its no-Helm-upgrade rev gates need it last/only
+  - flux-reconciler-impersonation     # (b) swaps identity applying helmrelease/trmnl-ha; reconcile failure unattributable
 exclusive: false
 security_ref: F-e4735f2a
 capability_change: true               # 0.16.0 adds an `image_url` body parameter on the schedule send endpoint that makes the pod fetch an image server-side (lib/source-image.ts, new); schedule schema gains optional image_url
@@ -26,7 +31,7 @@ rollback_class: git-revert            # nothing forward-only: no migration; 0.15
 finding_refs: [F-e4735f2a, F-127a4bdb, F-f1c20bc7]   # F-f1c20bc7 = the 0.15.9 -> 0.16.0 version cell (first_seen 2026-12-14 02:20Z); F-127a4bdb = the superseded 0.15.10 cell
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: null   # 2026-12-14 final scheduler: vetted but NOT slotted: no interference-free attended slot before 2027-01-31 (every weekend slot to 01-30 holds one monitoring-sharing plan or is fixed/exclusive); HUMAN-GATED so the scheduler will not auto-place it; operator may take an on-demand now: slot or the next free weekend (sun 2027-01-31 / sat 2027-02-06)
+window: "sun-attended:2027-01-10"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change). Run order 01-10: flux-fleet-0.65.0, grafana-14.9.0, memgraph-3.15.0, then trmnl-ha LAST; 165/220 min, risk 5/10.
 premises:
   - id: live-image-is-0.15.9
     why: "The plan moves 0.15.9 -> 0.16.0. If live already shows 0.16.0 the work is applied (retire the plan); anything else means current: is wrong and the plan must be re-planned."

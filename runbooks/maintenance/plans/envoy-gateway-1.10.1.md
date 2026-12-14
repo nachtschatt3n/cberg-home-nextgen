@@ -43,20 +43,25 @@ touches:
     - dns                             # k8s-gateway (192.168.55.101) restarted twice by the gate
     - authentik                       # 15 extAuth SecurityPolicies are enforced inside Envoy; §4.4 reads forward-auth
     - monitoring                      # §2.5/§4.2/§4.5 read Prometheus (the window's instrument)
+    - flux
 depends_on: []
-conflicts_with:                       # built 2026-12-14 from every non-terminal plan's frontmatter (maintenance-plan.py --open)
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): envoy-proxy-config-distroless-v1.40.2, envoy-proxy-config-distroless-v1.40.0, cilium-1.20.5, coredns-1.50.5
-  - kube-prometheus-stack-94.7.1      # draft, exclusive; the instrument §2.5/§4.2/§4.5 read
-  - talos-linux-1.14.6                # blocked, exclusive; node drains compete for the one PDB disruption per Deployment
-  - talos-power-tuning-ab             # draft, exclusive; node power variants under the proxies
-  - longhorn-priority-class-critical  # vetted sun-attended 2026-12-27, exclusive; Prometheus/Alertmanager down ~45 min, dns
-  - flux-oci-chart-sources            # vetted sun-attended 2026-12-20; moves Flux chart sources (incl. the envoyproxy repo)
-  - helm-drift-detection              # vetted sat-attended 2026-12-19; new generation on every HelmRelease incl. this one
-  - flux-fleet-0.65.0                 # draft; rolls the Flux controllers that run §3.5's reconciles
-  - flux-reconciler-impersonation     # blocked, exclusive; rewrites how kustomize-controller applies crds/ and app/
-  - etcd-timeouts-5000-500            # blocked; apiserver restarts confound the CRD apply and the rolls
-  - authentik-2026.11.0               # draft; §4.4's forward-auth gate reads Authentik, its gates read this data plane
-  - mealie-3.32.0                     # draft (re-planned in place to v3.33.0 on 2026-12-14); its gates read the Family Hub route (EnvoyExtensionPolicy) through this data plane
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (b) swaps gateway layer: rolls EG + envoy-internal/-external; (c) its 4.3 ROUTES_SAME gate unjudgeable mid-roll
+  - authentik-2026.11.0               # (b) swaps the gateway data plane carrying every extAuth call to its 17 outposts; its G5/G6 depend on it
+  - talos-linux-1.14.6                # (b) rolls/drains all 3 nodes + etcd under the proxies; drains compete for the one PDB disruption (§6.2)
+  - longhorn-priority-class-critical  # (c) full storage outage: Prometheus/Alertmanager + LAN DNS down; §4.2/§4.5 'not firing' gates unjudgeable
+  - flux-oci-chart-sources            # (b) its Stage 6 rolls cilium (CNI, LB-IPAM for .103/.104) + cert-manager under the data plane
+  - helm-drift-detection              # (a) both change helmrelease/network/envoy-gateway; (c) its rev-gate settled() needs every HR Ready
+  - flux-reconciler-impersonation     # (b) swaps the identity kustomize/helm-controller use to apply our CRDs and HR
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all 3 CP nodes; confounds CRD apply, rolls and the k8s-gateway double restart (§3.6)
+  - mealie-3.32.0                     # (b)+(c) swaps gateway layer + DNS under mealie; its gate 4.4 reads the envoy-external Lua polyfill
+  - nextcloud-mcp-0.263.0             # (b)+(c) rolls envoy-internal + k8s-gateway, the layer under its gate 4.13 (Claude Desktop half)
+  - nextcloud-notify-push-35.0.4      # (b)+(c) rolls envoy-external, sole parent of the nextcloud route; its gate G7 unjudgeable mid-roll
+  - open-webui-0.14.0                 # (b)+(c) rolls EG + both data planes; its 4.6 public-path check runs through envoy-external
+  - pgadmin-9.20.0                    # (b)+(c) rolls envoy-internal + k8s-gateway DNS; its gate 4.4 (/misc/ping, /login via route) unjudgeable
+  - plex-1.43.6.11212                 # (b) swaps data plane under plex's G6/G7 proxied gates; a G7 regression could not be attributed
+  - superset-0.23.1                   # (b)+(c) rolls envoy-internal + k8s-gateway DNS; its G4 browser login via Authentik unjudgeable mid-roll
 capability_change: false              # Same behaviour for OUR configuration, established in §1.4 against live objects: the
                                       # v1.10.1 behaviour changes (DynamicResolver address filter, wildcard-listener
                                       # specificity, telemetry ReferenceGrant flag, global-ratelimit mTLS, weight-0 policy

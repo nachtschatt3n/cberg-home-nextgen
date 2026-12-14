@@ -24,13 +24,16 @@ touches:
     - pvc/anythingllm-storage-claim       # NOT edited. SQLite schema migrated in place; lancedb compacted by 1.21's
                                           # new optimize-lancedb job. Longhorn dynamic PV pvc-b32f29a6-e7d3-49d7-879a-5c3808c6dadf.
     - volume/storage/pvc-b32f29a6-e7d3-49d7-879a-5c3808c6dadf   # detach/re-attach on the roll; restore only in §5
-  shared: [longhorn, monitoring]          # longhorn: re-attach of one volume (and §5 restore pod). monitoring: §4.4 reads Prometheus.
+  shared: [longhorn, monitoring, helm-controller]          # longhorn: re-attach of one volume (and §5 restore pod). monitoring: §4.4 reads Prometheus.
 depends_on: []
-conflicts_with: [longhorn-1.13.0, flux-oci-chart-sources, helm-drift-detection, kube-prometheus-stack-94.7.1]
-                                          # longhorn-1.13.0: storage-engine upgrade; this plan re-attaches (and may restore into) a Longhorn volume.
-                                          # flux-oci-chart-sources: stage 5 rolls deployment/anythingllm (chart anythingllm 1.0.0).
-                                          # helm-drift-detection: its gate is "no Helm upgrade / no roll", incl. ai/anythingllm.
-                                          # kube-prometheus-stack-94.7.1: §4.4 reads Prometheus (it already lists this plan back).
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - longhorn-1.13.0                    # (b) rolls Longhorn engines/CSI incl. this plan's volume; races detach/re-attach
+  - flux-oci-chart-sources             # (a)+(b) stage 5 rewrites + rolls the same HelmRelease/Deployment
+  - longhorn-priority-class-critical   # (b) detaches all Longhorn volumes, scales ai to 0, rolls storage layer
+  - talos-linux-1.14.6                 # (b) node roll evicts pod + re-attaches RWO volume mid-migration
+  - etcd-timeouts-5000-500             # (b) etcd restarts stall apiserver mid-roll/census; rollback is backup-restore
+  - flux-reconciler-impersonation      # (b) swaps helm-controller identity while §3.3 waits on it
 exclusive: false
 security_ref: F-1f5eb098                  # security driver on the 1.20.0 image; detail in sweep_findings only.
 finding_refs: [F-2d0f09e2]                # version finding 1.20.0 -> 1.21, status new (re-opened), last seen 2026-12-14.

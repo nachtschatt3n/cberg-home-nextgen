@@ -64,19 +64,45 @@ touches:
 depends_on:
 - longhorn-1.13.0
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): talos-linux-1.14.5, coredns-1.50.5, envoy-gateway-1.10.0, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2, frigate-reolink-go2rtc-flv, icloud-drive-fleet-2.3.0, kube-prometheus-stack-93.3.0, n8n-2.47.7, nextcloud-mcp-0.206.0, nextcloud-mcp-0.211.1, nocodb-2026.10.1, otel-operator-0.27.2, postgres-digest-refresh-2026-11, postgres-fleet-18.7-alpine, postgres-fleet-18.7-bookworm, redis-fleet-8.10.3, nextcloud-12.0.2, nextcloud-9.4.5, cilium-1.20.5, flux-fleet-0.63.0, flux-fleet-0.63.1, flux-fleet-0.64.0, postgres-fleet-19.0, otbr-0.5.0, ha-voice-next-gen, home-assistant-2026.11.3
-- etcd-timeouts-5000-500
-- flux-oci-chart-sources
-- flux-reconciler-impersonation
-- helm-drift-detection
-- longhorn-1.13.0
-- mac-tooling-pins-2026-11
-- multus-macvlan-foundation
-- otbr-0.4.0
-- otbr-thread-rcp-recovery
-- talos-power-tuning-ab
-- authentik-2026.11.0   # re-plan 2026-12-04: open plan on shared infra / same window
-- intel-fleet-0.37.3   # re-plan 2026-12-04: open plan on shared infra / same window
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+- absenty-drop-npm-runtime   # (b) node roll evicts arc-build runners mid-image-build and both absenty pods
+- absenty-production-rebaseline   # (b) drains evict absenty + detach RWO volumes; s4 Ready/served-asset gates unjudgeable mid-roll
+- anythingllm-1.20   # (b) node roll evicts anythingllm, RWO re-attach races Recreate roll + boot migration
+- app-template-5.4.0   # (b) evicts all 77 consumers, swaps CNI/storage/gateway pods; 4.1 pod-UID gate meaningless
+- authentik-2026.11.0   # (b)+(c) drains evict authentik mid forward-only migration; etcd restart breaks pre-check 0b
+- bitnamilegacy-exit-nextcloud-db   # (b) re-attaches nextcloud DB volumes + restarts etcd; 2a GO gate / step 8 proof unjudgeable
+- edot-collector-0.167.0   # (b)+(c) evicts sole edot replica; per-node kmsg gate 4.4 unjudgeable near a roll
+- envoy-gateway-1.10.1   # (b) drains compete for gateway PDB disruptions (s6.2) and restart pods s4.1-4.5 judge
+- etcd-timeouts-5000-500   # (b)+(d) etcd 3.7.1->3.7.4 under its etcd restarts; must follow Talos roll + >=24h soak
+- float-tag-pinning   # (b) drain before pin reschedules float-tag pods onto new floats, voiding digest premises
+- flux-fleet-0.65.0   # (b) restarts six Flux controllers (gate 4.4 asserts none) and etcd under gate 2 a0
+- flux-oci-chart-sources   # (b)+(c) restarts source-controller (cold cache) + rebuilds Longhorn under source migration
+- flux-reconciler-impersonation   # (b)+(c) restarts kustomize/helm-controller; breaks gates C1/C3 and the revert path
+- grafana-14.9.0   # (b) drain evicts grafana (RWO grafana-config) mid Recreate roll and s4 gates
+- helm-drift-detection   # (b) restarts helm/kustomize-controller + every HR workload; P1 settled checks unjudgeable
+- intel-fleet-0.37.3   # (b)+(c) i915 consumers + plugin DS reschedule; s4.1/4.3/4.6 gates unjudgeable
+- kube-prometheus-stack-94.7.1   # (b)+(c) node roll + etcd move; kps 24h lookback gates and no-roll premises fail
+- longhorn-1.13.0   # (b)+(d) roll under storage engine change; depends_on with >=2 green backups between
+- longhorn-priority-class-critical   # (b)+(c) restarts every instance-manager + rebuilds replicas under this storage change
+- mac-tooling-pins-2026-11   # (a) both edit .mise.toml and runbooks/auto-update-policy.yaml
+- makemkv-26.12.2   # (b) reboots evict makemkv (i915) and remount its Longhorn+CIFS volumes mid Recreate
+- mealie-3.32.0   # (b) roll moves mealie + mealie-pg and their RWO volumes mid-window, restarts etcd
+- media-naming-p3   # (b) remounts CATASTROPHIC-tier media shares under in-flight renames; breaks 4(b)/4(e)
+- memgraph-3.15.0   # (b) roll + replica rebuild evicts memgraph's single RWO pod
+- nextcloud-mcp-0.263.0   # (b) node roll evicts nextcloud-mcp and Nextcloud, restarts etcd
+- nextcloud-notify-push-35.0.4   # (b) drain mid occ upgrade/rsync leaves Nextcloud stuck in maintenance, half-migrated DB
+- open-webui-0.14.0   # (b) reschedules open-webui-0 + RWO re-attach; voids 4.0 timing guard and 4.3/4.4 gates
+- otbr-0.4.0   # (b) reboots nuc14-03 (otbr's node), flushes host netfilter; voids 2.5 baseline + 4.x gates
+- otbr-thread-rcp-recovery   # (b)+(c) nuc14-03 reboot near scale-up reads as RCP failure in gates 4.3/4.5/4.6
+- otel-operator-0.29.1   # (b)+(c) recreates every daemon-collector pod; 4.4 per-node presence gate unattributable
+- pgadmin-9.20.0   # (b) evicts pgadmin + RWO re-attach; our s4.3 assertion reads deploy/pgadmin
+- pgvector-fleet-1.0.0   # (b) roll reboots nuc14-01 where all three pgvector servers run
+- phonon-tts-0.8.2   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
+- plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas
+- redis-fleet-8.12.2   # (b) evicts redis pods + two durable RWO volumes mid-leg
+- superset-0.23.1   # (b) restarts superset-pg18 and rebuilds replicas under its metadata-DB volume
+- talos-power-tuning-ab   # (a)+(d) same 3 nodes' machine config; A/B must re-baseline on new kernel in a later window
+- trmnl-ha-0.15.10   # (b) evicts trmnl-ha pod, voiding check 6 (restart=0) and roll attribution
 # plan-refine 2026-11-26: dead ref(s) immich-machine-learning-3.4.1, immich-server-3.4.1, iobroker-v12.0.0-digest-005ba9c, music-assistant-skill-b1ef33a, nextcloud-9.4.3, tube-archivist-elasticsearch-9.5.5, unpoller-5.9.5 pruned
 capability_change: true
 rollback_class: git-revert

@@ -32,28 +32,23 @@ touches:
     - deployment/nextcloud-redis               # READ-ONLY: not restarted
     - snapshot.longhorn.io/nextcloud-config-pre-35-0-4     # new, ns storage (2.6)
     - snapshot.longhorn.io/nextcloud-mariadb-pre-35-0-4    # new, ns storage (2.6)
-  shared: [envoy-external, cifs/nextcloud-data, storage/longhorn, monitoring]
+  shared: [envoy-external, cifs/nextcloud-data, storage/longhorn, monitoring, alertmanager-silence/office, office/nextcloud-redis]
                                       # envoy-external: the nextcloud HTTPRoute's only parent; public hostname 503 during both rolls, G7 reads it.
                                       # storage/longhorn: snapshots + the 5.3 revert. monitoring: G8 reads Prometheus; 2.7 posts a NAMESPACE-WIDE
                                       # Alertmanager silence for office (why every other office plan is in conflicts_with).
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): nextcloud-mcp-0.202.1, nextcloud-mcp-0.206.0, nextcloud-mcp-0.213.2, paperless-ngx-fleet-3.5.0, penpot-cache-9.2, cilium-1.20.5, coredns-1.50.5, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2
-  - bitnamilegacy-exit-nextcloud-db    # draft, exclusive: replaces the DB under this app and edits the SAME helmrelease; never the same window (6)
-  - nextcloud-mcp-0.263.0              # Nextcloud client whose own gates read Nextcloud; this plan takes Nextcloud down
-  - redis-fleet-8.12.2                 # restarts nextcloud-redis (sessions, file locks, notify_push bus) - never during an occ upgrade
-  - mealie-3.32.0                      # office: the 2.7 silence is namespace-wide and would hide its alerts
-  - pgvector-fleet-1.0.0               # touches office (same reason)
-  - app-template-5.4.0                 # rolls ~10 office HelmReleases incl. nextcloud-mcp; the 2.7 namespace-wide office silence would hide its alerts
-  - kube-prometheus-stack-94.7.1       # restarts Prometheus/Alertmanager, which G8 and the 2.7 silence use
-  - longhorn-1.13.0                    # snapshots (2.6) and the 5.3 revert need a stable Longhorn
-  - longhorn-priority-class-critical   # rolls Longhorn instance-managers under the two volumes this plan writes
-  - talos-linux-1.14.6                 # node reboot under a pod that is mid occ upgrade = the stuck-maintenance case
-  - etcd-timeouts-5000-500             # control-plane rolls under an in-flight HelmRelease upgrade
-  - flux-oci-chart-sources             # re-sources every HelmRelease chart, including this one
-  - helm-drift-detection               # changes how helm-controller treats this HelmRelease while it carries TEMPORARY values
-  - flux-reconciler-impersonation
-  - envoy-gateway-1.10.1               # draft, exclusive: rolls envoy-external, which G7 reads; supersedes the two distroless plans below
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - bitnamilegacy-exit-nextcloud-db    # (a) same helmrelease/deployment nextcloud; it replaces the DB this plan migrates one-way. (d) re-verify
+  - flux-oci-chart-sources             # (a) its stage 5 re-sources helmrelease/nextcloud, the same HR file whose values this plan edits
+  - nextcloud-mcp-0.263.0              # (c) its 4.5-4.9 contents gates call this server vs a pre-roll baseline; unjudgeable mid occ upgrade
+  - longhorn-1.13.0                    # (b) live-upgrades the storage layer under pvc/nextcloud-config + nextcloud-mariadb, 2.6 snaps, 5.3 revert
+  - longhorn-priority-class-critical   # (b) detaches/re-attaches every Longhorn volume this plan writes; scales nextcloud to 0. Exclusive
+  - talos-linux-1.14.6                 # (b) node reboot + etcd restart under a pod mid occ upgrade = stuck maintenance mode. needs_reboot
+  - etcd-timeouts-5000-500             # (b) restarts etcd under an in-flight helmrelease/nextcloud upgrade; blinds kubectl G1-G9 gates
+  - helm-drift-detection               # (a) writes spec.driftDetection onto helmrelease/nextcloud while it carries TEMPORARY values
+  - flux-reconciler-impersonation      # (b) rolls helm/kustomize-controller + SA under this HR upgrade and the 5.3 freeze/restore. Exclusive
+  - envoy-gateway-1.10.1               # (b)+(c) rolls envoy-external, the nextcloud HTTPRoute's only parent; G7 unjudgeable. Exclusive
 exclusive: false
 security_ref: F-28a97f50              # open security finding; detail lives on the sweep_findings record only (docs/sops/vulnerability-disclosure.md). Rewritten 2026-12-14 by the final scheduler.
 capability_change: false              # same-behaviour server patch. The appstore app updates taken in 3.2 run under the operator's standing

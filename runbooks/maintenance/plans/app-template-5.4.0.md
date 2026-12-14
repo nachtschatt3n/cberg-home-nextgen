@@ -43,37 +43,28 @@ touches:
     - monitoring                      # section 4 reads Prometheus (flux_resource_info, kube_deployment_labels, apiserver_request_total)
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): dashcast-1.6.64, home-assistant-2026.11.3, nextcloud-mcp-0.202.1, nextcloud-mcp-0.206.0, nextcloud-mcp-0.213.2, nocodb-2026.10.1, penpot-cache-9.2, cilium-1.20.5, coredns-1.50.5, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2
-  # Plans that EDIT or ROLL one of the 77 consumers: a same-window roll reads as GEN_CHANGED in the section 4.1 gate
-  # (a false rollback trigger) and a same-file edit would ride into or out of a batch commit.
-  - absenty-drop-npm-runtime            # my-software-production/absenty (B1)
-  - absenty-production-rebaseline       # rolls my-software-production/absenty (B1); already lists this plan in its own conflicts_with
-  - float-tag-pinning                   # media/makemkv (B1)
-  - makemkv-26.12.2                     # media/makemkv (B1)
-  - mealie-3.32.0                       # office/mealie (B2)
-  - memgraph-3.15.0                     # databases/memgraph (B2)
-  - nextcloud-mcp-0.263.0               # same
-  - otbr-0.4.0                          # home-automation/otbr (B3)
-  - otbr-thread-rcp-recovery            # home-automation/otbr (B3)
-  - paperclip-26.04                     # ai/paperclip (B2)
-  - pgvector-fleet-1.0.0                # rolls office/affine-pg, office/sure-pg (B2) and affine (B2)
-  - phonon-tts-0.8.2                    # ai/phonon-tts (B2)
-  - redis-fleet-8.12.2                  # rolls databases/redis, office/affine-redis, office/sure-redis (B2), media/immich-redis, download/tube-archivist-redis (B1)
-  - trmnl-ha-0.15.10                    # home-automation/trmnl-ha (B3)
-  # Platform serialisation: a change to who/what applies the HelmReleases, or a roll under them, makes a batch failure unattributable.
-  - helm-drift-detection                # vetted sat-attended:2026-12-19: asserts "no Helm upgrade" on the same 77 HRs; its P1->P2 warn-mode soak (section 6)
-  - flux-oci-chart-sources              # vetted sun-attended:2026-12-20: etcd-gated Flux source refactor; stacking 77 helm upgrades voids its etcd gate
-  - flux-reconciler-impersonation       # changes the identity that applies every HelmRelease
-  - flux-fleet-0.65.0                   # rolls the Flux controllers that perform the upgrades
-  - talos-linux-1.14.6                  # node roll: evicts every consumer (GEN unchanged but every pod replaced)
-  - talos-power-tuning-ab               # node-level change, same reason
-  - etcd-timeouts-5000-500              # control-plane timing change under a 77-upgrade write burst
-  - longhorn-1.13.0                     # 11 chart-rendered PVCs and 43 RWO-Longhorn consumers
-  - longhorn-priority-class-critical    # vetted sun-attended:2026-12-27 (exclusive)
-  - envoy-gateway-1.10.1                # re-translates the 33 relabelled HTTPRoutes; an EG roll hides a route regression
-  - mac-tooling-pins-2026-11            # moves the local helm the section 2 render gate uses
-  # The window's instrument (section 4 reads Prometheus):
-  - kube-prometheus-stack-94.7.1
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
+  - absenty-production-rebaseline     # (a) same file/HR: my-software-production/absenty helmrelease.yaml (B1)
+  - makemkv-26.12.2                   # (a) same file/HR: media/makemkv helmrelease.yaml (B1)
+  - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
+  - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
+  - nextcloud-mcp-0.263.0             # (a) same file/HR: office/nextcloud-mcp helmrelease.yaml (B2)
+  - otbr-0.4.0                        # (a) same file/HR: home-automation/otbr helmrelease.yaml (B3)
+  - otbr-thread-rcp-recovery          # (a) same HR: home-automation/otbr (replicas/image; B3 re-versions it)
+  - paperclip-26.04                   # (a) same file/HR: ai/paperclip helmrelease.yaml (B2)
+  - pgvector-fleet-1.0.0              # (a) same HRs: office/affine-pg, office/sure-pg (B2)
+  - phonon-tts-0.8.2                  # (a) same file/HR: ai/phonon-tts helmrelease.yaml (B2)
+  - redis-fleet-8.12.2                # (a) same HRs: redis, affine/sure/immich/tube-archivist-redis (B1/B2)
+  - trmnl-ha-0.15.10                  # (a) same file/HR: home-automation/trmnl-ha helmrelease.yaml (B3)
+  - helm-drift-detection              # (a) edits all 77 app-template HRs; (d) its >=7d warn-mode soak
+  - flux-oci-chart-sources            # (b) swaps flux-source, rolls cilium+longhorn; (c) etcd gates vs our 4.4
+  - flux-reconciler-impersonation     # (a) edits download/* app-template HRs; (b) changes helm-controller identity
+  - talos-linux-1.14.6                # (b) node roll evicts all 77 consumers; 4.1 pod-UID gate meaningless
+  - etcd-timeouts-5000-500            # (b) restarts etcd; (c) our 4.4 etcd lease gate unjudgeable
+  - longhorn-1.13.0                   # (b) swaps storage under 11 PVCs; (c) 4.3 PVC_SAME / 4.1 gates
+  - longhorn-priority-class-critical  # (a) suspends/scales same HRs; (b) detaches all volumes
+  - envoy-gateway-1.10.1              # (b) swaps gateway; (c) 4.3 ROUTES_SAME gate unjudgeable
 exclusive: false
 security_ref: null                    # no security driver: policy-cli finding list --grep app-template (2026-12-14) shows no security row
 capability_change: false              # template-library bump; rendered objects byte-identical except the chart label (measured, section 1.4).
@@ -85,7 +76,7 @@ finding_refs: [F-fcf47456]            # ops-retro 2026-W51: "app-template 5.3.0-
                                       # their own when the pins move (section 3 close-out); they are NOT claimed here.
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-window: "sun-attended:2027-01-17"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED weekend_attended, cluster-core); conflicts nearly every open plan; voice-link gate after B3; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sat-attended:2027-01-09"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED weekend_attended, cluster-core). Run order 01-09: app-template FIRST (77-HR fleet; ha-voice-link gate after B3), then intel-fleet-0.37.3; 150/160 min, risk 3/10. Conflicts nearly every open plan; intel-fleet is not one of them.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/auto-update.md

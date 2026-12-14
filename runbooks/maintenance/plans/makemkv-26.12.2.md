@@ -32,7 +32,7 @@ touches:
     - pvc/makemkv-config              # longhorn-static RWO, volume makemkv-config; remounted
     - pvc/makemkv-media               # cifs-makemkv-media, subdir /Transcode, Retain; remounted only,
                                       # NO PVC/PV action of any kind in this plan
-  shared: [igpu-i915, media, monitoring]
+  shared: [igpu-i915, media, monitoring, flux]
                                       # igpu-i915: pod requests+limits gpu.intel.com/i915: 1; Recreate frees
                                       # the slot before the new pod schedules (node may change, there is no
                                       # nodeSelector). media: remount of //NAS/media/Transcode (subdir of the
@@ -40,21 +40,13 @@ touches:
                                       # Prometheus (read-only).
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): frigate-reolink-go2rtc-flv
-  - plex-1.43.6.11212                 # same i915 pool and namespace; its GPU probes and our Recreate must not
-                                      # interleave. plex still lists the superseded makemkv-26.12.1 - see 6.
-  - intel-fleet-0.37.3                # intel-gpu-plugin / NFD roll re-registers gpu.intel.com/i915; a GPU pod
-                                      # (ours) created mid-roll stays Pending.
-  - helm-drift-detection              # its P2 re-apply rolls the intel-gpu-plugin DaemonSet; new GPU pods
-                                      # cannot schedule for ~1 min per node meanwhile.
-  - flux-oci-chart-sources            # re-points Flux chart sources incl. NFD/intel; same GPU-label hazard,
-                                      # and our delivery path is the Flux apply it perturbs.
-  - flux-reconciler-impersonation     # our delivery path is the Flux apply it changes.
-  - kube-prometheus-stack-94.7.1      # G1b/G8 read Prometheus (kube-state-metrics); the instrument must not
-                                      # roll the same night (draft, exclusive, opened 2026-12-12).
-  - talos-power-tuning-ab             # igpu-i915 + node power changes; exclusive, named so the i915 pool is
-                                      # never perturbed under our Recreate.
-  - talos-linux-1.14.6                # node reboots evict/reschedule every i915 pod incl. ours; exclusive.
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same HelmRelease/file: media/makemkv/app/helmrelease.yaml (B1 app-template bump)
+  - flux-reconciler-impersonation     # (b) swaps the Flux SA identity makemkv is delivered and reverted through (media ns)
+  - talos-linux-1.14.6                # (b) 3-node reboot + etcd upgrade evicts every i915 pod incl. ours; remounts PVCs
+  - longhorn-1.13.0                   # (b) live engine upgrade of every attached volume incl. makemkv-config; one-way
+  - longhorn-priority-class-critical  # (b)+(a) detaches all volumes, scales media workloads (incl. makemkv) to 0
+  - etcd-timeouts-5000-500            # (b) restarts etcd + apiserver on all 3 control-plane nodes
 exclusive: false
 security_ref: null                    # no security driver; F-8a447108 is a version finding.
 capability_change: false              # baseimage patch fixes (web UI decoder/resize/paint) + distro updates +
@@ -65,7 +57,7 @@ finding_refs: [F-8a447108]            # "makemkv: image jlesage/makemkv v26.11.2
 post_apply_gates: []                  # does not restart Home Assistant; no node reboot.
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "nightly:2026-12-23"   # 2026-12-14 final scheduler: nightly, AUTO-NIGHT low-risk pre-approved; spread one plan per night (window-scheduler dry-run would have packed 3 into 12-15); never with plex/intel/kps
+window: "nightly:2026-12-20"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): nightly, AUTO-NIGHT SD-10; moved up from 12-23 (re-pack). Alone in the night (smallest change before sun-attended 12-20 flux-oci-chart-sources); never with plex/intel/kps.
 premises:
   - id: image-is-still-v26.11.2
     why: >-

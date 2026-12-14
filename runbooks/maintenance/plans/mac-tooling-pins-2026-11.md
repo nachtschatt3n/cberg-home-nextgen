@@ -22,11 +22,10 @@ touches:
     - flate-render-gate               # CI check "Flate Render Gate" + auto-update G4 lane (every Renovate kubernetes PR)
     - mac-toolchain                   # the local .mise.toml flate pin (local reproduction only)
 depends_on: []
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
 conflicts_with:
-  - talos-linux-1.14.6                # it lists this plan back; it edits .mise.toml (talosctl pin) and owns a Sunday slot - do not interleave
-  - flux-oci-chart-sources            # vetted, sun-attended:2026-12-20: its kubernetes/** edits are validated by THIS gate; never migrate the gate the same day
-  - helm-drift-detection              # vetted, sat-attended:2026-12-19: same reason (kubernetes/flux/cluster/ks.yaml runs through the gate)
-  - app-template-5.4.0                # draft; lists this plan back; its PR #712 (80 kubernetes/** files) is validated by THIS gate - same reason
+  - flux-oci-chart-sources            # (c) its kubernetes/** commits are validated by the flate/flux/helm gate this plan swaps; result unattributable same day
+  - talos-linux-1.14.6                # (a) both edit .mise.toml pin lines and runbooks/auto-update-policy.yaml (talos rule vs flate hold rule)
 exclusive: false
 autonomy_override: human-gated        # attended daytime repo/CI change (section 6); derived class without this is AUTO-NIGHT (measured 2026-12-12), and 90 min exceeds the nightly 70-min budget
 security_ref: null
@@ -52,7 +51,7 @@ premises:
     expect_exact: "1"
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sun-attended:2027-01-24"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED); 90m > sat budget 70; pre-check 9 STOPs while the open-webui chart repo serves an empty index; shares with grafana-14.9.0 (no shared surface, no conflict)
+window: "sat-attended:2027-01-02"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, autonomy_override). Run order 01-02: mealie-3.32.0 FIRST, then mac-tooling (repo/CI only, no cluster call); 142/160 min, risk 4/10. Pre-check 9 STOPs while the open-webui chart repo serves an empty index.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/auto-update.md

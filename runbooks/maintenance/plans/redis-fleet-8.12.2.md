@@ -52,27 +52,21 @@ touches:
     - deployment/nextcloud-notify-push          # may restart itself on redis loss
     - cronjob/nextcloud-cron                    # the first */5 tick after the leg-8 swap is that leg's contents gate
     - statefulset/open-webui                    # leg 9 only; asserted unchanged
-  shared: [monitoring]                  # section 4 reads Prometheus (kube_pod_status_ready + /api/v1/alerts), the window's instrument.
+  shared: [monitoring, nextcloud, flux, office-affine-sure-consumers]                  # section 4 reads Prometheus (kube_pod_status_ready + /api/v1/alerts), the window's instrument.
                                         # No gateway, DNS, CNI, storage-class or auth change; the two durable PVCs are only remounted by their own pod.
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): paperless-ngx-fleet-3.5.0, nocodb-2026.10.1, nextcloud-mcp-0.202.1, nextcloud-mcp-0.206.0, nextcloud-mcp-0.213.2, cilium-1.20.5, coredns-1.50.5, envoy-proxy-config-distroless-v1.40.0, envoy-proxy-config-distroless-v1.40.2
-  # Same file / same consumers:
-  - open-webui-0.14.0                   # draft - edits the SAME open-webui redis tag line in its own one-commit upgrade (1.5); never the same slot
-  - pgvector-fleet-1.0.0                # draft - restarts affine/sure-web/sure-worker (legs 3 and 7 consumers) and the databases postgres
-  - nextcloud-mcp-0.263.0               # draft - same (its own conflicts_with already names this plan)
-  - bitnamilegacy-exit-nextcloud-db     # blocked - quiesces Nextcloud; never stack a session-store restart on a DB cutover
-  # Platform serialisation (a roll of these confounds every reconnect gate in section 4):
-  - helm-drift-detection                # vetted sat-attended:2026-12-19 - asserts Helm revisions identical; this plan upgrades up to six releases
-  - flux-oci-chart-sources              # vetted sun-attended:2026-12-20 - re-points the app-template / open-webui chart sources of the same releases
-  - flux-reconciler-impersonation       # blocked - changes WHO applies the HelmReleases/Kustomizations this plan relies on
-  - flux-fleet-0.65.0                   # draft - rolls helm-/kustomize-controller, the appliers every leg's wait_img waits on
-  - talos-linux-1.14.6                  # blocked - node reboots
-  - etcd-timeouts-5000-500              # blocked - control-plane timing change under rolling Deployments
-  - longhorn-1.13.0                     # draft - two Longhorn PVCs are remounted here; never stack on a storage upgrade
-  - longhorn-priority-class-critical    # vetted sun-attended:2026-12-27 (exclusive) - re-prioritises Longhorn pods under the two durable PVCs
-  # The window's instrument (section 4 reads Prometheus):
-  - kube-prometheus-stack-94.7.1        # draft (exclusive) - the live kube-prometheus-stack plan; open Renovate #661/#678/#735 must not land in the same slot
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                  # (a) its B1/B2 commits edit the same helmrelease/redis, affine-, sure-, immich-, tube-archivist-redis files
+  - flux-oci-chart-sources              # (a)+(b) Stage 5 re-sources and rolls helmrelease/open-webui, the HR leg 9 edits
+  - kube-prometheus-stack-94.7.1        # (c) replaces kube-state-metrics, source of the section-4 gating control (nine redis pods ready)
+  - open-webui-0.14.0                   # (a) edits the same redis tag line in open-webui helmrelease.yaml, rolls deployment/open-webui-redis
+  - flux-reconciler-impersonation       # (a)+(b) canary edits helmrelease/tube-archivist-redis (leg 4); swaps the Flux applier identity
+  - talos-linux-1.14.6                  # (b) node reboots evict the redis pods and the two durable RWO volumes mid-leg
+  - etcd-timeouts-5000-500              # (b) restarts etcd on all 3 control-plane nodes; wait_img applies read as NOT_ROLLED
+  - longhorn-1.13.0                     # (b) one-way storage-engine upgrade under pvc/redis-data and tube-archivist-redis-data
+  - longhorn-priority-class-critical    # (b) full storage downtime: detaches redis's two durable PVCs
+  - superset-0.23.1                     # (a)+(c) both touch deployment/superset-redis-official, superset-worker, superset-celerybeat
 exclusive: false
 capability_change: false                # same behaviour for every consumer: a patch on the same minor, no new command used, no route, permission,
                                         # auth, persistence or config change. The only file edit is one image tag line per leg.
@@ -92,8 +86,7 @@ finding_refs: [F-d2bb762b, F-8c50c463, F-d40c9c12, F-625d3a3f, F-c637a09a, F-3a7
 security_ref: F-e3f8b7d8                # detail lives in the DB only (docs/sops/vulnerability-disclosure.md); nothing about it is written here
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-window: "sun-attended:2027-01-10"   # 2026-12-14 final scheduler: attended, operator GO required at the window (HUMAN-GATED); 85m needs sun; ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
-                                        # not sun-attended:2026-12-20 (flux-oci-chart-sources), not sun-attended:2026-12-27 (exclusive longhorn plan).
+window: "sat-attended:2026-12-19"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, autonomy_override). Run order 12-19: redis-fleet FIRST, then helm-drift-detection LAST (its §7: last/only HelmRelease change of the window); 145/160 min, risk 4/10; no conflict, no interference.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/verification-contents-not-shape.md

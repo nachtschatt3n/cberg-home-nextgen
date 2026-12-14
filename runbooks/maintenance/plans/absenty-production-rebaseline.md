@@ -22,7 +22,16 @@ touches:
   shared: []                            # no build (pulls an EXISTING tag), no route,
                                         # no datastore, no node action
 depends_on: []
-conflicts_with: [app-template-5.4.0, talos-linux-1.14.6, kube-prometheus-stack-94.7.1]
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - absenty-drop-npm-runtime            # (d) depends_on; needs >=24h soak + re-baseline between windows; same helmrelease/absenty
+  - app-template-5.4.0                  # (a) same object: helmrelease/absenty file; (c) section 4 gates muddied
+  - talos-linux-1.14.6                  # (b) node roll drains absenty + detaches its Longhorn RWO volumes mid-roll
+  - longhorn-priority-class-critical    # (a)+(b) scales absenty to 0, detaches/re-attaches its Longhorn volumes
+  - longhorn-1.13.0                     # (b) one-way storage-layer roll under absenty's Recreate re-attach
+  - etcd-timeouts-5000-500              # (b) etcd restarts + IUA push freeze vs this plan's automation-suspended premise
+  - flux-reconciler-impersonation       # (b) swaps the Flux reconcile identity that applies this roll/rollback
+  - helm-drift-detection                # (a) new spec field on helmrelease/absenty = new generation of the same object
 exclusive: false
 security_ref: F-fb685199              # detail is DB-only (docs/sops/vulnerability-disclosure.md)
 capability_change: false              # same source SHA, same bundle inputs, same chart:

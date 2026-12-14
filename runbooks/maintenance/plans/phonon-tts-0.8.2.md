@@ -28,25 +28,20 @@ touches:
     - pod/phonon-probe-*              # ONLY if openclaw is not Ready: the 2.6 fallback probe pod (ns ai, --rm, self-deleting)
     - ha-config-entries               # via the HA API, not kubectl: 2.9 snapshot + V8 compare read every entry/entity; V8 may
                                       # reload (never restart) a config entry that fell from `loaded`, once
-  shared: [monitoring, home-assistant-smarthome]  # monitoring: section 4 reads Prometheus + Pushgateway. home-assistant-smarthome:
+  shared: [monitoring, home-assistant-smarthome, flux-sources, flux]  # monitoring: section 4 reads Prometheus + Pushgateway. home-assistant-smarthome:
                                       # HA Wyoming TTS rides on this pod, and V8 reads/reloads HA config entries. No HTTPRoute/
                                       # Gateway, no Authentik, no Longhorn Volume/PV change, no DNS/CNI. The pod has no CPU limit by
                                       # design: shares node CPU with the home-automation wyoming/Whisper pods (section 6).
 depends_on: []
 conflicts_with:
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, home-assistant-2026.11.3
-  - kube-prometheus-stack-94.7.1      # section 4 reads Prometheus/Pushgateway (authoring rule 4); the live kps draft (94.5.0 is
-                                      # superseded). 94.7.1 already names phonon-tts-0.8.2 (reciprocal).
-  - open-webui-0.14.0                 # its Read Aloud runs on this backend and its operator check reads TTS; it names
-                                      # phonon-tts-0.8.2 (reciprocal). Same window = an Open WebUI TTS failure is un-attributable.
-  - longhorn-1.13.0                   # model volume phonon-tts-model is an RWO Longhorn volume; an engine roll detaches it mid-Recreate
-  - talos-linux-1.14.6                # node reboot reschedules the pod and invalidates T0
-  - flux-oci-chart-sources            # sun-attended:2026-12-20: re-sources app-template HelmReleases incl. ns ai; a same-window
-                                      # chart-source swap + image bump on one HR makes a failed upgrade un-attributable
-  - helm-drift-detection              # sat-attended:2026-12-19: its section 4.1 revision-identity diff is confounded by any HR upgrade
-                                      # in the same window (it must run as the last/only plan of its window anyway)
-                                      # makes every row un-attributable (and its own integration gate would see the phonon bounce).
-                                      # Not yet reciprocal: that plan should add phonon-tts-0.8.2.
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - app-template-5.4.0                # (a) same file + HelmRelease: ai/phonon-tts helmrelease.yaml chart version line
+  - open-webui-0.14.0                 # (c) its step-5 Read Aloud gate (phonon TTS) can't be judged mid-phonon-upgrade
+  - longhorn-1.13.0                   # (b) engine upgrade swaps storage under the RWO phonon-tts-model volume mid-Recreate
+  - talos-linux-1.14.6                # (b) node reboots reschedule the pod, invalidate T0 for V4, re-attach model volume
+  - longhorn-priority-class-critical  # (b) full storage downtime: detaches/re-attaches phonon-tts-model
+  - etcd-timeouts-5000-500            # (b) etcd restarts on all CP nodes stall apiserver; confounds V1 gate + Recreate
+  - talos-power-tuning-ab             # (c) EPP/RAPL variants confound V3 perf gates (TTFA/RTF) and V4 canary_rtf
 exclusive: false
 security_ref: F-2407abb7
 capability_change: false              # bug-fix + text-normalisation patches. No API removed ("No API was removed", every note

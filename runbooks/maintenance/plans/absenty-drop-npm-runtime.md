@@ -20,15 +20,25 @@ touches:
     - "ghcr.io/nachtschatt3n/absenty"
     - autoscalingrunnerset/absenty-build-k8s    # arc-build: every image build of this plan runs here
     - ciliumnetworkpolicy/absenty-build-egress  # arc-build: the runner's egress (registry, GitHub)
-  shared: [arc-build]          # the in-cluster ARC build pool; perturbed by the cilium
+  shared: [arc-build, monitoring]  # the in-cluster ARC build pool; perturbed by the cilium
                                # CNP plan and by node reboots (see §11.2)
 depends_on: [absenty-production-rebaseline]   # split out of §2.0 on 2026-12-14 (reviewer
                                # correction: §2.0 had no owner in the pipeline). That plan
                                # rolls production to the current-source build; this one
                                # stays un-runnable until it is executed, soaked >= 24h,
                                # and §4.5 re-captured (premise artifact-under-test-is-unchanged).
-conflicts_with: [talos-linux-1.14.6, etcd-timeouts-5000-500, kube-prometheus-stack-94.7.1, app-template-5.4.0]
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - talos-linux-1.14.6                # (b) rolls/reboots all nodes; evicts arc-build runners + absenty pods mid-build/roll
+  - etcd-timeouts-5000-500            # (b)+(c) etcd restart on all CPs; suspends/resumes ImageUpdateAutomations vs §9.1 step 4
+  - app-template-5.4.0                # (a) same objects: helmrelease/absenty + chart line in both absenty helmrelease.yaml
+  - absenty-production-rebaseline     # (d) declared depends_on; must execute + soak >=24h in an earlier window
+  - longhorn-priority-class-critical  # (b) detaches all Longhorn volumes, scales absenty pods to 0, suspends Flux
+  - longhorn-1.13.0                   # (b) one-way storage engine swap under absenty PVCs + Flux storm
+  - flux-oci-chart-sources            # (b) stage 6 rolls cilium (CNI under runner egress CNP) and longhorn-manager
+  - talos-power-tuning-ab             # (c) A/B CI_NOT_QUIET gate cannot be judged while this plan's ARC builds run
+  - flux-reconciler-impersonation     # (b) swaps Flux reconcile identity under helmrelease/absenty roll + IUA
+  # pruned earlier (dead refs): cilium-1.20.5
 capability_change: false
 rollback_class: git-revert    # The production runtime is Rails + puma and never
                               # invokes npm; npm is present only through stage

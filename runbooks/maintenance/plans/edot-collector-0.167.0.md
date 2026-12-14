@@ -42,34 +42,20 @@ touches:
     - servicemonitor/edot-collector           # the scrape feeding section 4
     - httproute/edot-collector                # OTLP/HTTP on envoy-internal; backend briefly down during the roll
     - kustomization/edot-collector            # Flux Kustomization, namespace monitoring
-  shared: [monitoring]            # the single OTLP choke point for every namespace's logs/metrics/traces into Elasticsearch
+  shared: [monitoring, prometheus, gateway/envoy, flux]# the single OTLP choke point for every namespace's logs/metrics/traces into Elasticsearch
                                   # + the Talos kmsg/service-log sinks feeding the kernel hardware/storage-error alerts
                                   # (TalosKmsgSenderStalled, TalosKernelLogsMissingFromNode). A roll blinds cluster-wide
                                   # ingestion and the kernel-error alerts for its duration. Routing (gateway) unchanged.
 depends_on: []
-conflicts_with:                   # HARD slot exclusions. Built from every open plan's frontmatter on 2026-12-14.
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): descheduler-0.37.0, cilium-1.20.5, coredns-1.50.5
-  - talos-linux-1.14.6            # reboot plan: node drains evict this single replica and silence each node's kmsg feed —
-                                  # section 4.4 would misattribute.
-  - talos-power-tuning-ab         # node-level perturbation of the sole replica's host + kmsg senders.
-  - longhorn-1.13.0               # the bbolt queue is an RWO Longhorn volume; an engine/manager roll during the Recreate
-                                  # detach/attach is the Multi-Attach surface.
-  - longhorn-priority-class-critical  # same RWO surface (instance-manager restarts).
-  - kube-prometheus-stack-94.7.1  # section 4 reads Prometheus + alert rules live there (authoring rule 4, shared instrument).
-  - grafana-14.9.0                # monitoring-namespace attribution: keep a failed gate attributable to ONE change.
-  - otel-operator-0.29.1          # its daemon collectors are this collector's main OTLP producers; a same-night roll would
-                                  # make section 4.1/4.2 unattributable.
-  - flux-oci-chart-sources        # re-sources every HelmRelease incl. kube-prometheus-stack/otel-operator (monitoring).
-  - flux-reconciler-impersonation # changes the SA every Flux controller reconciles as, in monitoring too.
-  - envoy-gateway-1.10.1          # gateway pods' histograms transit this collector (cumulative_to_delta include list);
-                                  # also the httproute backend.
-  - etcd-timeouts-5000-500        # control-plane disturbance: can fail kubectl-driven gates and the RWO re-attach.
-  - helm-drift-detection          # fleet-wide HelmRelease reconcile load; touches monitoring.
-                                  # pod) and rolls the cilium agent / socket-LB on every node: the kmsg sender's connected
-                                  # UDP socket is the exact surface section 4.4 gates (verified live 2026-12-14: the CNP
-                                  # exists; the cilium plan does not name edot in its own conflicts_with).
-                                  # unattributable.
-  - flux-fleet-0.65.0             # rolls flux-operator/controllers; steps 3 and 5 drive `flux reconcile`.
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - talos-linux-1.14.6             # (b) node reboots + etcd bump evict sole replica; (c) gate 4.4 per-node kmsg unjudgeable
+  - longhorn-1.13.0                # (b) storage-layer swap under RWO pvc/edot-collector-queue; step-3 Multi-Attach gate
+  - longhorn-priority-class-critical  # (a) scales deployment/edot-collector + re-attaches its PVC; (b) storage layer
+  - otel-operator-0.29.1           # (c) main OTLP producers roll: gates 4.1 (logs >=50%) and 4.5 (metrics rate) unattributable
+  - flux-oci-chart-sources         # (b) flux-source swap + cilium/longhorn roll; (c) otel-operator roll vs gates 4.1/4.5
+  - flux-reconciler-impersonation  # (b) swaps Flux identity that edot apply (step 3/5) and rollback 5.1 run on
+  - etcd-timeouts-5000-500         # (b) etcd restart on all CPs: kubectl-driven gates + RWO re-attach depend on apiserver
 exclusive: false
 security_ref: null                # no security evidence for this bump (coverage snapshot: security_driven false).
 capability_change: false          # image tag only, config unchanged. No new receiver/exporter/processor/route/permission.
@@ -84,7 +70,7 @@ finding_refs: [F-cb9182ca]        # open version finding "edot-collector: image 
                                   # F-76387378 (section 2.4), F-13186e20 (section 1.2 repo correction).
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-09"   # 2026-12-14 final scheduler: attended, operator GO required at the window (risk medium, so not nightly although pre-approved); ALONE in the slot: nearly every open plan declares touches.shared monitoring, and a shared slot raises an INTERFERENCE warning (SOP maintenance-windows Test 3)
+window: "sun-attended:2027-01-03"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED: touches flux). Run order 01-03: otbr-thread-rcp-recovery FIRST, edot SECOND after otbr's gates are green; 180/220 min, risk 4/10; overlap only monitoring = SERIALIZE note.
 premises:
   # Re-checked at EXECUTION time. All RUN on 2026-12-14 while writing this plan.
   - id: image-is-still-0.166.0

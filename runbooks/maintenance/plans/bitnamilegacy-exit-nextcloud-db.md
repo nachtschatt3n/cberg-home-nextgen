@@ -53,11 +53,20 @@ touches:
     - deployment/nextcloud-notify-push           # restarted after the dbhost change (reads config.php)
     - cronjob/db-dump-nextcloud-mariadb          # A1: DB_HOST -> nextcloud-db, password key -> db-password
     - "pvc/nextcloud-config (config.php dbhost literal, in-pod via occ)"
-  shared: [storage, monitoring]                  # new 2-replica Longhorn volume + ~1 GB restore write burst on
+  shared: [storage, monitoring, flux, office/nextcloud]                # new 2-replica Longhorn volume + ~1 GB restore write burst on
                                                  # the NVMe that etcd shares; verification reads Prometheus alerts
 depends_on: []                                   # 2026-12-12: both former deps (nextcloud-redis, paperless-db
                                                  # exits) EXECUTED and their files are retired
-conflicts_with: [longhorn-1.13.0, longhorn-priority-class-critical, talos-linux-1.14.6, etcd-timeouts-5000-500, flux-fleet-0.65.0, flux-oci-chart-sources, helm-drift-detection, kube-prometheus-stack-94.7.1, redis-fleet-8.12.2, nextcloud-mcp-0.263.0, nextcloud-notify-push-35.0.4]
+# 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+conflicts_with:
+  - longhorn-1.13.0                  # (b) storage-layer swap; live-upgrades engines of source + new DB volume mid-restore
+  - longhorn-priority-class-critical # (a)(b) detaches all volumes, scales deployment/nextcloud + its DB, suspends nextcloud HR
+  - talos-linux-1.14.6               # (b) rolls/reboots all nodes + etcd; 2a etcd GO gate and step 8 restore proof unjudgeable
+  - etcd-timeouts-5000-500           # (b)(c) restarts etcd; pre-check 2a etcd lease-health GO gate unreadable mid-flight
+  - flux-oci-chart-sources           # (a) stage 5 moves helmrelease/office/nextcloud to chartRef; same HR/file as A0/A1
+  - nextcloud-mcp-0.263.0            # (c) 2.4 baseline + 4.5/4.6/4.8 contents gates unjudgeable during the DB cutover
+  - nextcloud-notify-push-35.0.4     # (a)(d) same helmrelease/deployment nextcloud + one-way occ upgrade on the DB replaced here
+  - flux-reconciler-impersonation    # (b) swaps the reconciler identity; git-revert rollback needs a working reconciler
   # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5, paperless-ngx-fleet-3.5.0, nocodb-2026.10.1
 security_ref: F-8a63e22f                         # detail on the finding record, never here
 finding_refs: [F-8a63e22f, F-46ece679, F-6c00d4c6]   # F-8a63e22f security row, F-46ece679 version row,

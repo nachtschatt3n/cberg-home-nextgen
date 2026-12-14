@@ -25,13 +25,14 @@ touches:
     - "ephemeral, created and deleted in-window: ConfigMap media/mnp3-plan-<batch>[-exec|-rb], Jobs media/mnp3-{audit,org,rescan}-*"
   shared: [media, monitoring]         # monitoring: section 4(e) reads Prometheus restart counters
 depends_on: []   # NFO backfill EXECUTED 71e6ac58 (stage plan retired).
-conflicts_with:                       # REWRITTEN 2026-12-12 (review): the old list named only terminal plans.
-  # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): nocodb-2026.10.1
-  - plex-1.43.6.11212                 # vetted nightly:2026-12-14, backup-restore, restarts Plex and mounts the
-                                      # same plex-media-smb PVC; a Plex restart mid-rescan breaks 4(b)/4(e), and
-                                      # two backup-restore rollbacks in one slot leave no rollback capacity.
-  - makemkv-26.12.2                   # draft, shared: media (same namespace, writes the same share).
-  - kube-prometheus-stack-94.7.1      # section 4(e) reads Prometheus; the window's instrument is shared infra.
+conflicts_with:
+  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
+  - plex-1.43.6.11212                 # (a)+(c) both write the Plex library DB on plex-config; Plex G4 counts gate moves
+  - talos-linux-1.14.6                # (b) rolls every node; remounts media shares mid-rename, breaks 4(b)/4(e)
+  - longhorn-priority-class-critical  # (b) detaches all Longhorn vols incl. plex/jellyfin config; 4(b)/4(e) unjudgeable
+  - longhorn-1.13.0                   # (b) one-way storage-engine upgrade under media-server config vols; 4(b)/4(e)
+  - flux-oci-chart-sources            # (b) rolls cilium + longhorn-manager + flux sources under in-window Jobs
+  - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes; Jobs/exec checks and 4(e) need stable API
 exclusive: false
 capability_change: false
 rollback_class: backup-restore    # NOT git-revert: a rename mutates the file. The rollback input is the
