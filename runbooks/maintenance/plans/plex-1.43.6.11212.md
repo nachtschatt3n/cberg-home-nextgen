@@ -97,10 +97,8 @@ finding_refs: [F-4b7ecd9c]            # "plex: image plexinc/pms-docker 1.43.5.1
                                       # (`finding list --grep plex` and `--grep pms-docker`). F-ba0fe5d7
                                       # (plex chart source UNRESOLVED) is a different job, not answered here.
 review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 9/9 PASS; G5 2-line quick_check gate replay-tested
-status: awaiting-go  # nightly:2026-12-14 (cron, unattended): premises 9/9 PASS, SD-11 preapproval derived, but DEFERRED by the window dispatcher rule "unattended applies only low-risk plans" (risk medium, forward-only DB migration, backup-restore rollback); go_no_go ingested to home-operation. Prior: 2026-12-12 final scheduler: vetted after round-3 review. AUTO-BACKUP-GATED; once vetted maintenance-plan.py derives SD-11 pre-approval (interruption-tolerant, backup-restore rollback, nightly). Earlier: round-2 NEEDS-FIX applied in place: G5 now requires quick_check == ok on the whole 2-line output (old tail -1 passed a corrupt DB; fail-proof in G5). Needs re-review before any window; then a nightly after 12-13 with operator GO
-window: "nightly:2026-12-14"   # 2026-12-12 final scheduler: first nightly AFTER the 2026-12-13 Step 0 (reviewer); nightly:2026-12-13 holds
-                                 # mcpo-0.0.22. 40 min fits the nightly budget; no conflicts_with plan holds this slot. SD-11 pre-approved (no per-plan GO by policy; operator may veto by moving the window);
-                                 # push between :32 and :50 past the hour and confirm the butler copy is fresh first.
+status: awaiting-go  # 2026-12-14 OPERATOR GO recorded in home-operation (approve, exec pending) for the ATTENDED window sat-attended:2026-12-19; stays awaiting-go until the window agent executes (maintenance-plan.py approved_pending_exec). Prior: nightly:2026-12-14 (cron, unattended): premises 9/9 PASS but DEFERRED by the dispatcher rule "unattended applies only low-risk plans" (risk medium, forward-only DB migration, backup-restore rollback). 2026-12-12: vetted after round-3 review; G5 requires quick_check == ok on the whole 2-line output.
+window: "sat-attended:2026-12-19"   # 2026-12-14 RE-SLOTTED on operator GO (attended, not nightly). Run plex FIRST; helm-drift-detection P1 stays the LAST HelmRelease-changing plan of that window. Earlier slot nightly:2026-12-14 (deferred: unattended = low-risk only).
 premises:
   - id: sts-image-is-current
     why: >-
