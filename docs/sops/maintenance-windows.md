@@ -1,7 +1,7 @@
 # SOP: maintenance-windows — planning + executing NON-safe updates
 
-> Version: `2026.12.12`
-> Last Updated: `2026-12-12`
+> Version: `2026.12.14`
+> Last Updated: `2026-12-14`
 
 ## 1) Description
 
@@ -39,8 +39,9 @@ Related: `docs/sops/auto-update.md`, `docs/sops/application-update.md`,
 
 - **Schedule:** `runbooks/maintenance-windows.yaml` — **3 windows (reshaped
   2026-08-26, P1.1)**: `nightly` 03:30 daily 90m unattended no-reboot (Step 0
-  safe updates now land EVERY night); `sat-attended` 09:00 90m attended
-  no-reboot; `sun-attended` 09:00 90m attended reboot-capable (renamed from
+  safe updates now land EVERY night); `sat-attended` 09:00 attended
+  no-reboot; `sun-attended` 09:00 attended reboot-capable (sizes since
+  2026-12-14: sat 180m / sun 240m, `capacity_risk` 10 each; renamed from
   `sat-early`/`sun-window` in 746eff14, migrated atomically). The 7/week
   schedule this replaces was fictional capacity — four weekday slots never had
   a driving cron, and plans scheduled into them silently never ran. Every
@@ -500,6 +501,33 @@ scheduled:
 → the window agent serializes them (ingress first, verify all ingressed apps,
 then affine) or defers affine to the next slot.
 
+### Serial (attended) windows: overlap is run ORDER, not a blocker (2026-12-14)
+
+Attended and on-demand windows run their plans strictly one after another,
+each with its own verification gates. Since 2026-12-14 (operator: attended
+scheduling "not aggressive enough, the plans will be expired before
+execution") an overlap there on a namespace or a shared surface is printed as
+a `SERIALIZE` run-order note, **not** an `INTERFERENCE` warning:
+
+```
+run order (serial windows, not warnings):
+  · SERIALIZE sat-attended:2027-01-02: nextcloud-mcp-0.263.0 ⋂ mealie-3.32.0 share ['monitoring'] — run one after the other, verify between (serial window)
+```
+
+It stays a blocking `INTERFERENCE` warning in a serial window only when the
+two plans list the **same object** in `touches.resources`, or **both** touch
+cluster-core infra (`SHARED_INFRA_FLOOR`: storage, longhorn, cni, gateway,
+etcd, dns). The unattended `nightly` keeps the strict rule. `conflicts_with`,
+`exclusive: true`, RISK-CLASS STACKING, capacity and time budgets are
+unchanged and bind every window.
+
+`conflicts_with` means **cannot share a window even when run serially** —
+both change the same object, one rolls nodes / restarts etcd / swaps the
+storage or CNI layer under the other, or one's verification is impossible
+while the other is mid-flight. "Both read Prometheus" or "both are in
+monitoring" is an ordering note, not a conflict; declaring it as one is what
+starved the attended windows in December 2026.
+
 ### A window with two irreversible plans (RISK-CLASS STACKING)
 
 ```
@@ -548,6 +576,8 @@ cycle is a process failure — dispatch the planner manually.
 
 `warnings` must contain no `OVER-CAPACITY` / `REBOOT-IN-NONREBOOT` /
 unresolved `INTERFERENCE` for any window with a date in the future.
+`serialize_notes` (serial windows) are run-order information and do not fail
+this test.
 
 ### Test 4b: the NOW trigger is wired end to end (read-only)
 
@@ -961,6 +991,7 @@ ls runbooks/maintenance/plans/*.md 2>/dev/null | grep -v README | wc -l  # activ
 
 | Version | Date | Change |
 |---|---|---|
+| 2026.12.14 | 2026-12-14 | **Attended windows loosened (operator).** sat-attended 90→180m, sun-attended 200→240m, `capacity_risk` 6→10 on both. In serial windows (attended + on-demand) a namespace/shared-surface overlap is a `SERIALIZE` run-order note (`serialize_notes` in `maintenance-plan.py --json`), not an `INTERFERENCE` warning, unless both plans name the same object in `touches.resources` or both touch `SHARED_INFRA_FLOOR` infra; nightly keeps the strict rule. `conflicts_with` narrowed in meaning to "cannot share a window even serially". Reason: 11 vetted plans sat one per weekend into late January, past their review life. Test `runbooks/tests/test-maintenance-plan-serial-interference.py`. |
 | 2026.12.12 | 2026-12-12 | **Retry re-fires a run that died with its row open.** On 12-09/10/11 the nightly `claude -p` run was killed ~10 min after its last turn (background-task ceiling, fixed in `240aa681b`), leaving its Step 0 row at outcome=running; the 05:45 retry treated ANY row as picked up and no-op'd three mornings, nothing paged. `maintenance-window retry` now treats an open `running` row older than 75 min as a candidate and re-fires only on POSITIVE proof of death: the headless dispatcher pane shows `HEADLESS_EXITED` for today's newest `mw-<slot>` run. It then finalizes that row `aborted` in the pod (WRITER DSN, one UPDATE by id that only matches a still-open row) BEFORE re-firing headless-only, with a banner telling the agent not to finalize it again. A run still in flight is a no-op; unprovable liveness is exit 15 with nothing touched, so the failureAlert pages. Test `runbooks/tests/test-mw-retry-stale-row.py`. |
 | 2026.12.08 | 2026-12-08 | **A recorded waiver pushes liveness too.** `window-run-record.py --outcome waived` now best-effort pushes the Pushgateway job `maintenance-window-liveness` after the ledger write, gated by the pure `should_push_liveness()` (finalize OR waived; plain inserts and `running` opens still do not push). Before, a waiver left Prometheus on the old snapshot and `MaintenanceWindowMissed*` kept firing until an unrelated finalize or sweep pushed. Test `runbooks/tests/test-window-run-waiver-pushes-liveness.py` (fails against the previous code). |
 | 2026.11.28 | 2026-11-28 | **Liveness metrics refreshed by every finalized window.** `window-run-record.py --finalize` now best-effort pushes the Pushgateway job `maintenance-window-liveness` (reusing `sweep-run.push_liveness_metrics`, loaded by path) after the ledger write succeeds, so `MaintenanceWindowMissed*` no longer reads a snapshot up to 48h old (previously only `sweep-run.py --reconcile-only` pushed). Never raises, exit code unchanged, one stderr line; on failure the old snapshot ages and `MaintenanceWindowLivenessStale` still pages at 50h. Test `runbooks/tests/test-window-run-liveness-push.py`. |

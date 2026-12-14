@@ -43,10 +43,25 @@ def check(name, cond, extra=""):
         FAILS.append(name)
 
 
+# The fixtures are REAL plans, but read from a PINNED commit, not the working
+# tree. Copying the live files made this test break whenever the plan pipeline
+# did its job: the 2026-12-14 review retired paperless-ngx-fleet-3.5.0 and
+# coredns-1.50.5 (status executed), the refiner rightly skipped them, and
+# `reports[0]` raised IndexError -- blocking every commit in the repo.
+# c1fbc191d is the last commit where all three fixtures were still open.
+FIXTURE_REV = "c1fbc191dc56d76627eb878953f7a0a34eba2601"
+
+
 def mkdir_with(*names):
     d = Path(tempfile.mkdtemp(prefix="refine-test-"))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     for n in names:
-        shutil.copy(PLANS / f"{n}.md", d / f"{n}.md")
+        rel = f"runbooks/maintenance/plans/{n}.md"
+        out = subprocess.run(["git", "-C", str(REPO), "show", f"{FIXTURE_REV}:{rel}"],
+                             capture_output=True, text=True, env=env)
+        if out.returncode != 0:
+            raise SystemExit(f"fixture {rel}@{FIXTURE_REV[:9]} unreadable: {out.stderr.strip()}")
+        (d / f"{n}.md").write_text(out.stdout)
     return d
 
 

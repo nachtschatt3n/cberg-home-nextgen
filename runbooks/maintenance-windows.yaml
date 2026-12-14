@@ -34,7 +34,7 @@
 # scheduled plans' window: fields, the OpenClaw crons' payloads, and the live
 # GO/issue records — a rename without that migration orphans a live GO.
 # Edit freely (git-tracked); bump `version`.
-version: "2026.09.15"
+version: "2026.12.14"
 timezone: Europe/Berlin
 
 # SCHEDULABLE BUDGET = duration_min - 20.
@@ -42,8 +42,8 @@ timezone: Europe/Berlin
 # safe-update batch that runs FIRST in every window, then places plans against
 # `duration_min - 20` (window-scheduler.py:92 and :270). So the usable figures are:
 #   nightly      90 -> 70
-#   sat-attended 90 -> 70
-#   sun-attended 200 -> 180
+#   sat-attended 180 -> 160   (was 90 -> 70 until 2026-12-14)
+#   sun-attended 240 -> 220   (was 200 -> 180 until 2026-12-14)
 # Stated here because the reserve lives only in the scheduler: FOUR separate
 # artifacts have now done slot arithmetic against the raw `duration_min` and
 # concluded a plan fits when the scheduler would refuse it (2026-09-20).
@@ -107,14 +107,19 @@ windows:
   - id: sat-attended
     day: saturday
     start: "09:00"
-    duration_min: 90
-    capacity_risk: 6
+    duration_min: 180         # RAISED 2026-12-14 from 90 (operator: attended
+                              # scheduling was not aggressive enough; vetted plans
+                              # sat one per weekend until late January and would
+                              # outlive their review). 09:00-12:00.
+    capacity_risk: 10         # RAISED 2026-12-14 from 6: ~5 medium plans, run
+                              # strictly serially with per-plan gates.
     allow_reboot: false
     mode: attended
   - id: sun-attended
     day: sunday
     start: "09:00"
-    duration_min: 200         # RAISED 2026-09-12 from 150. The 150 was sized on an
+    duration_min: 240         # RAISED 2026-12-14 from 200 (operator, same reason as
+                              # sat-attended: 09:00-13:00). Earlier: RAISED 2026-09-12 from 150. The 150 was sized on an
                               # ESTIMATE of 115 min for the roll, leaving a 35-min
                               # margin. The talos-1.14.0 plan, once actually written,
                               # estimates 140 min IN-WINDOW -- so the margin the 150
@@ -149,7 +154,7 @@ windows:
                               # Longhorn rebuild gate between node 03 and
                               # node 01, which is the step most likely to run
                               # long on 94 volumes.
-    capacity_risk: 6          # unchanged: risk-load 4 (both plans rated medium)
+    capacity_risk: 10         # RAISED 2026-12-14 from 6 (operator): ~5 medium plans, serial.
     allow_reboot: true        # rolling node reboots (Talos) go here, operator-present
     mode: attended
 

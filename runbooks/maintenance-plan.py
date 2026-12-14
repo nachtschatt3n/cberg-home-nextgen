@@ -394,6 +394,7 @@ def reconcile(cfg, today, decisions=_FETCH_DECISIONS):
             scheduled.setdefault(slot, []).append(p)
 
     warnings = []
+    serialize_notes = []   # serial-window overlaps: run-order info, not warnings
     for p in retired:
         warnings.append(
             f"RETIRED PLAN STILL WINDOWED: {p.get('plan_id')} "
@@ -450,13 +451,26 @@ def reconcile(cfg, today, decisions=_FETCH_DECISIONS):
         if any(p.get("needs_reboot") for p in ps) and not w.get("allow_reboot"):
             warnings.append(f"REBOOT-IN-NONREBOOT {slot}: a needs_reboot plan is in a window with allow_reboot:false")
         # shallow interference flag (the window agent does the deep check)
-        for i in range(len(ps)):
-            for j in range(i + 1, len(ps)):
-                a, b = ps[i], ps[j]
-                sa = set((a.get("touches") or {}).get("namespaces", [])) & set((b.get("touches") or {}).get("namespaces", []))
-                sh = set((a.get("touches") or {}).get("shared", [])) & set((b.get("touches") or {}).get("shared", []))
-                if sa or sh:
-                    warnings.append(f"INTERFERENCE {slot}: {a.get('plan_id')} ⋂ {b.get('plan_id')} share {sorted(sa|sh)}")
+        #
+        # SERIAL windows (attended + on-demand) loosened 2026-12-14 (operator:
+        # "not aggressive enough, the plans expire before execution"). The
+        # window agent runs plans in an attended window ONE AT A TIME with
+        # per-plan verification gates, so an overlap on a namespace or on a
+        # shared surface such as `monitoring` (which most plans declare only
+        # because their gates READ Prometheus) is an ORDERING matter, not a
+        # reason to split the plans across weekends. Treating it as a blocker
+        # left 11 vetted plans one per weekend into late January, past their
+        # review life. In a serial window an overlap is therefore reported as a
+        # SERIALIZE note (run order), and stays a blocking INTERFERENCE warning
+        # only when the two plans touch the SAME object (`touches.resources`)
+        # or both touch cluster-core infra (SHARED_INFRA_FLOOR: storage,
+        # longhorn, cni, gateway, etcd, dns), where a second change on top of
+        # the first muddies attribution cluster-wide. Unattended windows keep
+        # the strict rule. conflicts_with / exclusive / RISK-CLASS STACKING /
+        # capacity are unchanged and still bind every window.
+        _iw, _sn = slot_interference(slot, ps, w)
+        warnings.extend(_iw)
+        serialize_notes.extend(_sn)
 
         # RISK-CLASS STACKING. The check above keys on shared namespaces/infra,
         # which cannot see the most dangerous collision there is: two
@@ -594,6 +608,7 @@ def reconcile(cfg, today, decisions=_FETCH_DECISIONS):
         "retired_windowed": [{"plan_id": p.get("plan_id"), "status": p.get("status"),
                               "window": p.get("window")} for p in retired],
         "warnings": warnings,
+        "serialize_notes": serialize_notes,
         # plan-refine.py flagged these (`needs_replan:`): they are NOT
         # pre-approved and wait for a planner (sweep rule 2b / window Step 0b).
         "needs_replan": [{"plan_id": p.get("plan_id"), "status": p.get("status"),
@@ -745,6 +760,10 @@ def human(r, cfg):
         L.append("\nscheduled:")
         for slot, ids in r["scheduled"].items():
             L.append(f"  {slot}: {ids}")
+    if r.get("serialize_notes"):
+        L.append("\nrun order (serial windows, not warnings):")
+        for n in r["serialize_notes"]:
+            L.append(f"  · {n}")
     if r["warnings"]:
         L.append("\n⚠️  WARNINGS:")
         for w in r["warnings"]:
@@ -1636,6 +1655,58 @@ def load_autonomy_policy(path=AUTONOMY_POLICY_PATH):
         return d
     except Exception:
         return None
+
+
+def _strset(v) -> set[str]:
+    """A touches.* list as a set of strings (tolerates None, a bare string,
+    and dict items a hand-written plan may carry)."""
+    if v is None:
+        return set()
+    if isinstance(v, str):
+        return {v}
+    return {str(x) for x in v}
+
+
+def slot_interference(slot: str, ps: list, w: dict) -> tuple[list[str], list[str]]:
+    """Pairwise overlap check for the plans sharing one slot.
+
+    Returns (warnings, serialize_notes). Strict in unattended windows: any
+    shared namespace or `touches.shared` entry is an INTERFERENCE warning.
+    In SERIAL windows (attended, on-demand, or `serial: true`) the overlap is
+    a SERIALIZE run-order note unless both plans name the same object in
+    `touches.resources` or both touch SHARED_INFRA_FLOOR infra (loosened
+    2026-12-14 on operator instruction; see docs/sops/maintenance-windows.md).
+    """
+    warnings: list[str] = []
+    serialize_notes: list[str] = []
+    serial = (str(w.get("mode")) == "attended" or bool(w.get("_on_demand"))
+              or bool(w.get("serial")))
+    for i in range(len(ps)):
+        for j in range(i + 1, len(ps)):
+            a, b = ps[i], ps[j]
+            ta, tb = (a.get("touches") or {}), (b.get("touches") or {})
+            sa = _strset(ta.get("namespaces")) & _strset(tb.get("namespaces"))
+            sh = _strset(ta.get("shared")) & _strset(tb.get("shared"))
+            if not (sa or sh):
+                continue
+            if serial:
+                same_obj = _strset(ta.get("resources")) & _strset(tb.get("resources"))
+                core = (shared_tokens(ta.get("shared")) & shared_tokens(tb.get("shared"))
+                        & set(SHARED_INFRA_FLOOR))
+                if not (same_obj or core):
+                    serialize_notes.append(
+                        f"SERIALIZE {slot}: {a.get('plan_id')} ⋂ {b.get('plan_id')} "
+                        f"share {sorted(sa|sh)} — run one after the other, "
+                        f"verify between (serial window)")
+                    continue
+                why = (f"same object {sorted(same_obj)}" if same_obj
+                       else f"cluster-core {sorted(core)}")
+                warnings.append(f"INTERFERENCE {slot}: {a.get('plan_id')} ⋂ "
+                                f"{b.get('plan_id')} share {sorted(sa|sh)} — {why}")
+            else:
+                warnings.append(f"INTERFERENCE {slot}: {a.get('plan_id')} ⋂ {b.get('plan_id')} share {sorted(sa|sh)}")
+
+    return warnings, serialize_notes
 
 
 # The shared-infrastructure FLOOR: keys that are never unattended, whatever the

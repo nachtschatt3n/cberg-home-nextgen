@@ -132,12 +132,19 @@ pass the review, not to finish the file:
 3. **Dry-test every `sed`/`yq`/`python -c` on a scratch copy of the target
    file on macOS** (BSD sed: `\s` is not a BRE class; use `[[:space:]]*` or
    `yq`), and paste the resulting diff line into the plan.
-4. **`conflicts_with` must carry everything your prose says to serialize
-   with**, and any same-night `kube-prometheus-stack` bump when your
-   verification reads Prometheus (the window's instrument is shared infra).
-   Name shared surfaces in `touches.shared` (`igpu-i915`, `monitoring`, the
-   public edge, Authentik, the CIFS share). Read every other open plan's
-   frontmatter before you decide the field is empty.
+4. **`conflicts_with` means "cannot share a window even when run one after
+   the other"** (narrowed 2026-12-14, operator: over-declared conflicts
+   starved the attended windows). Attended windows are strictly serial with
+   per-plan gates, so list a plan ONLY when: both change the same object; one
+   rolls nodes, restarts etcd, or swaps the storage/CNI/gateway layer under
+   the other; or your verification cannot be judged while the other is
+   mid-flight or just after it (say which gate and why). "Both read
+   Prometheus", "both in monitoring", "both behind Authentik" are NOT
+   conflicts: name those surfaces in `touches.shared` (`igpu-i915`,
+   `monitoring`, the public edge, Authentik, the CIFS share) and the
+   scheduler prints a run-order note; the strict unattended nightly still
+   refuses to pair them. Every entry carries a one-line `# why` comment. Read
+   every other open plan's frontmatter before you decide.
 5. **`finding_refs` must name the sweep finding for this component/target**
    — query `runbooks/policy-cli.py finding list --grep <c>` (with
    `SWEEP_PG_DSN` up) before writing; the plan-or-page pass joins on it, and

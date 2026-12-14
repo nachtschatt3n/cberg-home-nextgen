@@ -383,6 +383,13 @@ For the candidate set, check every pair and the set as a whole:
    `capacity_risk` and est_duration sum ≤ `duration_min`. Overflow → move the
    lowest-priority plans to the next suitable window.
 6. **conflicts_with** — never co-schedule a declared conflicting pair.
+7. **Serial windows (attended / now), since 2026-12-14:** a namespace or
+   shared-surface overlap that `maintenance-plan.py` reports as a
+   `SERIALIZE` note (not a warning) is a RUN-ORDER item: sequence the pair,
+   run the full verification of the first before starting the second, and
+   do NOT defer either just for the overlap. Only an `INTERFERENCE` warning
+   (same object, or both on cluster-core infra), `conflicts_with`,
+   `exclusive`, RISK-CLASS STACKING or capacity justify a deferral.
 
 Produce an **ordered execution sequence** (shared-infra first, then by
 dependency, riskiest-with-most-headroom early), an explicit **deferred list**

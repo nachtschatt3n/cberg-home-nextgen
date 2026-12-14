@@ -89,12 +89,16 @@ the reason it was dispatched. Everything else you establish yourself.
    and how it restores it.
 9. **Check interference against the WHOLE plan set**, not the plan's own
    list: read every other open plan's `touches`, `conflicts_with`,
-   `depends_on` and `window`; a plan whose verification reads Prometheus must
-   name any same-night `kube-prometheus-stack` bump (the window's instrument
-   counts as shared infra); GPU/i915, CIFS shares, the public edge, Authentik
-   and node reboots are shared surfaces. Asymmetric declarations are
-   honoured symmetrically by the scheduler since 2026-09-15, but the plan
-   should still name what it knows.
+   `depends_on` and `window`; GPU/i915, CIFS shares, the public edge,
+   Authentik, `monitoring` and node reboots are shared surfaces and belong in
+   `touches.shared`. `conflicts_with` (narrowed 2026-12-14) is ONLY for pairs
+   that cannot share a window even run serially: same object changed; node
+   roll / etcd restart / storage-CNI-gateway swap under the other; or a gate
+   that cannot be judged while the other is in flight. A missing real
+   conflict is a defect, and so is an ORDERING-only entry ("both read
+   Prometheus") — over-declaration starves the attended windows; ask for it
+   to be moved to `touches.shared`. Asymmetric declarations are honoured
+   symmetrically by the scheduler since 2026-09-15.
 10. **Check bookkeeping that the pipeline keys on**: `finding_refs` must name
     the open sweep finding for this component/target if one exists
     (`.venv/bin/python3 runbooks/policy-cli.py finding list --grep <c>`
