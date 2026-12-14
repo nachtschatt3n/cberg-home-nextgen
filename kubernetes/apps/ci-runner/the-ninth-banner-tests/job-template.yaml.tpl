@@ -191,13 +191,14 @@ spec:
           resources:
             # THERMAL cap: 6 CPU/shard drove all three NUC14s to 100-102 C
             # (2026-10-03; 102 C caused a thermal reboot 2026-08-08, see
-            # docs/sops/immich.md). 4 CPU is at/below the Immich server cap.
+            # docs/sops/immich.md). 3 CPU since 2026-12-14 (was 4): keep home
+            # automation and voice responsive.
             # __GPU_RES__ is empty, or `, gpu.intel.com/i915: "1"` (GPU=1): one
             # of the 5 shared slots per node the Intel GPU device plugin offers
             # (docs/sops/ci-runner.md "GPU mode").
             # cpu lane (sims/unit, no browser): 1 CPU / 1Gi request, 1.5 CPU /
             # 3Gi limit, 2/8Gi disk (measured: sims ~1 core, <= 0.61Gi; unit
-            # <= 1.2Gi). Browser lane: 2/4 CPU, 6/10Gi, 8/16Gi disk.
+            # <= 1.2Gi). Browser lane: 2/3 CPU, 6/10Gi, 8/16Gi disk.
             requests: { cpu: "__CPU_REQ__", memory: __MEM_REQ__, ephemeral-storage: __EPH_REQ____GPU_RES__ }
             limits: { cpu: "__CPU_LIM__", memory: __MEM_LIM__, ephemeral-storage: __EPH_LIM____GPU_RES__ }
           volumeMounts:

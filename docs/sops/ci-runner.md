@@ -11,7 +11,7 @@
 
 The Mac mini also hosts the shared Ollama runtime and many agent sessions. Parallel Playwright runs drove its load to 110–170. This runner moves the game's test suites onto the three Talos nodes, which have plenty of idle CPU, while a namespace quota keeps production headroom.
 
-**Status: best-effort.** GitHub Actions CI stays the release gate. The runner is capped for node temperature: 4 CPU per shard, the namespace quota and the 35/55 W RAPL caps. All three nodes take CI pods (the nuc14-02 exclusion of 2026-10-06 was lifted on 2026-10-12 after its cooler was cleaned). The live thermal gate of 2026-10-04 (§2b) was removed on 2026-10-06.
+**Status: best-effort.** GitHub Actions CI stays the release gate. The runner is capped for node temperature and to keep home automation and voice responsive: 3 CPU per CI container (since 2026-12-14), the namespace quota (`limits.cpu` 26) and the 35/55 W RAPL caps. All three nodes take CI pods (the nuc14-02 exclusion of 2026-10-06 was lifted on 2026-10-12 after its cooler was cleaned). The live thermal gate of 2026-10-04 (§2b) was removed on 2026-10-06.
 
 - Scope: namespace `ci-runner`, Flux Kustomizations `flux-system/the-ninth-banner-tests` and `flux-system/the-ninth-banner-runners` (ARC scale set, §2c; controller `flux-system/gha-runner-scale-set-controller` in `arc-system`), trigger `scripts/ninth-banner-test.sh`, private repo `nachtschatt3n/the-ninth-banner`.
 - Prerequisites: run from this repo on the Mac as `mu`, with the `mise` tool chain (kubeconfig) and `gh` authenticated as the repo owner (used only to resolve a ref to a full SHA).
@@ -217,7 +217,7 @@ Three ARC scale sets replace every GitHub-hosted job. **No fork PRs (owner, 2026
 
 | Scale set | Namespace | Jobs | Capacity (repo values, `kubernetes/apps/ci-runner/*runners*`, `kubernetes/apps/arc-build/`) |
 |---|---|---|---|
-| `ninth-banner-k8s` | `ci-runner` | check, nightly sweeps, nightly report, release gate dry run | min 1 / max 8 (owner's decision 2026-11-14; 4 from 2026-11-08, 6 before) |
+| `ninth-banner-k8s` | `ci-runner` | check, nightly sweeps, nightly report, release gate dry run | min 1 / max 5 (since 2026-12-14; 8 from 2026-11-14, 4 from 2026-11-08, 6 before) |
 | `ninth-banner-browser-k8s` | `ci-runner` | art, responsive, nightly E2E | min 0 / max 1, Intel iGPU |
 | `ninth-banner-build-k8s` | `arc-build` | image, release | min 1 / max 2 (3 until 2026-11-08), privileged Docker-in-Docker |
 
@@ -461,7 +461,8 @@ runbooks/policy-cli.py risk add AR-<next> \
 - **Admission check (per-node fit + quota, 2026-10-26)**: `git revert 2d728da4` and push restores the 2026-10-20 cluster-wide free-CPU sum. The script runs on the Mac, so there is no Flux step; the next invocation uses the reverted code. Revert while no trigger is queued: a waiter started before the revert holds a `<cpu_m>,<mem_bytes>` request token that the old `decide` cannot parse, so it exits 3 (`admission: cannot compute free CPU`) and needs a rerun. Bring the file in atomically (§7, in-place edit row). Headroom alone needs no revert: set `TNB_HEADROOM_CPU` / `TNB_HEADROOM_MEM` (per node) in the trigger's environment.
 - **Thermal gate**: removed 2026-10-06 and not a live rollback target. The gate-era rollback bullets (per-node brake, cpu lane / quota 24, gate thresholds via `GATE_*`, `scripts/ninth-banner-admit.py --release-all`) were dropped 2026-10-26 because the script, controller and alert they acted on no longer exist. Re-adding the gate means reverting the two removal commits (`090f551d`, then `453265d8`; see §2b) as a planned change, not as an incident rollback.
 
-- **`ninth-banner-k8s` max 8 (2026-11-14)**: `git revert` the commit `feat(ci-runner): ninth-banner-k8s maxRunners 4 -> 8` and push. It restores `maxRunners: 4` and the 31-pod quota in one step; running jobs finish, the listener just stops scaling past 4. When to do it: §7 etcd row.
+- **CI CPU caps (2026-12-14)**: `git revert` the commits `feat(ci-runner): cap CI CPU to keep home automation and voice responsive` and `fix(ci-runner): LimitRange max.cpu 3 -> 4 ...` and push: restores max 8, the 6/4 CPU limits and `limits.cpu` 154. Running pods are not touched.
+- **`ninth-banner-k8s` max 8 (2026-11-14, superseded by the 2026-12-14 caps; revert those first)**: `git revert` the commit `feat(ci-runner): ninth-banner-k8s maxRunners 4 -> 8` and push. It restores `maxRunners: 4` and the 31-pod quota in one step; running jobs finish, the listener just stops scaling past 4. When to do it: §7 etcd row.
 - **NAS workspace (2026-11-25)**: `git revert` `43137f9b4`, `6eefddd2f` and `8f482f2d7` (claim, quota, mounts), then `23caeb34a` (class), and push. Flux prunes the claim; the PV stays `Released` (Retain) and the share data is untouched. Delete that PV only after the `docs/sops/storage-safety.md` Hard Rule 1 pre-flight. The trigger and template revert with the same commits (atomic replace of the trigger, §7). To keep the claim but stop mounting it for one run: `NAS=0`.
 - Stop runs: `kubectl delete jobs -n ci-runner --all`.
 - Remove the runner: `git revert` the commit that added `kubernetes/apps/ci-runner/` and push. The NAS workspace PV (Retain) is then left `Released`; see the NAS bullet above. The namespace is annotated `prune: disabled`, so delete it by hand afterwards: `kubectl delete ns ci-runner`.
