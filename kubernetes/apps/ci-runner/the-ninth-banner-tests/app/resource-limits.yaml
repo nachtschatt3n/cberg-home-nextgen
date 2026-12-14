@@ -25,7 +25,7 @@
 # 2026-12-14 (keep home automation and voice responsive): limits.cpu 154 -> 26,
 # about half of the 51 allocatable CPU, is now the hard ceiling on ALL CI CPU in
 # this namespace (CPU limits bound real usage; requests only weight it). With
-# every container capped at 3 CPU (LimitRange max below) and ninth-banner-k8s
+# every container at <= 3 CPU (ARC pools, trigger script; LimitRange max 4 below) and ninth-banner-k8s
 # max 5 (5 x 3.5 + browser runner 3 = 20.5), shards get the rest; a pod over
 # the quota is not created until room frees (Job / ARC controllers retry).
 # Running pods are never touched by a quota change.
@@ -78,7 +78,9 @@ spec:
         memory: 256Mi
         ephemeral-storage: 256Mi
       max:
-        # 3 (2026-12-14, was 6): no CI container bursts past 3 CPU (runners,
-        # browser runner, shards; scripts/ninth-banner-test.sh allows <= 3)
-        cpu: "3"
+        # 4 (2026-12-14, was 6): the ARC pools and scripts/ninth-banner-test.sh
+        # use 3; 4 still admits shard Jobs rendered by an older copy of the
+        # trigger (3 made the API refuse their pods). The total is capped by
+        # limits.cpu above.
+        cpu: "4"
         memory: 10Gi
