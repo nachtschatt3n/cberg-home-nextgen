@@ -115,6 +115,18 @@ spec:
                   labelSelector:
                     matchLabels:
                       app.kubernetes.io/name: the-ninth-banner-runner
+              # 2026-12-14: keep home automation and voice responsive: prefer
+              # nodes WITHOUT the Home Assistant / OpenClaw pods. Soft (never
+              # leaves a pod Pending); production may sit on any node.
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  namespaceSelector:
+                    matchExpressions:
+                      - { key: kubernetes.io/metadata.name, operator: In, values: [home-automation, ai] }
+                  labelSelector:
+                    matchExpressions:
+                      - { key: app.kubernetes.io/name, operator: In, values: [home-assistant, openclaw] }
         initContainers:
           # The runner agent comes from the official image; the job runs in
           # the game's pinned Playwright image (Node 24, npm, git, browsers in
@@ -151,7 +163,9 @@ spec:
             securityContext: *csc
             resources:
               requests: { cpu: "2", memory: 6Gi, ephemeral-storage: 8Gi, gpu.intel.com/i915: "1" }
-              limits: { cpu: "4", memory: 10Gi, ephemeral-storage: 16Gi, gpu.intel.com/i915: "1" }
+              # 2026-12-14 cpu limit 4 -> 3: keep home automation and voice
+              # responsive (ci-runner LimitRange max.cpu 3, quota limits.cpu 26)
+              limits: { cpu: "3", memory: 10Gi, ephemeral-storage: 16Gi, gpu.intel.com/i915: "1" }
             volumeMounts:
               - { name: runner, mountPath: /runner }
               - { name: home, mountPath: /home/pwuser }

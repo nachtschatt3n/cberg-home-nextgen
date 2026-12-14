@@ -56,7 +56,11 @@ spec:
     # stays Pending (ci-low never preempts). Watch + way back:
     # docs/sops/ci-runner.md 7) etcd leader-change row. Rollback: git revert
     # this commit.
-    maxRunners: 8
+    # 2026-12-14: 8 -> 5 (keep home automation and voice responsive). 5 x
+    # 3.5 CPU limit (runner 3 + postgres 0.5) = 17.5, + browser runner 3 =
+    # 20.5 of the namespace's limits.cpu 26 (about half of 51 allocatable);
+    # a release's ~5 jobs still start at once. Rollback: git revert.
+    maxRunners: 5
     controllerServiceAccount:
       namespace: arc-system
       name: arc-controller
@@ -139,6 +143,18 @@ spec:
                   labelSelector:
                     matchLabels:
                       app.kubernetes.io/name: the-ninth-banner-runner
+              # 2026-12-14: keep home automation and voice responsive: prefer
+              # nodes WITHOUT the Home Assistant / OpenClaw pods. Soft (never
+              # leaves a pod Pending); production may sit on any node.
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  namespaceSelector:
+                    matchExpressions:
+                      - { key: kubernetes.io/metadata.name, operator: In, values: [home-automation, ai] }
+                  labelSelector:
+                    matchExpressions:
+                      - { key: app.kubernetes.io/name, operator: In, values: [home-assistant, openclaw] }
         initContainers:
           # The runner agent comes from the official image; the job runs in
           # the game's pinned Playwright image (Node 24, npm, git, browsers in
@@ -193,8 +209,12 @@ spec:
               # contention; the 6 CPU limit (what a job can burst to) is
               # unchanged, so free CPU still goes to the build. Frees 0.5 CPU
               # per runner pod (4 CPU at 8 runners) for test shards.
+              # 2026-12-14 cpu limit 6 -> 3: up to 8 runners bursting to 6 CPU
+              # each saturated the node running home automation and voice
+              # (92% CPU, voice warm-up 4x slower). 3 = 2x the busy median
+              # (~1.5); the unit step runs longer, nothing else changes.
               requests: { cpu: 1000m, memory: 6Gi, ephemeral-storage: 2Gi }
-              limits: { cpu: "6", memory: 10Gi, ephemeral-storage: 16Gi }
+              limits: { cpu: "3", memory: 10Gi, ephemeral-storage: 16Gi }
             volumeMounts:
               - { name: runner, mountPath: /runner }
               - { name: home, mountPath: /home/pwuser }

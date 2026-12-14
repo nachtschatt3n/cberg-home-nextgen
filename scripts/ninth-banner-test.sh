@@ -21,8 +21,8 @@
 # GPU=1|0 (Chromium on the node's Intel iGPU via the device plugin; default 1
 # for e2e/nightly/responsive, 0 for unit/sims), SPECS
 # (space-separated spec files), PROJECT (e.g. chromium), CPU_REQ/CPU_LIM
-# (per-shard CPU, default 2/4 browser lane, 1/1.5 cpu lane = sims/unit
-# without GPU; never above 4, thermal cap), TNB_POD_DEADLINE (one shard's own
+# (per-shard CPU, default 2/3 browser lane, 1/1.5 cpu lane = sims/unit
+# without GPU; never above 3, ci-runner LimitRange max.cpu), TNB_POD_DEADLINE (one shard's own
 # time limit in seconds; default sims 12600, else 5400), DRY_RUN=1 (render the
 # Job for every parallelism the admission may pick and print its deadlines;
 # nothing is created).
@@ -172,11 +172,13 @@ if [ "$lane" = cpu ]; then
     # unit ephemeral-storage 2Gi/8Gi -> 8Gi/16Gi (owner 2026-12-11), as e2e
     if [ "$suite" = unit ]; then mem_lim=4Gi; cpu_lim="${CPU_LIM:-2}"; eph_req=8Gi; eph_lim=16Gi; fi
 else
-    cpu_req="${CPU_REQ:-2}"; cpu_lim="${CPU_LIM:-4}"; mem_req=6Gi; mem_lim=10Gi; eph_req=8Gi; eph_lim=16Gi
+    # browser-lane limit 4 -> 3 CPU (2026-12-14): keep home automation and voice
+    # responsive while CI runs (SOP §2 Resources, ci-runner LimitRange max 3)
+    cpu_req="${CPU_REQ:-2}"; cpu_lim="${CPU_LIM:-3}"; mem_req=6Gi; mem_lim=10Gi; eph_req=8Gi; eph_lim=16Gi
 fi
-[[ "$cpu_lim" =~ ^([1-4]|[1-3]\.5)$ ]] || { echo "CPU_LIM must be 1..4 (halves allowed; thermal cap)"; exit 2; }
+[[ "$cpu_lim" =~ ^([1-3]|[12]\.5)$ ]] || { echo "CPU_LIM must be 1..3 (halves allowed; ci-runner LimitRange max.cpu 3)"; exit 2; }
 # These values are pasted into sed and YAML: allow-list them.
-[[ "$cpu_req" =~ ^[1-4]$ ]] || { echo "CPU_REQ must be 1..4"; exit 2; }
+[[ "$cpu_req" =~ ^[1-3]$ ]] || { echo "CPU_REQ must be 1..3"; exit 2; }
 [[ "$gpu" =~ ^[01]$ ]] || { echo "GPU must be 0 or 1"; exit 2; }
 [[ "$workers" =~ ^[1-8]$ ]] || { echo "WORKERS must be 1..8"; exit 2; }
 # NAS workspace (SOP §2f): clipgate and the browser suites mount it by default,

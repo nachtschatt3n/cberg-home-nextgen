@@ -22,6 +22,13 @@
 # 2026-12-02: runner container memory 2Gi/6Gi -> 6Gi/10Gi (OOMKills in the
 # unit step): +8 x 4Gi requests.memory and limits.memory. Sum of hard memory
 # quotas ~1.29x allocatable, below the KubeMemoryQuotaOvercommit 1.5x.
+# 2026-12-14 (keep home automation and voice responsive): limits.cpu 154 -> 26,
+# about half of the 51 allocatable CPU, is now the hard ceiling on ALL CI CPU in
+# this namespace (CPU limits bound real usage; requests only weight it). With
+# every container capped at 3 CPU (LimitRange max below) and ninth-banner-k8s
+# max 5 (5 x 3.5 + browser runner 3 = 20.5), shards get the rest; a pod over
+# the quota is not created until room frees (Job / ARC controllers retry).
+# Running pods are never touched by a quota change.
 # Rollback: docs/sops/ci-runner.md §11 Rollback Plan.
 apiVersion: v1
 kind: ResourceQuota
@@ -34,7 +41,7 @@ spec:
     requests.cpu: "62"
     requests.memory: 206080Mi # 165Gi + 2 x 2176Mi + 8 x 4Gi (2026-12-02)
     requests.ephemeral-storage: 225792Mi # 216Gi + 2 x 2304Mi
-    limits.cpu: "154"
+    limits.cpu: "26" # was 154 (2026-12-14, see header)
     limits.memory: 338Gi # 306Gi + 8 x 4Gi (2026-12-02)
     limits.ephemeral-storage: 552Gi
     services: "0"
@@ -71,6 +78,7 @@ spec:
         memory: 256Mi
         ephemeral-storage: 256Mi
       max:
-        # 6: ARC runner limit (owner 2026-10-06); test shards stay at 4 via the template
-        cpu: "6"
+        # 3 (2026-12-14, was 6): no CI container bursts past 3 CPU (runners,
+        # browser runner, shards; scripts/ninth-banner-test.sh allows <= 3)
+        cpu: "3"
         memory: 10Gi

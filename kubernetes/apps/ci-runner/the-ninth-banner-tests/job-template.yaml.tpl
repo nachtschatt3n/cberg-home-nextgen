@@ -91,6 +91,21 @@ spec:
           labelSelector:
             matchLabels:
               ci.cberg.home/spread: tnb-ci
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            # 2026-12-14: keep home automation and voice responsive: prefer
+            # nodes WITHOUT the Home Assistant / OpenClaw pods. Soft (never
+            # leaves a shard Pending).
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                namespaceSelector:
+                  matchExpressions:
+                    - { key: kubernetes.io/metadata.name, operator: In, values: [home-automation, ai] }
+                labelSelector:
+                  matchExpressions:
+                    - { key: app.kubernetes.io/name, operator: In, values: [home-assistant, openclaw] }
       initContainers:
         - name: clone
           # Pinned by multi-arch INDEX digest; tag kept for readability. Bump
