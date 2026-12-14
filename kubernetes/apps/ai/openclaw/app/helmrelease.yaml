@@ -2703,6 +2703,20 @@ spec:
                       if (!cfg.agents.defaults.modelPolicy.allow.includes(m)) cfg.agents.defaults.modelPolicy.allow.push(m);
                     });
                   }
+                  // memory-wiki: do NOT bridge the nightly dreaming phase reports
+                  // (operator-approved 2026-12-14). wiki_search re-syncs every bridged
+                  // artifact before searching, under a hard-coded 30 s deadline. By
+                  // 2026-12-14 the bridge held 3,283 artifacts, 3,209 of them dreaming
+                  // light/rem/deep reports (+~27/night). That sync alone took ~23 s,
+                  // search ~12 s, so every voice-andrea wiki_search timed out. Daily notes
+                  // and MEMORY.md (where dreaming promotes facts) stay bridged.
+                  // ROLLBACK: delete this block (the PVC value then stays false; set it
+                  // back with `openclaw config set ...bridge.indexDreamReports true`).
+                  if (cfg.plugins && cfg.plugins.entries && cfg.plugins.entries['memory-wiki']
+                      && cfg.plugins.entries['memory-wiki'].config
+                      && cfg.plugins.entries['memory-wiki'].config.bridge) {
+                    cfg.plugins.entries['memory-wiki'].config.bridge.indexDreamReports = false;
+                  }
                   // 2026.11 discord schema rejects an empty `ui` object and doctor
                   // then treats the whole config as unavailable (rehearsal 2026-11-07).
                   if (cfg.channels && cfg.channels.discord) delete cfg.channels.discord.ui;
