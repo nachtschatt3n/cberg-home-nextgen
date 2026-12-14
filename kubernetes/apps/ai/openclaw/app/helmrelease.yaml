@@ -2668,6 +2668,16 @@ spec:
                   cfg.agents.defaults = cfg.agents.defaults || {};
                   cfg.agents.defaults.bootstrapMaxChars = Math.max(cfg.agents.defaults.bootstrapMaxChars || 0, 40000);
                   cfg.agents.defaults.bootstrapTotalMaxChars = Math.max(cfg.agents.defaults.bootstrapTotalMaxChars || 0, 80000);
+                  // Cron model overrides must be on agents.defaults.modelPolicy.allow (a
+                  // PVC-only list, not set anywhere else in git). Haiku was missing, so the
+                  // four mealplan jobs moved to Haiku on 2026-12-12 were rejected
+                  // ("automation model override ... rejected by modelPolicy.allow",
+                  // 2026-12-13). Keep every model a cron job names on this list.
+                  if (cfg.agents.defaults.modelPolicy && Array.isArray(cfg.agents.defaults.modelPolicy.allow)) {
+                    ['anthropic/claude-sonnet-5-5', 'anthropic/claude-haiku-5-5', 'ollama/gemma4:26b-mlx'].forEach((m) => {
+                      if (!cfg.agents.defaults.modelPolicy.allow.includes(m)) cfg.agents.defaults.modelPolicy.allow.push(m);
+                    });
+                  }
                   // 2026.11 discord schema rejects an empty `ui` object and doctor
                   // then treats the whole config as unavailable (rehearsal 2026-11-07).
                   if (cfg.channels && cfg.channels.discord) delete cfg.channels.discord.ui;
