@@ -56,6 +56,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -146,6 +147,39 @@ def test_maintenance_window(mw) -> None:
     check("mw: ON_DEMAND_SLOT matches the YAML on_demand id",
           mw.ON_DEMAND_SLOT == (real.get("on_demand") or {}).get("id"))
     base = mw._base_prompt(None, "cron") + mw._base_prompt("nightly", "manual")
+    # Unattended admission is class-based (operator decision 2026-12-14): a
+    # "low-risk only" sentence here overrode autonomy-policy.yaml and deferred
+    # a pre-approved AUTO-BACKUP-GATED medium-risk plan on the nightly.
+    cron = mw._base_prompt("nightly", "cron")
+    for needle in ("AUTO-NIGHT or AUTO-BACKUP-GATED", "pre-approved (SD-10 or SD-11)",
+                   "medium risk included", "runbooks/maintenance-plan.py --json",
+                   "never re-derive them by hand", "backup_gate first",
+                   "PASSES in this window"):
+        check(f"mw: unattended prompt admission carries {needle!r}", needle in cron)
+    # The defer rule is the DERIVED output and nothing else: a prose criterion
+    # the console applies from its own reading of a plan re-derives the class
+    # and silently overrides maintenance-plan.py.
+    defer_rule = ("Notify + defer every plan that `maintenance-plan.py --json` does NOT "
+                  "list as (AUTO-NIGHT or AUTO-BACKUP-GATED) AND preapproved")
+    check("mw: the defer rule is the maintenance-plan.py derived class + preapproved",
+          defer_rule in " ".join(cron.split()), cron[-900:])
+    check("mw: the derived output is declared the ONLY admission test",
+          "That derived output is the ONLY admission test" in cron)
+    check("mw: the preamble admits by the derived output too",
+          "plans `maintenance-plan.py --json` lists as AUTO-NIGHT or AUTO-BACKUP-GATED "
+          "AND preapproved" in " ".join(cron.split()))
+    egs = re.findall(r"\(e\.g\. [^)]*\)", cron)
+    check("mw: exactly one explanatory (e.g. ...) clause, marked as not a test",
+          len(egs) == 1 and "it is not a test" in egs[0], str(egs))
+    outside = re.sub(r"\(e\.g\. [^)]*\)", "", base).lower()
+    for crit in ("capability-changing", "capability", "longhorn", "storage/",
+                 "reboot-bearing", "high risk", "high-risk", "human-gated",
+                 "weekend-attended", "not pre-approved"):
+        check(f"mw: prose criterion {crit!r} cannot act as a defer trigger "
+              f"outside the e.g. clause", crit not in outside)
+    for stale in ("genuinely low-risk", "anything above low-risk", "low-risk rather than applying"):
+        check(f"mw: low-risk-only admission wording {stale!r} is gone",
+              stale not in base)
     helptxt = mw.build_parser().format_help()
     for rid in RETIRED:
         check(f"mw: retired id {rid!r} absent from prompt text and --help",
