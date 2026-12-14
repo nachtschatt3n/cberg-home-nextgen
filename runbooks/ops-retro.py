@@ -378,8 +378,8 @@ def cron_metrics(jobs, runs, oldest_ms, span):
     tot = {"ok": sum(v["ok"] for v in per.values()), "error": sum(v["error"] for v in per.values()),
            "refusals": sum(sum(v["refusals"].values()) for v in per.values()),
            "jobs_with_errors": sorted(k for k, v in per.items() if v["error"])}
-    return {"per_job": M(per, "openclaw.sqlite cron_run_logs", **cov),
-            "totals": M(tot, "openclaw.sqlite cron_run_logs", **cov)}
+    return {"per_job": M(per, "openclaw.sqlite cron_run_logs|cron_run_receipts", **cov),
+            "totals": M(tot, "openclaw.sqlite cron_run_logs|cron_run_receipts", **cov)}
 
 
 def sweep_metrics(cycles, liveness, span):
@@ -710,19 +710,32 @@ try:
     s = ro('/home/node/.openclaw/state/openclaw.sqlite')
     out['jobs'] = {r[0]: r[1] for r in s.execute('SELECT job_id, name FROM cron_jobs')}
     runs = []
-    for jid, at, st, err, ej in s.execute(
-            'SELECT job_id, run_at_ms, status, error, entry_json FROM cron_run_logs WHERE run_at_ms >= ?',
-            (since_ms,)):
-        code = None
-        try:
-            for e in (json.loads(ej or '{}').get('diagnostics') or {}).get('entries') or []:
-                if e.get('exitCode') is not None:
-                    code = e['exitCode']
-        except Exception:
-            pass
-        runs.append({'job_id': jid, 'run_at_ms': at, 'status': st, 'error': err, 'exit_code': code})
+    tables = {r[0] for r in s.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'cron_run_logs' in tables:
+        for jid, at, st, err, ej in s.execute(
+                'SELECT job_id, run_at_ms, status, error, entry_json FROM cron_run_logs WHERE run_at_ms >= ?',
+                (since_ms,)):
+            code = None
+            try:
+                for e in (json.loads(ej or '{}').get('diagnostics') or {}).get('entries') or []:
+                    if e.get('exitCode') is not None:
+                        code = e['exitCode']
+            except Exception:
+                pass
+            runs.append({'job_id': jid, 'run_at_ms': at, 'status': st, 'error': err, 'exit_code': code})
+        out['runs_oldest_ms'] = s.execute('SELECT min(run_at_ms) FROM cron_run_logs').fetchone()[0]
+        out['runs_table'] = 'cron_run_logs'
+    else:
+        # OpenClaw dropped cron_run_logs; runs now live in cron_run_receipts (F-594bb33c).
+        # No entry_json there: the exit code is parsed from error_text by _exit_code().
+        # 'running' rows are excluded (not finished); skipped/interrupted/superseded count as "other".
+        for jid, at, st, err in s.execute(
+                "SELECT job_id, started_at_ms, status, error_text FROM cron_run_receipts "
+                "WHERE started_at_ms >= ? AND status != 'running'", (since_ms,)):
+            runs.append({'job_id': jid, 'run_at_ms': at, 'status': st, 'error': err, 'exit_code': None})
+        out['runs_oldest_ms'] = s.execute('SELECT min(started_at_ms) FROM cron_run_receipts').fetchone()[0]
+        out['runs_table'] = 'cron_run_receipts'
     out['runs'] = runs
-    out['runs_oldest_ms'] = s.execute('SELECT min(run_at_ms) FROM cron_run_logs').fetchone()[0]
 except Exception as e:
     out['cron_error'] = repr(e)[:300]
 print(json.dumps(out))
