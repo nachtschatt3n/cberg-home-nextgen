@@ -68,9 +68,12 @@ spec:
     requests.npu.intel.com/accel: "0"
 ---
 # Farm cap (2026-12-15, see header): limits.cpu only, so the KubeCPUQuotaOvercommit
-# sum of hard requests.cpu and scripts/ninth-banner-capacity.py (which reads
-# pods/requests.* only) are unchanged; a shard over the cap waits in FailedCreate
-# and the Job controller retries, as with ci-runner-quota.
+# sum of hard requests.cpu is unchanged. scripts/ninth-banner-capacity.py checks
+# limits.cpu and this PriorityClass scope (ee6e1c58c), so the trigger queues a
+# shard until the cap has room instead of creating a Job whose deadline runs
+# while its pod is refused. A Job created anyway (older trigger copy) waits in
+# FailedCreate and the Job controller retries. KubeQuotaExceeded skips this quota
+# (over 100% by design while pods from before a class move drain).
 apiVersion: v1
 kind: ResourceQuota
 metadata:

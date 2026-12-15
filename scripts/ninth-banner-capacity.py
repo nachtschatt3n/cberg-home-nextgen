@@ -172,7 +172,9 @@ def pod_cpu_limit(spec, default_m=None):
 
 def quota_applies(q, prio):
     """Does ResourceQuota `q` count a pod of PriorityClass `prio` ('' = none)?
-    prio None (unknown, older token) or any scope not modelled -> True."""
+    prio None (unknown, older token) or any scope not modelled -> True. A pod
+    without a class ('') also counts as matching every PriorityClass term: the
+    API server would give it the global-default class, if one is ever set."""
     spec = q.get("spec") or {}
     scopes = spec.get("scopes") or []
     exprs = (spec.get("scopeSelector") or {}).get("matchExpressions") or []
@@ -182,16 +184,18 @@ def quota_applies(q, prio):
         if e.get("scopeName") != "PriorityClass":
             continue                      # not modelled: assume it applies
         op, vals = e.get("operator"), e.get("values") or []
+        if op not in ("In", "NotIn", "Exists", "DoesNotExist"):
+            raise DataError(f"quota {(q.get('metadata') or {}).get('name', '?')}: unknown scope operator {op!r}")
+        if prio == "":
+            continue                      # class decided at admission: assume it applies
         if op == "In":
             ok = prio in vals
         elif op == "NotIn":
             ok = prio not in vals
         elif op == "Exists":
             ok = prio != ""
-        elif op == "DoesNotExist":
-            ok = prio == ""
-        else:
-            raise DataError(f"quota {(q.get('metadata') or {}).get('name', '?')}: unknown scope operator {op!r}")
+        else:                             # DoesNotExist
+            ok = False
         if not ok:
             return False
     return True

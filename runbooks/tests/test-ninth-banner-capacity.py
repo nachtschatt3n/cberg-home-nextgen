@@ -191,9 +191,13 @@ check("NotIn / Exists / DoesNotExist scopes",
       A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
           {"scopeName": "PriorityClass", "operator": "NotIn", "values": ["ci-low"]}]}}}, "ci-low") is False
       and A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
-          {"scopeName": "PriorityClass", "operator": "Exists"}]}}}, "") is False
+          {"scopeName": "PriorityClass", "operator": "Exists"}]}}}, "ci-low") is True
       and A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
-          {"scopeName": "PriorityClass", "operator": "DoesNotExist"}]}}}, "") is True)
+          {"scopeName": "PriorityClass", "operator": "DoesNotExist"}]}}}, "ci-low") is False)
+check("pod without a class counts every PriorityClass-scoped quota (global default)",
+      A.quota_applies(q_full["items"][1], "") is True)
+check("unknown scope operator fails loud", raises(A.quota_applies, {"spec": {"scopeSelector": {"matchExpressions": [
+          {"scopeName": "PriorityClass", "operator": "Gt", "values": ["1"]}]}}}, "ci-low"))
 check("unmodelled scope counts as applying",
       A.quota_applies({"spec": {"scopes": ["NotTerminating"]}}, "ci-low") is True)
 check("pod_cpu_limit: containers summed, init max, missing limit = default",
