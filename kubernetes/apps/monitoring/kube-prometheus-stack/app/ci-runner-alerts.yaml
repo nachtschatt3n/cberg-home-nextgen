@@ -44,7 +44,13 @@
 #                       cap. That is the design, not a warning sign.
 #                       Excluded: namespace="ci-runner". KubeQuotaExceeded
 #                       (> 100%, only possible when the hard limit is lowered
-#                       under live usage) stays stock and still covers it.
+#                       under live usage) still covers ci-runner-quota.
+#   KubeQuotaExceeded - stock, except ci-runner/ci-runner-farm-quota (2026-12-15):
+#                       it is scoped to PriorityClass ci-low, and pods that
+#                       were ci-low before a class move (e.g. runners switched
+#                       to ci-low-runner) count against it until they end, so
+#                       it sits over 100% during every such switchover by
+#                       design. Every other quota keeps the stock expression.
 #
 # The ci-runner.infra group replaces the signal KubeJobFailed used to carry
 # for ci-runner: things that break the RUNNER, independent of test outcome.
@@ -205,6 +211,27 @@ spec:
           for: 15m
           labels:
             severity: info
+        - alert: KubeQuotaExceeded
+          annotations:
+            description: Namespace {{ $labels.namespace }} is using {{ $value | humanizePercentage }}
+              of its {{ $labels.resource }} quota on cluster {{ $labels.cluster }}.
+              (ci-runner/ci-runner-farm-quota is excluded - it is over 100% by design
+              while pods from before a PriorityClass move drain.)
+            runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubequotaexceeded
+            summary: Namespace quota has exceeded the limits.
+          # Stock expression + `unless` the one farm quota (namespace-pinned).
+          expr: |
+            (
+              topk by (cluster, namespace, resource, resourcequota) (1, max without (instance, job, type) (kube_resourcequota{job="kube-state-metrics", type="used"}))
+              / on (cluster, namespace, resource, resourcequota) group_left ()
+              topk by (cluster, namespace, resource, resourcequota) (1, max without (instance, job, type) (kube_resourcequota{job="kube-state-metrics", type="hard"}) > 0)
+              > 1
+            )
+            unless on (cluster, namespace, resourcequota)
+            max by (cluster, namespace, resourcequota) (kube_resourcequota{job="kube-state-metrics", namespace="ci-runner", resourcequota="ci-runner-farm-quota"})
+          for: 15m
+          labels:
+            severity: warning
     - name: ci-runner.infra
       interval: 1m
       rules:

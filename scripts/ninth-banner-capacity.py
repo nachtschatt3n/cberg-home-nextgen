@@ -6,11 +6,13 @@ kubectl data is unreadable -- an empty or failed read is never "plenty of CPU"):
 
   free                      free allocatable CPU millicores over schedulable nodes
   table                     per-node allocatable / requested / free (CPU + memory)
-  podreq JOB_YAML           effective request of one Job pod as "<cpu_m>,<mem_bytes>"
+  podreq JOB_YAML           effective request of one Job pod as
+                            "<cpu_m>,<mem_bytes>,<cpu_limit_m>,<priorityClassName|->"
                             (opaque to the trigger: it is passed back as --req)
   decide --req REQ --par "4 2" --headroom CPU [--mem-headroom MEM]
-                            REQ is podreq's "<cpu_m>,<mem_bytes>" (a bare <cpu_m>
-                            from an older trigger means memory 0). Exit 0 +
+                            REQ is podreq's token (an older trigger's
+                            "<cpu_m>,<mem_bytes>" or bare <cpu_m> still works:
+                            memory 0 / no limits.cpu check). Exit 0 +
                             "admit <par> <need> <free>" for the first parallelism
                             that FITS, exit 10 + "queue <need> <free> (<reason>)"
                             (need of the smallest option) otherwise
@@ -34,11 +36,22 @@ FITS means all of:
      cannot span nodes, so 3 nodes x 1.5 CPU free never admits one 2-CPU pod,
      even though the cluster-wide sum (4.5) would cover it;
   2. every ResourceQuota in the Job namespace (TNB_NAMESPACE, default ci-runner)
-     still has room for `par` more pods and their CPU / memory requests
-     (`pods`, `requests.cpu`/`cpu`, `requests.memory`/`memory`). No quota in
-     the namespace = no quota limit; an unreadable quota list fails loud.
-Not modelled: limits.* quotas, extended resources (iGPU), ephemeral storage,
-and Pending pods not yet bound to a node.
+     that APPLIES to the pod still has room for `par` more pods and their CPU /
+     memory requests and CPU limits (`pods`, `requests.cpu`/`cpu`,
+     `requests.memory`/`memory`, `limits.cpu`). No quota in the namespace = no
+     quota limit; an unreadable quota list fails loud.
+     Applies = no scope, or a PriorityClass scopeSelector the pod's class
+     matches (In / NotIn / Exists / DoesNotExist; 2026-12-15:
+     ci-runner-farm-quota caps the ci-low shard pods' limits.cpu so the ARC
+     runners keep their share). Any other scope, or a token without a class,
+     counts as applying (never 'plenty of room').
+     The pod's CPU limit is counted like its request (init max rule +
+     overhead); a container without a limit gets the namespace LimitRange
+     default (TNB_DEFAULT_CPU_LIMIT, default 1). Waiting for limits.cpu here
+     keeps the Job uncreated, so its activeDeadlineSeconds does not run while
+     the quota refuses its pods.
+Not modelled: limits.memory / ephemeral-storage quotas, extended resources
+(iGPU), and Pending pods not yet bound to a node.
 """
 import json
 import math
@@ -51,6 +64,8 @@ EXIT_QUEUE = 10
 SUBMITTER_LABEL = "ci.cberg.home/submitter"
 DEFAULT_MEM_HEADROOM = "2Gi"
 DEFAULT_NAMESPACE = "ci-runner"
+DEFAULT_CPU_LIMIT = "1"   # ci-runner LimitRange ci-runner-defaults default.cpu
+NO_CLASS = "-"            # podreq token: pod without priorityClassName
 
 
 class DataError(Exception):
@@ -132,6 +147,56 @@ def pod_mem_request(spec):
     return pod_request(spec, "memory", parse_mem)
 
 
+def pod_cpu_limit(spec, default_m=None):
+    """Effective CPU limit the quota counts for a pod spec (millicores): the
+    pod_request rule over limits; a container without a CPU limit gets the
+    LimitRange default."""
+    if default_m is None:
+        default_m = parse_cpu(os.environ.get("TNB_DEFAULT_CPU_LIMIT") or DEFAULT_CPU_LIMIT)
+
+    def lim(c):
+        v = ((c.get("resources") or {}).get("limits") or {}).get("cpu")
+        return default_m if v is None else parse_cpu(v)
+
+    run = sum(lim(c) for c in spec.get("containers") or [])
+    side = 0
+    peak = 0
+    for c in spec.get("initContainers") or []:
+        if c.get("restartPolicy") == "Always":
+            side += lim(c)
+            peak = max(peak, side)
+        else:
+            peak = max(peak, side + lim(c))
+    return max(run + side, peak) + parse_cpu(((spec.get("overhead") or {}).get("cpu", "0")))
+
+
+def quota_applies(q, prio):
+    """Does ResourceQuota `q` count a pod of PriorityClass `prio` ('' = none)?
+    prio None (unknown, older token) or any scope not modelled -> True."""
+    spec = q.get("spec") or {}
+    scopes = spec.get("scopes") or []
+    exprs = (spec.get("scopeSelector") or {}).get("matchExpressions") or []
+    if scopes or prio is None:
+        return True
+    for e in exprs:
+        if e.get("scopeName") != "PriorityClass":
+            continue                      # not modelled: assume it applies
+        op, vals = e.get("operator"), e.get("values") or []
+        if op == "In":
+            ok = prio in vals
+        elif op == "NotIn":
+            ok = prio not in vals
+        elif op == "Exists":
+            ok = prio != ""
+        elif op == "DoesNotExist":
+            ok = prio == ""
+        else:
+            raise DataError(f"quota {(q.get('metadata') or {}).get('name', '?')}: unknown scope operator {op!r}")
+        if not ok:
+            return False
+    return True
+
+
 def schedulable(node):
     spec = node.get("spec") or {}
     if spec.get("unschedulable"):
@@ -211,8 +276,9 @@ def first_fit(rows, par, cpu_m, mem_b, cpu_head_m=0, mem_head_b=0):
     return placed
 
 
-def quota_shortfall(quotas_json, par, cpu_m, mem_b):
-    """None if every ResourceQuota has room for `par` more pods, else a reason."""
+def quota_shortfall(quotas_json, par, cpu_m, mem_b, lim_m=None, prio=None):
+    """None if every ResourceQuota that applies to the pod has room for `par`
+    more pods, else a reason. lim_m None (older token) = limits.cpu not checked."""
     items = (quotas_json or {}).get("items") if isinstance(quotas_json, dict) else None
     if items is None:
         raise DataError("resourcequota list unreadable")
@@ -222,6 +288,8 @@ def quota_shortfall(quotas_json, par, cpu_m, mem_b):
         hard, used = st.get("hard"), st.get("used")
         if hard is None or used is None:
             raise DataError(f"quota {name} has no status.hard/status.used (not computed yet?)")
+        if not quota_applies(q, prio):
+            continue
         for key, hv in hard.items():
             if key == "pods":
                 parse, ask, fmt = parse_count, par, str
@@ -229,6 +297,8 @@ def quota_shortfall(quotas_json, par, cpu_m, mem_b):
                 parse, ask, fmt = parse_cpu, par * cpu_m, fmt_cpu
             elif key in ("requests.memory", "memory"):
                 parse, ask, fmt = parse_mem, par * mem_b, fmt_mem
+            elif key == "limits.cpu" and lim_m is not None:
+                parse, ask, fmt = parse_cpu, par * lim_m, fmt_cpu
             else:
                 continue
             if key not in used:
@@ -243,8 +313,10 @@ def decide(rows, req, pars, headroom_m, mem_headroom_b=0, quotas=None):
     """First (largest-first) parallelism that fits on the nodes AND in the
     quota -> ('admit', par, need_cpu_m, ''); else ('queue', None,
     need_cpu_of_smallest, reason). `req` is (cpu_m, mem_b); `quotas` is the
-    kubectl resourcequota list (None = not checked)."""
-    cpu_m, mem_b = req
+    kubectl resourcequota list (None = not checked). `req` may also be
+    (cpu_m, mem_b, cpu_limit_m, priority_class) from a current podreq token."""
+    cpu_m, mem_b = req[0], req[1]
+    lim_m, prio = (req[2], req[3]) if len(req) == 4 else (None, None)
     reason = ""
     for p in pars:
         need = p * cpu_m
@@ -256,7 +328,7 @@ def decide(rows, req, pars, headroom_m, mem_headroom_b=0, quotas=None):
                       f"room after headroom: {room}")
             continue
         if quotas is not None:
-            short = quota_shortfall(quotas, p, cpu_m, mem_b)
+            short = quota_shortfall(quotas, p, cpu_m, mem_b, lim_m, prio)
             if short:
                 reason = f"{p} pod(s) exceed the namespace quota: {short}"
                 continue
@@ -265,17 +337,25 @@ def decide(rows, req, pars, headroom_m, mem_headroom_b=0, quotas=None):
 
 
 def parse_req_token(tok):
-    """podreq output "<cpu_m>,<mem_bytes>" -> (cpu_m, mem_b); bare "<cpu_m>" -> mem 0."""
+    """podreq output "<cpu_m>,<mem_bytes>,<cpu_limit_m>,<class|->" ->
+    (cpu_m, mem_b, lim_m, class) with class '' for '-'; an older trigger's
+    "<cpu_m>,<mem_bytes>" -> (cpu_m, mem_b); bare "<cpu_m>" -> (cpu_m, 0)."""
     parts = str(tok).strip().split(",")
-    if len(parts) > 2 or not parts[0]:
+    if len(parts) not in (1, 2, 4) or not parts[0]:
         raise DataError(f"unreadable --req {tok!r}")
     try:
         cpu = int(parts[0])
-        mem = int(parts[1]) if len(parts) == 2 else 0
+        mem = int(parts[1]) if len(parts) >= 2 else 0
+        lim = int(parts[2]) if len(parts) == 4 else None
     except ValueError:
         raise DataError(f"unreadable --req {tok!r}")
-    if cpu <= 0 or mem < 0:
+    if cpu <= 0 or mem < 0 or (lim is not None and lim <= 0):
         raise DataError(f"unreadable --req {tok!r}")
+    if len(parts) == 4:
+        prio = parts[3].strip()
+        if not prio:
+            raise DataError(f"unreadable --req {tok!r}")
+        return cpu, mem, lim, ("" if prio == NO_CLASS else prio)
     return cpu, mem
 
 
@@ -411,7 +491,11 @@ def main(argv):
             b = pod_mem_request(spec)
             if b <= 0:
                 raise DataError("rendered pod spec has no memory request")
-            print(f"{m},{b}")
+            lim = pod_cpu_limit(spec)
+            prio = spec.get("priorityClassName") or NO_CLASS
+            if "," in prio:
+                raise DataError(f"unreadable priorityClassName {prio!r}")
+            print(f"{m},{b},{lim},{prio}")
             return 0
         if cmd == "submitter":
             v, src = resolve_submitter(rest[0])

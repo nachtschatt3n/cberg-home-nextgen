@@ -41,6 +41,9 @@ data:
         # Re-declared without ci-runner in ci-runner-alerts.yaml.
         KubeQuotaAlmostFull: true
         KubeQuotaFullyUsed: true
+        # Re-declared minus ci-runner/ci-runner-farm-quota (over 100% by design
+        # while pods drain after a PriorityClass move; 2026-12-15).
+        KubeQuotaExceeded: true
       rules:
         kubeApiserverAvailability: false
         kubeControllerManager: false

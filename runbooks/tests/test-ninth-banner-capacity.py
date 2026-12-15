@@ -113,8 +113,12 @@ def cap(*spec):
     return A.node_capacity(ns, ps)
 
 
-def quota(name="ci-runner-quota", hard=None, used=None):
-    return {"metadata": {"name": name}, "status": {"hard": hard or {}, "used": used or {}}}
+def quota(name="ci-runner-quota", hard=None, used=None, prio_in=None):
+    q = {"metadata": {"name": name}, "status": {"hard": hard or {}, "used": used or {}}}
+    if prio_in is not None:
+        q["spec"] = {"scopeSelector": {"matchExpressions": [
+            {"scopeName": "PriorityClass", "operator": "In", "values": prio_in}]}}
+    return q
 
 
 big = cap(("n1", "17", "64Gi"), ("n2", "17", "64Gi"), ("n3", "17", "64Gi"))
@@ -161,6 +165,46 @@ check("quota list unreadable fails loud", raises(A.decide, big, brw_req, [4], 0,
 check("quota without status fails loud", raises(A.quota_shortfall, {"items": [{"metadata": {"name": "q"}}]}, 1, 1, 1))
 check("quota missing usage for a hard key fails loud",
       raises(A.quota_shortfall, {"items": [quota(hard={"pods": "3"}, used={})]}, 1, 1, 1))
+# limits.cpu quotas (2026-12-15): ci-runner-quota 26 shared, ci-runner-farm-quota
+# 6 scoped to PriorityClass ci-low (shards); runners use ci-low-runner
+shard = (2000, 6 * GI, 3000, "ci-low")
+runner = (1050, 6 * GI, 3500, "ci-low-runner")
+q_lim = {"items": [quota(hard={"limits.cpu": "26"}, used={"limits.cpu": "17500m"}),
+                   quota("ci-runner-farm-quota", hard={"limits.cpu": "6"}, used={"limits.cpu": "3"}, prio_in=["ci-low"])]}
+check("farm quota 3/6: one 3-CPU shard admitted, two refused",
+      A.decide(big, shard, [2, 1], 0, 0, q_lim)[:2] == ("admit", 1))
+q_full = {"items": [quota(hard={"limits.cpu": "26"}, used={"limits.cpu": "17500m"}),
+                    quota("ci-runner-farm-quota", hard={"limits.cpu": "6"}, used={"limits.cpu": "6"}, prio_in=["ci-low"])]}
+v = A.decide(big, shard, [1], 0, 0, q_full)
+check("farm quota full -> queue (Job not created) naming the farm quota",
+      v[0] == "queue" and "ci-runner-farm-quota" in v[3] and "limits.cpu" in v[3])
+check("scoped farm quota does not apply to a ci-low-runner pod",
+      A.quota_shortfall(q_full, 1, *runner[:2], runner[2], runner[3]) is None)
+q_tot = {"items": [quota(hard={"limits.cpu": "26"}, used={"limits.cpu": "23500m"})]}
+v = A.decide(big, shard, [1], 0, 0, q_tot)
+check("namespace limits.cpu 23.5/26 -> a 3-CPU shard queues", v[0] == "queue" and "ci-runner-quota" in v[3])
+check("older token (no limit) skips limits.cpu, as before",
+      A.decide(big, (2000, 6 * GI), [1], 0, 0, q_full)[0] == "admit")
+check("older token: scoped quota counts as applying for requests keys",
+      A.quota_applies(q_full["items"][1], None) is True)
+check("NotIn / Exists / DoesNotExist scopes",
+      A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
+          {"scopeName": "PriorityClass", "operator": "NotIn", "values": ["ci-low"]}]}}}, "ci-low") is False
+      and A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
+          {"scopeName": "PriorityClass", "operator": "Exists"}]}}}, "") is False
+      and A.quota_applies({"spec": {"scopeSelector": {"matchExpressions": [
+          {"scopeName": "PriorityClass", "operator": "DoesNotExist"}]}}}, "") is True)
+check("unmodelled scope counts as applying",
+      A.quota_applies({"spec": {"scopes": ["NotTerminating"]}}, "ci-low") is True)
+check("pod_cpu_limit: containers summed, init max, missing limit = default",
+      A.pod_cpu_limit({"containers": [{"resources": {"limits": {"cpu": "3"}}}, {"resources": {}}],
+                       "initContainers": [{"resources": {"limits": {"cpu": "1"}}}]}, 1000) == 4000
+      and A.pod_cpu_limit({"containers": [{"resources": {"limits": {"cpu": "500m"}}}],
+                           "initContainers": [{"resources": {"limits": {"cpu": "2"}}}]}, 1000) == 2000)
+check("req token cpu,mem,lim,class", A.parse_req_token("2000,6442450944,3000,ci-low") == (2000, 6 * GI, 3000, "ci-low")
+      and A.parse_req_token("2000,1,3000,-") == (2000, 1, 3000, ""))
+check("req token 4 fields junk fails loud", raises(A.parse_req_token, "2000,1,0,ci-low")
+      and raises(A.parse_req_token, "2000,1,3000,"))
 # --req token from podreq; a bare CPU value (older trigger) still works
 check("req token cpu,mem", A.parse_req_token("2000,6442450944") == (2000, 6 * GI))
 check("req token bare cpu = mem 0", A.parse_req_token("1000") == (1000, 0))
@@ -247,7 +291,12 @@ with tempfile.TemporaryDirectory() as d:
     open(tpl, "w").write("spec:\n  template:\n    spec:\n      containers:\n"
                          "        - resources: {requests: {cpu: '2', memory: 6Gi}}\n")
     r = subprocess.run([sys.executable, SCRIPT, "podreq", tpl], capture_output=True, text=True)
-    check("CLI podreq prints cpu_m,mem_bytes", r.returncode == 0 and r.stdout.strip() == "2000,6442450944")
+    check("CLI podreq prints cpu_m,mem_bytes,lim_m,- (no limit = LimitRange default 1)",
+          r.returncode == 0 and r.stdout.strip() == "2000,6442450944,1000,-")
+    open(tpl, "w").write("spec:\n  template:\n    spec:\n      priorityClassName: ci-low\n      containers:\n"
+                         "        - resources: {requests: {cpu: '2', memory: 6Gi}, limits: {cpu: '3'}}\n")
+    r = subprocess.run([sys.executable, SCRIPT, "podreq", tpl], capture_output=True, text=True)
+    check("CLI podreq prints the limit and class", r.returncode == 0 and r.stdout.strip() == "2000,6442450944,3000,ci-low")
 
 print("%d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)
