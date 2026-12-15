@@ -71,8 +71,9 @@ spec:
           ci.cberg.home/spread: tnb-ci
       spec:
         # Negative priority, never preempts (cluster-scoped, from
-        # ../../the-ninth-banner-tests/app/priorityclass.yaml).
-        priorityClassName: ci-low
+        # ../../the-ninth-banner-tests/app/priorityclass.yaml). ci-low-runner,
+        # not ci-low: keeps the runners outside ci-runner-farm-quota (2026-12-15).
+        priorityClassName: ci-low-runner
         # The chart's <name>-no-permission ServiceAccount has no RBAC; also
         # never mount its token. Runner pods have no Kubernetes API access.
         automountServiceAccountToken: false

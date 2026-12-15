@@ -29,7 +29,8 @@
 #                       (priority >= 0) preempts them, so they never consume
 #                       the N-1 headroom this alert protects. Excluded: pods
 #                       in namespace ci-runner whose kube_pod_info
-#                       priority_class is "ci-low" (namespace-pinned: the
+#                       priority_class is "ci-low" or "ci-low-runner" (the
+#                       ARC runner pools since 2026-12-15; namespace-pinned: the
 #                       cluster-scoped class could otherwise hide any pod).
 #                       Everything else is the stock expression.
 #   KubeMemoryOvercommit - same reasoning and the identical exclusion as
@@ -99,7 +100,7 @@ spec:
                   * on (namespace, pod, cluster) group_left ()
                   max by (namespace, pod, cluster) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
                   unless on (namespace, pod, cluster)
-                  max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class="ci-low"})
+                  max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class=~"ci-low|ci-low-runner"})
                 )
                 - sum by (cluster) (kube_node_status_allocatable{job="kube-state-metrics", resource="cpu"}) > 0
               )
@@ -113,7 +114,7 @@ spec:
                 * on (namespace, pod, cluster) group_left ()
                 max by (namespace, pod, cluster) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
                 unless on (namespace, pod, cluster)
-                max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class="ci-low"})
+                max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class=~"ci-low|ci-low-runner"})
               )
               - (
                 sum by (cluster) (kube_node_status_allocatable{job="kube-state-metrics", resource="cpu"})
@@ -143,7 +144,7 @@ spec:
                   * on (namespace, pod, cluster) group_left ()
                   max by (namespace, pod, cluster) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
                   unless on (namespace, pod, cluster)
-                  max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class="ci-low"})
+                  max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class=~"ci-low|ci-low-runner"})
                 )
                 -
                 sum by (cluster) (kube_node_status_allocatable{job="kube-state-metrics", resource="memory"}) > 0
@@ -159,7 +160,7 @@ spec:
                 * on (namespace, pod, cluster) group_left ()
                 max by (namespace, pod, cluster) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
                 unless on (namespace, pod, cluster)
-                max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class="ci-low"})
+                max by (namespace, pod, cluster) (kube_pod_info{job="kube-state-metrics", namespace="ci-runner", priority_class=~"ci-low|ci-low-runner"})
               )
               -
               (

@@ -2,6 +2,7 @@
 # Cluster-scoped. Lowest priority in the cluster (production pods default to 0)
 # and preemptionPolicy Never: a CI pod waits in Pending rather than evicting
 # anything, and the kubelet evicts it first under memory/disk pressure.
+# ci-low: test shard Jobs (and the arc-build pools in their own namespace).
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
@@ -10,3 +11,17 @@ value: -1000
 preemptionPolicy: Never
 globalDefault: false
 description: "Ephemeral CI test Jobs (ci-runner): evicted first, never preempts."
+---
+# 2026-12-15: same value and policy as ci-low, ONLY for the two ARC runner pools
+# in ci-runner (ninth-banner-k8s, ninth-banner-browser-k8s). A separate class so
+# ci-runner-farm-quota (resource-limits.yaml) can cap the shard Jobs' CPU
+# limits by PriorityClass scope and keep the runners' share of the namespace's
+# limits.cpu 26 free for runners.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: ci-low-runner
+value: -1000
+preemptionPolicy: Never
+globalDefault: false
+description: "Ninth Banner ARC runner pods (ci-runner): evicted first, never preempts."

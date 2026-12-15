@@ -29,6 +29,12 @@
 # max 5 (5 x 3.5 + browser runner 3 = 20.5), shards get the rest; a pod over
 # the quota is not created until room frees (Job / ARC controllers retry).
 # Running pods are never touched by a quota change.
+# 2026-12-15 (operator, option A): nothing reserved the runners' 20.5, so test
+# shards (4 x 3 = 12) left room for only 4 of the 5 runners and CI runs queued
+# one at a time. The runner pools now use PriorityClass ci-low-runner and
+# ci-runner-farm-quota (below) caps the ci-low pods (shard Jobs) at limits.cpu
+# 6 (2 shards at 3 CPU). 26 - 6 = 20 always fits the 5 CPU runners (17.5); the
+# browser runner (3) waits only while 2 shards AND 5 runners run. Total stays 26.
 # Rollback: docs/sops/ci-runner.md §11 Rollback Plan.
 apiVersion: v1
 kind: ResourceQuota
@@ -60,6 +66,24 @@ spec:
     requests.gpu.intel.com/monitoring: "0"
     requests.gpu.intel.com/i915_monitoring: "0"
     requests.npu.intel.com/accel: "0"
+---
+# Farm cap (2026-12-15, see header): limits.cpu only, so the KubeCPUQuotaOvercommit
+# sum of hard requests.cpu and scripts/ninth-banner-capacity.py (which reads
+# pods/requests.* only) are unchanged; a shard over the cap waits in FailedCreate
+# and the Job controller retries, as with ci-runner-quota.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: ci-runner-farm-quota
+  namespace: ci-runner
+spec:
+  hard:
+    limits.cpu: "6"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values: ["ci-low"]
 ---
 apiVersion: v1
 kind: LimitRange
