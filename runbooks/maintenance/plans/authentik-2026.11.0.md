@@ -72,8 +72,8 @@ conflicts_with:
   - etcd-timeouts-5000-500               # (b)+(c) etcd restarts; pre-check 0b etcd gate cannot be judged
   - mealie-3.32.0                        # (c) mealie gate 4.5 OIDC login via Authentik ambiguous after this upgrade
   - envoy-gateway-1.10.1                 # (b) swaps gateway data plane carrying extAuth + authentik route; G5/G6 depend on it
-  - pgadmin-9.20.0                       # (c) gate 4.5 OAuth2 round-trip; both sides of the handshake change
   - grafana-14.9.0                       # (c) G5b fresh OIDC login to Grafana; Grafana is the login target
+  # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
 exclusive: false
 security_ref: F-550353b8              # open security finding on the LIVE ghcr.io/goauthentik/proxy:2026.8.7 tag, rated fixable by a
                                       # newer upstream tag (the 17 outposts this plan pushes in step 6). Also driven by F-dde4caa6,

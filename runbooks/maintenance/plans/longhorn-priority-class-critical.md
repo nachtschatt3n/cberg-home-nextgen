@@ -80,7 +80,6 @@ conflicts_with:
   - nextcloud-notify-push-35.0.4       # (b) storage roll under the volumes it writes + its 5.3 revert
   - open-webui-0.14.0                  # (b) detaches open-webui-20g during its forward-only webui.db migration
   - otel-operator-0.29.1               # (b)+(c) Prometheus down ~45 min: otel 4.1/4.4 gates unjudgeable
-  - pgadmin-9.20.0                     # (a)+(b) detaches pgadmin-data, scales deployment/pgadmin to 0
   - pgvector-fleet-1.0.0               # (b) detaches postgresql/affine/sure pg volumes under pgvector
   - phonon-tts-0.8.2                   # (b) detaches the RWO phonon-tts-model volume
   - plex-1.43.6.11212                  # (b) detaches plex-config; rolls longhorn-manager/CSI/instance-managers
@@ -88,6 +87,7 @@ conflicts_with:
   - superset-0.23.1                    # (b) scales superset-pg18 to 0; suspends HRs: init-db hook + G3 cannot run
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
+  # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
