@@ -958,7 +958,7 @@ def shards(L):
     # only the Jobs this run's own log created: the 2026-10-04 AFTER collector also caught the BEFORE run's e2e pods
     jobs, out = jobs_of(L), []
     for name, d in raw(L).items():
-        m = re.match(r"tnb-(sims|e2e)(?:-gpu)?-[0-9a-f]{7}-\d+-(\d+)-", name)
+        m = re.match(r"tnb-(sims|e2e)(?:-gpu)?-[0-9a-f]{7}-\d+(?:-[0-9a-f]{4})?-(\d+)-", name)
         if m and d.get("job") in jobs and d.get("runStarted") and d.get("finishedAt"):
             out.append((m.group(1), int(m.group(2)), d["node"], ts(d["finishedAt"]) - ts(d["runStarted"])))
     return out

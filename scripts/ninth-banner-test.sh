@@ -350,7 +350,12 @@ done
 queue_wait=$(( $(date +%s) - queue_start ))
 set_job_deadline   # the Job's deadline for the parallelism the admission picked
 
+# Random 4-hex suffix: two submits of the same suite + commit in the same second
+# collided twice (2026-12-15 retro). The name stays a DNS-1123 label <= 63 chars:
+# only the prefix is cut (to 58 + "-" + 4), never the suffix.
+job_rand="$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
 job="tnb-${suite}$([ "$gpu" = 1 ] && echo -gpu)-${sha:0:7}-$(date +%m%d%H%M%S)"
+job="${job:0:58}"; job="${job%-}-${job_rand}"
 dest="${RESULTS_DIR:-$HOME/ci-results}/$job"
 mkdir -p "$dest"
 
