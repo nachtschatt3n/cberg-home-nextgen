@@ -3,7 +3,7 @@
 # result count and the engines that answered to the Pushgateway. SearXNG answers
 # HTTP 200 with an EMPTY result list when every engine is blocked, so readiness
 # (/healthz) never sees "up but useless". Kept at 15 min on purpose: every run
-# is a query against Bing/Startpage from our egress IP, and hammering them is
+# is a query against Bing/Brave/Yahoo from our egress IP, and hammering them is
 # how an engine starts serving a bot challenge.
 # Alert rules: kubernetes/apps/monitoring/kube-prometheus-stack/app/searxng-alerts.yaml
 apiVersion: v1
@@ -16,7 +16,7 @@ data:
     URL = "http://searxng.ai.svc.cluster.local:8080/search?" + urllib.parse.urlencode(
         {"q": "Berlin", "format": "json"})
     PUSH = "http://prometheus-pushgateway.monitoring.svc.cluster.local:9091/metrics/job/searxng-canary"
-    ENGINES = ("bing", "startpage", "wikipedia", "wikidata")
+    ENGINES = ("bing", "brave", "yahoo", "wikipedia", "wikidata")
     ok, n_results, n_unresp, took = 0, 0, 0, 0.0
     answered = set()
     try:
