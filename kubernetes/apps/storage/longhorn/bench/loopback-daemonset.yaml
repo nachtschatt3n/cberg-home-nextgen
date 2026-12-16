@@ -59,7 +59,7 @@ spec:
         - operator: Exists
       containers:
         - name: loopback
-          image: alpine:3.25.0
+          image: alpine:3.25.1
           command: [sh, -c]
           args:
             - |
