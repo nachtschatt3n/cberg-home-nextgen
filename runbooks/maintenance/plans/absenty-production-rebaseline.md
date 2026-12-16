@@ -39,7 +39,8 @@ capability_change: false              # same source SHA, same bundle inputs, sam
 rollback_class: git-revert            # revert the one-line pin; nothing forward-only (§5)
 finding_refs: [F-fb685199]            # keyed on the deployed tag production-20261102132014;
                                       # it leaves the board when that tag stops running.
-status: draft
+review: ready-for-go@2026-12-16   # plan-reviewer 2026-12-16 (sweep ef0eb1db): premises 4/4 PASS; nonblocking #2 (no amend) + #3 (carry TAG) applied; #1,#4-#7 open
+status: vetted
 window: null   # nightly-eligible: risk low, AUTO-NIGHT (capability_change false +
                # git-revert), 30 min << 70-min nightly budget, no browser step.
                # absenty-drop-npm-runtime depends_on this plan and needs it landed
@@ -193,7 +194,11 @@ happens the step prints FAIL: STOP.
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
-TAG=$(kubectl get imagepolicy -n my-software-production absenty -o jsonpath='{.status.latestRef.tag}')
+# TAG MUST be the value §2 step 2 verified against the registry -- carry it, do not re-pick.
+# If the ImagePolicy moved since §2 (a rebuild landed), ABORT and re-run §2 (review 2026-12-16 #3).
+: "${TAG:?ABORT: TAG from §2 step 2 is not set in this shell}"
+TAG_NOW=$(kubectl get imagepolicy -n my-software-production absenty -o jsonpath='{.status.latestRef.tag}')
+[ "$TAG_NOW" = "$TAG" ] || { echo "ABORT: ImagePolicy moved $TAG -> $TAG_NOW since §2; re-run §2"; exit 1; }
 # guard (same rule as the premise; dry-tested 2026-12-14: production-20261207164738 OK,
 # production-20261102132014 / production-v1.0.0-fd186b3 / empty -> ABORT):
 printf '%s\n' "$TAG" | grep -Eq '^production-(2026(110[4-9]|11[1-3][0-9]|12[0-3][0-9])|202[7-9][0-9]{4})[0-9]{6}$' \
@@ -208,7 +213,9 @@ git diff kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml
 #   >               tag: production-20261207164738 # {"$imagepolicy": "my-software-production:absenty:tag"}
 git commit --only kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml \
   -m "fix(absenty): roll production to current-source build $TAG (absenty-production-rebaseline)"
-git log -1 --format=%s      # must be YOUR subject (shared worktree); amend before push if not
+git show --stat HEAD        # must list EXACTLY the helmrelease path under YOUR subject. If HEAD is not
+                            # yours (another session committed on top), NEVER amend -- find your commit
+                            # with `git log`, and STOP for the operator (review 2026-12-16 #2).
 git push
 # wait for the roll: read the LIVE POD, never the HelmRelease Ready status
 for i in $(seq 1 40); do
@@ -367,7 +374,7 @@ cd /Volumes/MacOffload/code/cberg-home-nextgen
 git revert --no-edit <the roll commit>      # restores line 32 to production-20261102132014
 #   (equivalent, dry-tested 2026-12-14 on a scratch copy and byte-identical to the original:
 #    sed -i '' "s/tag: $TAG # /tag: production-20261102132014 # /" kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml)
-git log -1 --format=%s      # YOUR subject before push
+git show --stat HEAD        # YOUR revert, only the helmrelease path; never amend a foreign HEAD
 git push
 kubectl get pod -n my-software-production -l app.kubernetes.io/name=absenty \
   -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\t"}{.status.containerStatuses[0].ready}{"\n"}{end}'
