@@ -69,7 +69,6 @@ conflicts_with:
   - otbr-0.4.0                        # (b) flips home-automation identity; (c) not-Ready==0 gate confounded
   - otel-operator-0.29.1              # (b) restarts controllers + identity under its HR upgrade
   - paperclip-26.04                   # (b) swaps ai apply identity under its HR + git-revert
-  - pgadmin-9.20.0                    # (b) swaps databases apply identity under its delivery + revert
   - pgvector-fleet-1.0.0              # (b) rolls controllers + databases/office identity under its HRs
   - plex-1.43.6.11212                 # (b) swaps media identity under its HR, G2 gate + git-revert
   - redis-fleet-8.12.2                # (a)+(b) same HR download/tube-archivist-redis; identity swap

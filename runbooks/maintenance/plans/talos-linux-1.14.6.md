@@ -95,7 +95,6 @@ conflicts_with:
 - otbr-0.4.0   # (b) reboots nuc14-03 (otbr's node), flushes host netfilter; voids 2.5 baseline + 4.x gates
 - otbr-thread-rcp-recovery   # (b)+(c) nuc14-03 reboot near scale-up reads as RCP failure in gates 4.3/4.5/4.6
 - otel-operator-0.29.1   # (b)+(c) recreates every daemon-collector pod; 4.4 per-node presence gate unattributable
-- pgadmin-9.20.0   # (b) evicts pgadmin + RWO re-attach; our s4.3 assertion reads deploy/pgadmin
 - pgvector-fleet-1.0.0   # (b) roll reboots nuc14-01 where all three pgvector servers run
 - phonon-tts-0.8.2   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
 - plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas

@@ -76,7 +76,6 @@ conflicts_with:
   - nextcloud-notify-push-35.0.4      # (b) storage swap under nextcloud-config/mariadb it writes; its 2.6 snapshots and 5.3 revert ride on it
   - open-webui-0.14.0                 # (b) engine upgrade under open-webui-20g, sole copy of webui.db it migrates in place and may restore
   - otel-operator-0.29.1              # (b) engine upgrade under Prometheus/ES PVCs; its 4.1/4.2/4.4 gates unjudgeable across it
-  - pgadmin-9.20.0                    # (b) engine upgrade under pgadmin-data, which its Recreate detaches/re-attaches
   - pgvector-fleet-1.0.0              # (b) engine upgrade under its 3 data volumes + loads backup target its restore proofs need
   - phonon-tts-0.8.2                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
   - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward

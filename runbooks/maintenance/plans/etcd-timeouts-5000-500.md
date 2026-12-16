@@ -68,7 +68,6 @@ conflicts_with:
   - otbr-0.4.0  # (b) etcd/apiserver restarts + machine-config on k8s-nuc14-03 (otbr's pinned node) under its gates
   - otbr-thread-rcp-recovery  # (b) etcd restarts + talos-machineconfig/k8s-nuc14-03; its gates 4.3/4.8 unjudgeable
   - otel-operator-0.29.1  # (b) etcd/apiserver stalls during its Helm upgrade = the 5.3 remediation trap
-  - pgadmin-9.20.0  # (b) etcd restarts under pgadmin's Flux reconcile and rollout
   - pgvector-fleet-1.0.0  # (b) etcd restarts under its stage-2 Flux prune/recreate of immutable Jobs and git-revert rollback
   - phonon-tts-0.8.2  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
   - plex-1.43.6.11212  # (b) etcd restarts under plex's StatefulSet roll, G2 HR reconcile and rollback path
