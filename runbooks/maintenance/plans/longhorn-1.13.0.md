@@ -50,7 +50,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime          # (b) one-way storage-engine swap under absenty PVCs + Flux storm vs its Flux roll/pod gates
-  - absenty-production-rebaseline     # (b) rolls manager/IMs under absenty's 2 longhorn PVCs during its Recreate re-attach
   - anythingllm-1.20                  # (b) storage-layer swap; engine live-upgrade of the same volume anythingllm detaches/re-attaches
   - app-template-5.4.0                # (b) storage swap under 11 chart PVCs/43 RWO consumers; (c) its 4.3/4.1 gates unjudgeable mid-flight
   - authentik-2026.11.0               # (b) one-way storage-layer swap under authentik-pg-data during forward-only migrations
@@ -77,7 +76,7 @@ conflicts_with:
   - open-webui-0.14.0                 # (b) engine upgrade under open-webui-20g, sole copy of webui.db it migrates in place and may restore
   - otel-operator-0.29.1              # (b) engine upgrade under Prometheus/ES PVCs; its 4.1/4.2/4.4 gates unjudgeable across it
   - pgvector-fleet-1.0.0              # (b) engine upgrade under its 3 data volumes + loads backup target its restore proofs need
-  - phonon-tts-0.8.2                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
+  - phonon-tts-0.9.0                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
   - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward
   - redis-fleet-8.12.2                # (b) one-way engine upgrade under redis-data/tube-archivist-redis-data its legs remount
   - superset-0.23.1                   # (b) engine swap under superset-pg18-data; its 2.4 dump, G3 contents gate and 5.2 restore ride on it

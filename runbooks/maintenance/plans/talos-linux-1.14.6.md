@@ -66,7 +66,6 @@ depends_on:
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
 - absenty-drop-npm-runtime   # (b) node roll evicts arc-build runners mid-image-build and both absenty pods
-- absenty-production-rebaseline   # (b) drains evict absenty + detach RWO volumes; s4 Ready/served-asset gates unjudgeable mid-roll
 - anythingllm-1.20   # (b) node roll evicts anythingllm, RWO re-attach races Recreate roll + boot migration
 - app-template-5.4.0   # (b) evicts all 77 consumers, swaps CNI/storage/gateway pods; 4.1 pod-UID gate meaningless
 - authentik-2026.11.0   # (b)+(c) drains evict authentik mid forward-only migration; etcd restart breaks pre-check 0b
@@ -96,7 +95,7 @@ conflicts_with:
 - otbr-thread-rcp-recovery   # (b)+(c) nuc14-03 reboot near scale-up reads as RCP failure in gates 4.3/4.5/4.6
 - otel-operator-0.29.1   # (b)+(c) recreates every daemon-collector pod; 4.4 per-node presence gate unattributable
 - pgvector-fleet-1.0.0   # (b) roll reboots nuc14-01 where all three pgvector servers run
-- phonon-tts-0.8.2   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
+- phonon-tts-0.9.0   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
 - plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas
 - redis-fleet-8.12.2   # (b) evicts redis pods + two durable RWO volumes mid-leg
 - superset-0.23.1   # (b) restarts superset-pg18 and rebuilds replicas under its metadata-DB volume

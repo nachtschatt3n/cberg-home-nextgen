@@ -80,14 +80,19 @@ rollback_class: backup-restore        # 1.43.5.11029 MIGRATED the library DB (sc
                                       # revert would put the OLD binary on a NEWER DB; Plex does not support
                                       # downgrade, so rollback restores the §3.2 pre-change copy (§5).
 backup_gate: "§3.2: a FRESH consistent copy of the live library DB taken in-pod with Plex SQLite `.backup` (online-backup API, safe against the live WAL) into the Databases dir as pre-11212-<UTC-ts>.com.plexapp.plugins.library.db (plus the blobs DB the same way), BEFORE the tag edit is pushed. PASS = opened with `file:<copy>?mode=ro&immutable=1`: `pragma integrity_check` prints exactly `ok` AND `select count(*) from schema_migrations` equals the §2.6 SM_BASE (448 at authoring) AND `select count(*) from metadata_items` is >= 1 and equals the same count read from the live DB in the same minute (4584 at authoring). §3.2b then proves the restore path on the copy. Secondary layers: the PMS butler copy com.plexapp.plugins.library.db-<date> <= 3 days old (2026-12-03 at authoring), and the nightly Longhorn backup of volume plex-config FRESH < 26h (`runbooks/longhorn-backup-age.py plex-config --max-hours 26`, measured `3.6h FRESH via backup-cr` 2026-12-03; re-measured 2026-12-12: `14.2h FRESH via backup-cr`, backup at 2026-12-11T23:11Z)."
-restore_proof: "§3.2b: before the push, a scratch copy of the §3.2 copy (/tmp/rb-proof.db) opens with Plex SQLite, pragma integrity_check prints ok, and count(*) from schema_migrations equals SM_BASE; cmp proves the byte-compare used in §5.3 detects a 1-byte difference (SAME_OK + DIFF_DETECTED). Any other output = STOP, do not push."
+restore_proof: "§3.2b: before the push, in a per-run scratch dir the exec user (root) creates and owns (/tmp/plex-11212-rbproof-<TS>, mode 0700, mkdir without -p so an existing dir is a SCRATCH_COLLISION, never reused), plain cp (no -p) of the §3.2 copy: cmp proves the §5.3 byte-compare reports identical (SAME_OK) and detects a 1-byte difference (cmp exit exactly 1 = DIFF_DETECTED), the copy opens with Plex SQLite (integrity_check ok, schema_migrations = SM_BASE), then the block deletes its own files by exact name and rmdirs the dir (SCRATCH_CLEAN). The whole output, stderr included, must equal exactly SAME_OK/DIFF_DETECTED/ok/SM_BASE/SCRATCH_CLEAN (RB_PROOF_PASS); anything else = RB_PROOF_FAIL = STOP, do not push. §2.8 first removes this plan's own earlier leftovers by exact path."
 finding_refs: [F-4b7ecd9c]            # "plex: image plexinc/pms-docker 1.43.5.11079-b3b13e506 ->
                                       # 1.43.6.11212-fa660d0cd" - queried 2026-12-03 with SWEEP_PG_DSN up
                                       # (`finding list --grep plex` and `--grep pms-docker`). F-ba0fe5d7
                                       # (plex chart source UNRESOLVED) is a different job, not answered here.
-review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 9/9 PASS; G5 2-line quick_check gate replay-tested
-status: awaiting-go  # 2026-12-14 OPERATOR GO recorded in home-operation (approve, exec pending) for the ATTENDED window sat-attended:2026-12-19; stays awaiting-go until the window agent executes (maintenance-plan.py approved_pending_exec). Prior: nightly:2026-12-14 (cron, unattended): premises 9/9 PASS but DEFERRED by the dispatcher rule "unattended applies only low-risk plans" (risk medium, forward-only DB migration, backup-restore rollback). 2026-12-12: vetted after round-3 review; G5 requires quick_check == ok on the whole 2-line output.
-window: "nightly:2026-12-16"   # 2026-12-14 reslot: operator "backup + clear rollback => nightly, no GO needed". AUTO-BACKUP-GATED, SD-11 pre-approved; backup gate §3.2 (SQLite .backup copy) + restore proof §3.2b. 2026-12-14 post-verify fix: ALONE on the night: its §2.7 push slot (:32-:50 past the hour, ~04:32) leaves no room for a second plan in 03:30-05:00; otel-operator moved to nightly:2026-12-21. Moved off sat-attended:2026-12-19.
+status: vetted   # 2026-12-16 re-plan + review (operator: "rerun all the plans that need to")
+review: ready-for-go@2026-12-16   # re-plan after the 12-16 nightly abort (§3.2b /tmp protected_regular); plan-reviewer r1: ready-for-go, 0 blocking; premises 9/9 PASS live
+               # collided with the kernel's fs.protected_regular=2 in the pod's sticky /tmp; root cause and fix in
+               # §3.2b). Needs a fresh plan-reviewer pass. History: reviewed ready-for-go 2026-12-12 (round 3);
+               # operator 2026-12-14 "backup + clear rollback => nightly, no GO needed" (AUTO-BACKUP-GATED / SD-11);
+               # nightly:2026-12-16 ran §2 + §3.2 green (ok/448/4589=4589/ok) and stopped at §3.2b. Nothing pushed.
+window: "nightly:2026-12-18"   # 2026-12-16 re-slot: ALONE on the night (its §2.7 push slot); SD-11 AUTO-BACKUP-GATED, no GO; takes the night freed by superseded phonon-tts-0.8.2
+               # slot (:32-:50 past the hour, ~04:32) leaves no room for a second plan in 03:30-05:00.
 premises:
   - id: sts-image-is-current
     why: >-
@@ -142,9 +147,7 @@ sops_refs:
   - docs/sops/longhorn.md
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
-generated: "2026-12-03"
-needs_replan: "aborted nightly:2026-12-16 at §3.2b restore proof (pre-push, nothing changed): last line printed `sh: 1: cannot create /tmp/rb-b.db: Permission denied` instead of SAME_OK/DIFF_DETECTED (cp -p keeps plex owner; root exec cannot append in sticky /tmp, likely fs.protected_regular). §3.2 backup gate itself PASSED (ok/448/4589=4589/ok; copies pre-11212-20261216T023604Z.* kept in Databases dir). Fix the gate (e.g. cp without -p, or scratch files under $DBDIR) and re-review; do not re-run as-is."
-needs_replan_since: "2026-12-16"
+generated: "2026-12-03"     # re-planned in place 2026-12-16 (§3.2b rewrite, new §2.8, §3-§5 command audit)
 ---
 
 # Plex Media Server 1.43.5.11079 -> 1.43.6.11212 (no PR)
@@ -269,6 +272,9 @@ FNS
 ```
 
 PASS = `FNS_OK`. Empty `$T`/`$D` = STOP (later gates would run vacuously).
+The `rm` above deliberately spares `$W/rbproof.last` (the in-pod scratch path
+of the previous §3.2b run): §2.8 needs it to remove that run's leftovers by
+exact path.
 
 2.1 Premises:
 
@@ -382,6 +388,41 @@ hour so the outage and the G4 count fall between them. In the nightly
 (03:30 start) that means a push at ~04:32-04:50 after Step 0; in an attended
 day window, the first :32-:50 slot after Step 0.
 
+2.8 Remove THIS PLAN's own earlier restore-proof leftovers, by exact path only
+(added 2026-12-16 after the nightly abort; see §3.2b for the root cause):
+
+```bash
+. /tmp/plex-11212-win/fns.sh
+LAST=$(cat "$W/rbproof.last" 2>/dev/null)
+case "$LAST" in ''|/tmp/plex-11212-rbproof-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) echo "LAST=${LAST:-none}" ;; *) echo "GUARD: unexpected rbproof.last"; LAST=INVALID ;; esac
+[ "$LAST" != INVALID ] && pms env L="$LAST" sh -c '
+  rm -f /tmp/rb-proof.db /tmp/rb-proof.db-wal /tmp/rb-proof.db-shm /tmp/rb-proof.db-journal /tmp/rb-a.db /tmp/rb-b.db
+  if [ -n "$L" ] && [ -d "$L" ]; then rm -f "$L/a.db" "$L/a.db-wal" "$L/a.db-shm" "$L/a.db-journal" "$L/b.db"; rmdir "$L"; fi
+  n=$(ls -d /tmp/rb-proof.db /tmp/rb-proof.db-wal /tmp/rb-proof.db-shm /tmp/rb-proof.db-journal /tmp/rb-a.db /tmp/rb-b.db $L 2>/dev/null | wc -l | tr -d " ")
+  [ "$n" = 0 ] && echo LEFTOVERS_CLEAN || echo "LEFTOVERS_REMAIN $n"'
+```
+
+PASS = `LAST=...` then `LEFTOVERS_CLEAN`. `GUARD: unexpected rbproof.last`
+(the file holds anything but this plan's own `/tmp/plex-11212-rbproof-<TS>`
+shape) or `LEFTOVERS_REMAIN n` = STOP and report; never widen the removal to a
+glob or `rm -r`. The six `/tmp/rb-*` names are the OLD (pre-2026-12-16) §3.2b
+scratch names; the new §3.2b never uses them. Nothing else in the pod's `/tmp`
+is touched (it also holds PMS's own `pms-<uuid>/`, transcoder `.jpg` files and
+`plexinstaller.log`, measured 2026-12-16). Root can delete the plex-owned
+leftovers in sticky `/tmp`: the exec has CAP_FOWNER (CapEff `0xa80425fb`,
+read live 2026-12-16), and the 2026-12-16 run's `rm -f /tmp/rb-a.db
+/tmp/rb-b.db` of plex-owned files did succeed (both absent afterwards).
+State measured live 2026-12-16 (read-only `ls -la` of the six exact paths):
+`/tmp/rb-proof.db-shm` (plex:plex, 32768 B) and `/tmp/rb-proof.db-wal`
+(plex:plex, 0 B), both 03:36 local = the nightly's §3.2b; the other four
+absent. A pod restart clears `/tmp` (container overlay), so on the next run
+both may already be gone: that also reads `LEFTOVERS_CLEAN`.
+Dry-run (zsh, `pms` stubbed to run locally, `/tmp/` remapped to a scratch
+root): no leftovers -> `LAST=none`,`LEFTOVERS_CLEAN`; the two leftovers above
+recreated -> removed, `LEFTOVERS_CLEAN`; a scratch dir left by an aborted
+§3.2b (named in `rbproof.last`) -> removed, `LEFTOVERS_CLEAN`;
+`rbproof.last` containing `/` -> `GUARD: unexpected rbproof.last`, no `rm` run.
+
 ## 3. Steps
 
 3.1 Edit (dry-tested on a scratch copy with BSD sed 2026-12-03; diff is
@@ -430,22 +471,116 @@ the same N from the live DB, `ok`. Copy sizes ~40 MB / ~47 MB. Any
 mismatch = STOP, do not push; delete nothing. (Same commands executed
 successfully in the predecessor window 2026-11-03; its copies
 `pre-11079-20261103T092434Z.*` are still in the dir and read 448 today.)
+Audited 2026-12-16 for the §3.2b defect class:
+- The Databases dir is `plex:plex 2775`: setgid, NOT sticky. The
+  protected_regular rule therefore does not apply, and root's `.backup`
+  output plus the explicit `chown plex:plex` behave as intended.
+- The block PASSED in nightly:2026-12-16 (`ok`/`448`/`4589`=`4589`/`ok`).
+  Its copies `pre-11212-20261216T023604Z.*` (40708096 + 47192064 B,
+  plex:plex) are still in the dir.
+- A re-run takes a NEW timestamped pair. It does not reuse the 2026-12-16
+  pair, because that pair predates any library changes made since.
+- The old pair is housekeeping for the operator (§6). It is not deleted here.
 
 3.2b **Rollback proof, BEFORE the push** (non-destructive):
 
+**Root cause of the 2026-12-16 abort (diagnosed live, read-only, 2026-12-16).**
+The old block printed `sh: 1: cannot create /tmp/rb-b.db: Permission denied`.
+- `kubectl exec` runs as **root** (`id`: `uid=0(root)`; no pod or container
+  `securityContext`), `sh` is dash (`/usr/bin/dash`).
+- The pod's `/tmp` is `root:root 1777` (sticky, world-writable) and the
+  node kernel has `fs.protected_regular = 2` (`/proc/sys/fs/protected_regular`
+  read in the pod).
+- `cp -p` preserved the source owner, so `/tmp/rb-b.db` was **plex:plex**.
+  `printf x >> /tmp/rb-b.db` is an `O_CREAT` open of an existing file in a
+  sticky world-writable dir, owned by neither the opener (root) nor the dir
+  owner (root). `protected_regular` refuses that with EACCES **even for root**:
+  the exec has CAP_DAC_OVERRIDE and CAP_FOWNER (CapEff `0xa80425fb`), and the
+  check does not honour capabilities. So the defect was `cp -p` into sticky
+  `/tmp`, not a stale file. `/tmp/rb-b.db` did not exist before the run,
+  because this plan had never reached §3.2b before. It is absent now because
+  the old block's trailing `rm -f` ran after the failure.
+- The two leftovers, `/tmp/rb-proof.db-wal` (0 B) and `/tmp/rb-proof.db-shm`
+  (32 KiB), are both **plex:plex** at 03:36 local. They come from the line
+  before: Plex SQLite opened the plex-owned `/tmp/rb-proof.db` read-write,
+  the copy is WAL-mode, and as root SQLite chowns new -wal/-shm files to the
+  DB file's owner. The old `rm -f /tmp/rb-proof.db` named only the main file.
+  Left in place, they would have broken the next run too: the same
+  protected_regular rule blocks root's `O_CREAT` open of a plex-owned
+  `rb-proof.db-shm`.
+
+**Fix.** A per-run scratch dir named after the §3.2 timestamp, created by root
+with `mkdir` (no `-p`, umask 077, so mode 0700, root-owned, NOT sticky and
+NOT world-writable, so protected_regular does not apply). Plain `cp`, no
+`-p`, so every scratch file is root-owned. The block cleans up after itself by
+exact names (including the SQLite -wal/-shm/-journal companions), then
+`rmdir`s. Every output line, stderr included, is compared with the exact
+expected text. §2.8 removes earlier leftovers.
+
 ```bash
 . /tmp/plex-11212-win/fns.sh
-test -n "$CP" -a -n "$CPB" -a -n "$SM_BASE" || { echo "GUARD: state missing"; false; }
+test -n "$CP" -a -n "$CPB" -a -n "$SM_BASE" -a -n "$TS" || { echo "GUARD: state missing"; false; }
+RB="/tmp/plex-11212-rbproof-$TS"; print -r -- "$RB" > "$W/rbproof.last"
 pms sh -c "cd \"$DBDIR\" && sha256sum \"$CP\" \"$CPB\" && df -Pk . | tail -1" | tee "$W/copy.sha"
-pms sh -c 'test -d /var/run/s6/services/plex && test -x /usr/bin/s6-svc && command -v sha256sum >/dev/null && command -v pgrep >/dev/null && echo TOOLING_OK || echo TOOLING_MISSING'
-pms sh -c "cd \"$DBDIR\" && cp -p \"$CP\" /tmp/rb-proof.db && \"/usr/lib/plexmediaserver/Plex SQLite\" /tmp/rb-proof.db 'pragma integrity_check; select count(*) from schema_migrations;'; rm -f /tmp/rb-proof.db"
-pms sh -c "cd \"$DBDIR\" && cp -p \"$CP\" /tmp/rb-a.db && cp -p \"$CP\" /tmp/rb-b.db && printf x >> /tmp/rb-b.db && { cmp -s /tmp/rb-a.db \"$CP\" && echo SAME_OK; cmp -s /tmp/rb-b.db \"$CP\" || echo DIFF_DETECTED; }; rm -f /tmp/rb-a.db /tmp/rb-b.db"
+pms sh -c 'test -d /var/run/s6/services/plex && test -x /usr/bin/s6-svc && command -v sha256sum >/dev/null && command -v pgrep >/dev/null && command -v cmp >/dev/null && echo TOOLING_OK || echo TOOLING_MISSING'
+out=$(pms env RB="$RB" SRC="$DBDIR/$CP" sh -c '
+  case "$RB" in /tmp/plex-11212-rbproof-*) ;; *) echo BAD_RB; exit 1;; esac
+  umask 077
+  if mkdir "$RB"; then
+    cp "$SRC" "$RB/a.db" && cmp -s "$SRC" "$RB/a.db" && echo SAME_OK
+    cp "$SRC" "$RB/b.db" && printf x >> "$RB/b.db" && { cmp -s "$SRC" "$RB/b.db"; [ $? -eq 1 ] && echo DIFF_DETECTED; }
+    "/usr/lib/plexmediaserver/Plex SQLite" "$RB/a.db" "pragma integrity_check; select count(*) from schema_migrations;"
+    rm -f "$RB/a.db" "$RB/a.db-wal" "$RB/a.db-shm" "$RB/a.db-journal" "$RB/b.db"
+    rmdir "$RB" && echo SCRATCH_CLEAN
+  else echo SCRATCH_COLLISION; fi' 2>&1)
+print -r -- "$out"
+[ "$out" = "$(printf 'SAME_OK\nDIFF_DETECTED\nok\n%s\nSCRATCH_CLEAN' "$SM_BASE")" ] && echo RB_PROOF_PASS || echo RB_PROOF_FAIL
 ```
 
-PASS = two sha256 lines + free space >= 200000 KiB, `TOOLING_OK` (s6 service
-dir and `/usr/bin/s6-svc` verified present in the 11079 image 2026-12-03;
-`/command/s6-svc` does NOT exist), then `ok` and `$SM_BASE`, then `SAME_OK` and
-`DIFF_DETECTED`. Anything else = STOP, do not push.
+PASS = two sha256 lines + free space >= 200000 KiB, `TOOLING_OK`, then the five
+lines `SAME_OK`, `DIFF_DETECTED`, `ok`, `$SM_BASE`, `SCRATCH_CLEAN`, then
+`RB_PROOF_PASS`. `RB_PROOF_FAIL` = STOP, do not push, delete nothing in the
+Databases dir. A `SCRATCH_COLLISION` means a dir with this run's name already
+exists, so it is a re-run of §3.2b with the same `TS`: run §2.8, which removes
+it via `rbproof.last`, then re-run this block. Do not re-run §3.2 for that.
+
+Why each gate can fail:
+- `SAME_OK` needs `cp` to succeed AND `cmp` to exit 0.
+- `DIFF_DETECTED` needs `cp` AND the append to succeed AND `cmp` to exit
+  **exactly 1**. Exit 2 (missing or unreadable file) prints nothing, so the
+  old `cmp || echo` false-pass shape is gone. Measured live, read-only, on
+  the 2026-12-16 copies: `cmp -s CP CP` = 0, `cmp -s CP CPB` = 1,
+  `cmp -s CP <nonexistent>` = 2.
+- Any stderr, such as tonight's `cannot create ... Permission denied`, lands
+  in `$out` and breaks the exact match.
+
+Dry-run (zsh, `pms` stubbed to run locally with `sh`, `/tmp/` remapped to a
+scratch root, `sqlite3` standing in for Plex SQLite, a WAL-mode DB with 448
+`schema_migrations` rows copied with `.backup`):
+
+| Case | Output |
+|---|---|
+| Clean run | `SAME_OK`,`DIFF_DETECTED`,`ok`,`448`,`SCRATCH_CLEAN`,`RB_PROOF_PASS`, scratch dir gone |
+| Append replayed as failing (tonight's shape, error line in output) | `RB_PROOF_FAIL`, scratch still cleaned |
+| `SM_BASE=447` | `RB_PROOF_FAIL` |
+| Scratch dir pre-created | `SCRATCH_COLLISION`,`RB_PROOF_FAIL`, then §2.8 -> `LEFTOVERS_CLEAN`, then re-run -> `RB_PROOF_PASS` |
+| `b.db` never created (cmp exit 2) | no `DIFF_DETECTED`, `RB_PROOF_FAIL` |
+
+Live read-only measurements of the building blocks (2026-12-16, on the
+nightly's copy `pre-11212-20261216T023604Z.*`):
+- `TOOLING_OK` (with `cmp`).
+- The two sha256 lines, and `/config` at 6424452 KiB available.
+- `file:<CP>?mode=ro&immutable=1` -> `ok`,`448`. An immutable open creates no
+  -wal/-shm.
+- `/tmp` free space on the container overlay: 369 GB. The pod has no
+  ephemeral-storage limit, and the proof needs about 2 x 41 MB.
+- No `/tmp/plex-11212-rbproof-*` exists today.
+
+The write steps (`mkdir`, `cp`, append, `rm`) were not run in the pod: the
+re-plan was strictly read-only. That residual risk is bounded. The block
+runs BEFORE the push, so any in-pod surprise reads `RB_PROOF_FAIL`, which
+is a pre-push STOP with Plex untouched, the same failure mode as
+2026-12-16. It never produces a false PASS.
 
 3.3 Commit and push (shared worktree rules):
 
@@ -476,6 +611,32 @@ Flux webhook delivers; no manual reconcile unless the HR has not picked up the
 new values within 10 min, then `flux reconcile helmrelease plex -n media --with-source` once.
 
 ## 4. Verification
+
+**Live audit, 2026-12-16 re-plan.** Every read-only command in §4 was run once
+against the CURRENT 11079 pod. The writes and the `/tmp` scratch files are
+§3.2b's only, and §4 has none. The in-pod tools §4 uses (`curl`, `grep`,
+`sed`, `tr`, `head`, `sort`, `wc`) are all present in `/usr/bin`. Outputs:
+
+| Gate | Live output on 11079 |
+|---|---|
+| Poll | `/identity` greps the old build `1` and the target `0`, so the poll cannot pass before the roll. Library `200`. |
+| G1 | `...@sha256:6d778d41... 0 2026-12-12T07:35:18Z` |
+| G2 | `True 1.9.0`; helm history rev 19 `deployed` |
+| G4 | `section1=503`, `section2=21`, `section3=20` |
+| G5 | `ok`,`448`, exactly 2 lines; macOS `wc -l` pads with spaces, and the block's `tr -d ' '` handles that |
+| G6 | `1` against the old build string, `lb 200` |
+| G7 | `proxied-auth 200`, `proxied-noauth 401` |
+| G8 | `DRI_OK`, `1 k8s-nuc14-01`, `1`, `1`, negative control `8086%3a0000` -> `0`, `1` |
+| G9 | `1 ['1']`, `1 ['0']`; negative control for a nonexistent StatefulSet `0 []` |
+| §2.5 | `<MediaContainer size="0"` |
+| §2.4 | `8.1h FRESH via backup-cr` (backup 2026-12-15T23:07Z) |
+
+Every object named in §3-§5 exists: `statefulset`, `service`, `httproute`,
+`pvc/plex-config`, `pvc/plex-media-smb`, `cronjob/media-plex-fs-classifier`,
+`helmrelease/plex` in `media`, and `secret/media-manager-tokens`. §2.2 was
+re-run: the target digest is still `sha256:78be67b5...` and the plex.tv
+public and plexpass channels both still read `1.43.6.11212-fa660d0cd`, so the
+target has not drifted.
 
 Every block starts with `. /tmp/plex-11212-win/fns.sh`. Do NOT rely on
 `rollout status` or a fixed sleep (it green-lights the old generation; a first
@@ -706,6 +867,24 @@ pms sh -c "s6-svc -d /var/run/s6/services/plex; sleep 10; \
   s6-svc -u /var/run/s6/services/plex"
 ```
 
+Audit 2026-12-16 (the §3.2b defect class):
+- Every write here happens in the Databases dir (`plex:plex 2775`, not
+  sticky), never in `/tmp`, so protected_regular cannot refuse it. The swap
+  targets are fresh names after the `mv`. `cp -p` is INTENDED here: the
+  restored live DB must stay plex-owned. The explicit `chown` makes that
+  hold either way.
+- The read-write `integrity_check` that runs as root creates
+  `com.plexapp.plugins.library.db-wal/-shm`. SQLite chowns them to the DB
+  owner (plex), so PMS can open them. The 2026-12-16 leftovers prove this
+  live: root-created `/tmp/rb-proof.db-wal/-shm` came out plex:plex.
+- Tools, checked read-only in the 11079 pod: `pgrep` is procps-ng 4.0.4, and
+  `pgrep -c -x 'Plex Media Serv'` printed `1`. `/usr/bin/s6-svc` and
+  `/var/run/s6/services/plex` exist. `/command/s6-svc` does not, and this
+  block never uses it. `mv`, `cp`, `chown`, `cmp` and `mkdir` are all under
+  `/usr/bin`.
+- `mkdir -p rollback-aside-$TS` creates a root-owned dir. The setgid parent
+  gives it group plex. That is harmless, and it is left for the operator.
+
 PASS = `RESTORE_IDENTICAL`, `ok`, `$SM_BASE` (PMS is started only after the
 byte-compare passed). `PMS_STILL_RUNNING` = nothing was swapped; re-run.
 (`pgrep -x` on the 15-char comm, never `pgrep -f`: the `sh -c` line contains
@@ -784,14 +963,31 @@ this plan `status: blocked` with the failing gate.
   `talos-linux-1.14.6` should list `plex-1.43.6.11212` back.
   (`kube-prometheus-stack-94.5.0`, `intel-fleet-0.37.3` and `makemkv-26.12.1`
   already name this plan, checked 2026-12-12.)
-- **Execution class:** `risk: medium` + `rollback_class: backup-restore` keeps
-  this out of SD-10; it needs an operator GO.
+- **Execution class:** AUTO-BACKUP-GATED. `risk: medium` and `rollback_class:
+  backup-restore` keep this plan out of SD-10. It runs unattended in a nightly
+  under SD-11 and the operator's 2026-12-14 rule ("backup + clear rollback =>
+  nightly, no GO"), gated by §3.2 (backup) and §3.2b (restore proof). The
+  2026-12-16 re-plan changes neither fact, and no autonomy override is added.
+  The abort was a defect in the proof gate's own scratch handling. It was not
+  a data-loss risk: it stopped pre-push, as designed.
 - **Repo correction owed (still open since 2026-10-28):** `check-all-versions.py`
   has no release-notes source for `plexinc/pms-docker`, so every Plex build is
   held by G3 as "unavailable". The authoritative source is
   `https://plex.tv/api/downloads/5.json` (`computer.Linux.version`,
   `items_added`, `items_fixed`). Until that lands, every Plex build costs a
   planner run.
-- **Housekeeping (not this plan):** the Databases dir still holds
-  `pre-11079-20261103T092434Z.*` (~87 MB) and `pre-location-fix-20260928_*`
-  copies; 6.3G free, so harmless; leave them for the operator.
+- **Housekeeping (not this plan):** the Databases dir still holds these
+  copies, which the operator should clear later:
+  - `pre-11079-20261103T092434Z.*` (~87 MB);
+  - `pre-location-fix-20260928_*`;
+  - since 2026-12-16, `pre-11212-20261216T023604Z.*` (~88 MB, from the
+    aborted nightly).
+
+  Each run of this plan adds another ~88 MB pair. With 6.4G free that is
+  harmless, so leave them.
+- **In-pod `/tmp` (2026-12-16 lesson):** the exec is root, `/tmp` is sticky
+  1777, and the node kernel has `fs.protected_regular=2`. Root therefore
+  cannot `O_CREAT`-open (`>`, `>>`, a SQLite -wal/-shm) a file there that
+  another uid owns. Any future plan for a root-exec image that writes scratch
+  files must use its own 0700 dir, as §3.2b does now. It must never use
+  `cp -p` into a shared `/tmp`.

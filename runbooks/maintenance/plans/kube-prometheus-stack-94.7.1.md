@@ -2,13 +2,14 @@
 plan_id: kube-prometheus-stack-94.7.1
 component: kube-prometheus-stack
 pr: 678                           # "feat(container): update kube-prometheus-stack ( 94.4.0 → 94.7.1 )", branch
-                                  # renovate/kube-prometheus-stack-94.x, OPEN (measured 2026-12-12 ~17:00 CET). The MAJOR
-                                  # sibling PR #735 (94.4.0 -> 96.2.1, branch renovate/kube-prometheus-stack-96.x) is NOT
+                                  # renovate/kube-prometheus-stack-94.x, OPEN (re-measured 2026-12-16 `gh pr view 678`;
+                                  # 94.7.1 is still the newest 94.x release upstream, so NO retarget). The MAJOR
+                                  # sibling PR #735 (now 94.4.0 -> 96.3.0, retitled 2026-12-16) is NOT
                                   # this plan: it is stage 2 and needs its own plan (section 1.5).
                                   # PATCH sibling PR #661 (94.4.0 -> 94.4.2, branch renovate/kube-prometheus-stack-94.4.x,
                                   # OPEN, `gh pr view 661` 2026-12-14) is SUBSUMED by this bump; Renovate should close it once
                                   # 94.7.1 lands. maintenance-plan.py matches both #661 and #735 to this plan and lists it
-                                  # under STALE (now_target 94.4.2 and 96.2.1; snapshot 2026-12-14 09:03). Report-only:
+                                  # under STALE (now_target 94.4.2 and 96.3.0; snapshot 2026-12-16 08:05). Report-only:
                                   # coverage.json plan_drift has no kube-prometheus-stack row, so plan-refine neither
                                   # retargets this plan nor sets needs_replan.
 kind: chart
@@ -77,8 +78,8 @@ finding_refs: [F-ec382720, F-679e160b]   # `policy-cli.py finding list --grep ku
                                          # chart 94.4.0 → 94.7.1 (minor)", no longer "94.4.0 -> 94.6.0") and
                                          # F-679e160b (security, KSM v2.20.0 image). F-fc936789 is a plan-template finding about
                                          # alert-gate keys (honoured in section 4, G6), not something this plan answers.
-review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+status: vetted   # 2026-12-16 re-plan + review (operator: "rerun all the plans that need to")
+review: ready-for-go@2026-12-16   # re-plan on values ee6e1c58c; plan-reviewer r1: ready-for-go, 0 blocking; premises 15/15 PASS live
 window: "sat-attended:2026-12-26"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): moved OFF nightly:2026-12-21 - derived class is now HUMAN-GATED (not pre-approved: touches flux), so attended with an operator GO. exclusive: true -> alone in the slot; 40/160 min, risk 1/10. Earliest attended slot that is not fixed/exclusive.
 premises:
   - id: helmrelease-still-pinned-94.4.0
@@ -91,10 +92,21 @@ premises:
     expect_exact: "1"
   - id: values-unchanged-since-render
     why: >-
-      Section 1.3 render diff was taken with helmvalues.yaml at 9c78ae847. A later values commit could add an image override
-      or flag that changes what restarts (for example a Prometheus version pin); then the render claims are stale: re-plan.
+      Section 1.3 render diff was RE-taken 2026-12-16 with helmvalues.yaml at ee6e1c58c (re-plan; was 9c78ae847, the only
+      values commit in between is ee6e1c58c, which disables the stock KubeQuotaExceeded rule). A later values commit could
+      add an image override or flag that changes what restarts (for example a Prometheus version pin); then the render
+      claims are stale: re-plan.
     run: git log -1 --format=%h -- kubernetes/apps/monitoring/kube-prometheus-stack/app/helmvalues.yaml
-    expect_exact: "9c78ae847"
+    expect_exact: "ee6e1c58c"
+  - id: kqe-loaded-exactly-once
+    why: >-
+      ee6e1c58c disables the chart's stock KubeQuotaExceeded and re-declares it in ci-runner-alerts.yaml; G5b asserts the
+      rule is still loaded exactly ONCE after the chart bump (94.7.1 dropping the disable key would load it twice). It must
+      read 1 now or that gate cannot fail. Measured 2026-12-16 ~08:40 CET: 1 (group kubernetes-resources.overrides, file
+      monitoring-ci-runner-alerts-*, health ok, inactive); the same read for the nonexistent name KubeQuotaExceededX
+      printed 0 (negative control: the count is not constant).
+    run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules?rule_name%5B%5D=KubeQuotaExceeded' | grep -o -F '"name":"KubeQuotaExceeded"' | wc -l
+    expect_exact: "1"
   - id: helmrelease-is-ready
     why: Never start from a HelmRelease that is already failing; a pre-existing Ready=False would be blamed on this bump.
     run: kubectl get helmrelease -n monitoring kube-prometheus-stack -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
@@ -155,9 +167,8 @@ sops_refs:
   - docs/sops/monitoring.md
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-12"
-needs_replan: "premise-fail: values-unchanged-since-render: got 'ee6e1c58c', want exactly '9c78ae847'"
-needs_replan_since: "2026-12-16"
+generated: "2026-12-12"            # re-planned in place 2026-12-16 after premise-fail values-unchanged-since-render
+                                   # (ee6e1c58c); re-rendered with the current values, target 94.7.1 unchanged
 ---
 
 # kube-prometheus-stack chart 94.4.0 -> 94.7.1 (stage 1 of 2)
@@ -194,7 +205,37 @@ Stage 2 restarts both, and Prometheus v3.17.0 was published 2026-12-11T09:08:54Z
 release notes were NOT read for this plan; GitHub API budget was exhausted at the time, and they belong to the stage-2
 plan anyway). Landing 94.7.1 first also shrinks PR #735 to a pure 94.7.1 -> 96.2.1 diff (Renovate rebases it).
 
-### 1.3 Render evidence (measured 2026-12-12)
+### 1.3 Render evidence (measured 2026-12-12, RE-RENDERED 2026-12-16 with the current values)
+
+**Re-plan 2026-12-16.** plan-refine flagged `premise-fail: values-unchanged-since-render: got 'ee6e1c58c'`.
+`git log 9c78ae847..HEAD -- .../kube-prometheus-stack/app/helmvalues.yaml` lists exactly ONE commit:
+`ee6e1c58c fix(ci-runner): farm admission waits for limits.cpu quotas; KubeQuotaExceeded skips the farm quota`
+(2026-12-15). Its whole values diff is three lines under `defaultRules.disabled`:
+`+ KubeQuotaExceeded: true` (plus a comment); the same commit re-declares the rule in `ci-runner-alerts.yaml`
+(group `kubernetes-resources.overrides`) with the stock expression `unless` the `ci-runner/ci-runner-farm-quota`
+quota. (The other commits under `kube-prometheus-stack/app/` since 9c78ae847 touch only standalone
+`*-alerts.yaml` PrometheusRules, not the chart values, and do not enter the render.) Live state already equals HEAD:
+the `values.yaml` key of ConfigMap `monitoring/kube-prometheus-stack-values` is byte-identical to `helmvalues.yaml` at
+ee6e1c58c (`diff` empty), the live chart rule `kube-prometheus-stack-kubernetes-resources` holds 0 `KubeQuotaExceeded`
+rules, and Prometheus loads exactly one (from `ci-runner-alerts`).
+
+Re-render 2026-12-16 (same charts: `helm pull` printed the same digests `sha256:e7ca07e1...` for 94.4.0 and
+`sha256:1b402fdd...` for 94.7.1; helm v4.3.2, server v1.36.0, `--include-crds`), four renders, all exit 0, 119 objects
+each, object-by-object compare with the same label/sha stripping as below:
+
+| Compare | Differing objects |
+|---|---|
+| 94.4.0 @9c78ae847 values vs 94.4.0 @ee6e1c58c values | 1: `PrometheusRule/kube-prometheus-stack-kubernetes-resources` loses the stock `KubeQuotaExceeded` alert (already live) |
+| 94.7.1 @9c78ae847 vs 94.7.1 @ee6e1c58c | 1: the same rule removal, so **the `defaultRules.disabled.KubeQuotaExceeded` key is honoured by 94.7.1 too** |
+| **94.4.0 @ee6e1c58c vs 94.7.1 @ee6e1c58c (this plan)** | **3: KSM Deployment image v2.20.0 -> v2.21.0; admission-create / -patch Jobs certgen 1.11.1 -> 1.11.2** |
+| 94.4.0 @9c78ae847 vs 94.7.1 @9c78ae847 (2026-12-12 reproduction) | the same 3 |
+
+Conclusion: the values change does not alter what this plan restarts. No CRD schema change, no PrometheusRule or
+alert change from the chart hop (all 30 chart PrometheusRules render identical between 94.4.0 and 94.7.1 with the
+current values), no ServiceMonitor/dashboard change; Prometheus, Alertmanager, operator and node-exporter specs
+identical. `KubeQuotaExceeded` renders 0 times in both the 94.4.0 and 94.7.1 chart output. The one new runtime
+interaction is that the re-declared `KubeQuotaExceeded` reads `kube_resourcequota` from KSM (section 6, alert re-keying;
+gate G5b). Original 2026-12-12 evidence follows.
 
 Pulled `oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack` 94.4.0 (digest
 `sha256:e7ca07e1...`), 94.7.1 (`sha256:1b402fdd...`) and 96.2.1 (`sha256:72ab66b5...`). Rendered each with
@@ -244,7 +285,9 @@ Release v2.21.0 (published 2026-12-09T17:06:20Z, not a prerelease). Its notes li
    `grep -rn` over `kubernetes/ runbooks/ docs/` (`*.yaml *.json *.py *.sh`, plans excluded) for
    `kube_pod_resourceclaim`, `kube_(validating|mutating)webhookconfiguration`, `kube_validatingadmissionpolic`,
    `kube_pod_init_container_resource_(requests|limits)`, `kube_serviceaccount`, `kube_cronjob_next_schedule`: **0
-   hits**. The rendered 94.7.1 chart (rules + dashboards) references none of these metrics either. G3 uses the
+   hits** (re-run 2026-12-16 after ee6e1c58c: still 0; the new override rule reads `kube_resourcequota`, which v2.21.0
+   does not change). The rendered 94.7.1 chart (rules + dashboards) references none of these metrics either (re-checked
+   on the 2026-12-16 render: 0 matches). G3 uses the
    `node`-label removal as its proof that the new binary is the one being scraped.
 5. *"Parse CronJob schedules like `robfig/cron`"* -> only affects `kube_cronjob_next_schedule_time`, read by nothing
    here (same grep).
@@ -262,7 +305,7 @@ handles that explicitly.
 
 ### 1.5 Stage 2 (not this plan)
 
-96.2.1 needs its own plan, `depends_on: [kube-prometheus-stack-94.7.1]`, with the Prometheus v3.17.0 release-note read,
+96.x (PR #735, now 96.3.0 as of 2026-12-16; coverage dispatches it as group `kube-prometheus-stack-96.3.0`) needs its own plan, `depends_on: [kube-prometheus-stack-94.7.1]`, with the Prometheus v3.17.0 release-note read,
 a TSDB-safe restart procedure (PVC `prometheus-kube-prometheus-stack-db-prometheus-kube-prometheus-stack-0`, PV
 `prometheus-tsdb`), an Alertmanager restart gate (silences/notification log survive on its own volume or not), and the
 24 h Talos-lookback rule of section 1.6 as a hard constraint (there a Prometheus restart is certain, not hypothetical).
@@ -321,6 +364,13 @@ export SCR=${TMPDIR:-/tmp}/kps9471-window-$(date +%Y%m%d); mkdir -p "$SCR"
    label, G3 pod image, G3 restarts, G3 self-report, G3 v2.21-only metric, G3 node label, G6 Alertmanager refresh), and
    on doctored snapshots: a clean v2.21.0 result printed `COMPARE_PASS`; a crash-looping KSM (restarts 3, not Ready,
    `up`=0, no `kube_pod_info`) printed four G3 failures. Every gate was seen failing.
+   **Re-run 2026-12-16 08:10 CET with the re-plan's `kqe_rules` addition** (live, read-only): `snap.py` printed
+   `SNAPSHOT_OK` with `kqe_rules 1`; `cmp.py before before ...` printed `COMPARE_FAIL` with the same 7 lines (G2, G3 x5,
+   G6 Alertmanager refresh). Doctored from that live baseline: v2.21.0-clean -> `COMPARE_PASS`; `firing +
+   KubeQuotaExceeded` -> `G6 NEW firing alerts ['KubeQuotaExceeded']`; Watchdog removed -> `G6 Watchdog NOT firing
+   (positive control lost)`; `kqe_rules 2` (stock rule re-enabled next to the override) -> `G5 rules 641 -> 642` +
+   `G5b KubeQuotaExceeded loaded 2 times ...`; `kqe_rules 0` (override file dropped) -> three G5 lines + `G5b ... loaded
+   0 times`.
 
 ```bash
 cat > "$SCR/snap.py" <<'PY'
@@ -346,6 +396,7 @@ s = {
   "down_pools": sorted(set(x["scrapePool"] for x in t if x["health"] != "up")),
   "rule_groups": len(g), "rules": len(r), "rule_files": len(set(y["file"] for y in g)),
   "rules_not_ok": sorted(x["name"] for x in r if x["health"] != "ok"),
+  "kqe_rules": sum(1 for x in r if x["name"] == "KubeQuotaExceeded"),
   "firing": sorted(set(x["name"] for x in r if x.get("state") == "firing")),
   "prometheusrule_objects": len(kj("prometheusrule", "-A")["items"]),
   "pod_uids": {p["metadata"]["name"]: p["metadata"]["uid"] for p in pods if p["metadata"]["name"].startswith(keep)},
@@ -369,7 +420,7 @@ for k in ("targets_total", "rule_groups", "rules", "prometheusrule_objects"):
 json.dump(s, open(sys.argv[1], "w"), indent=1, sort_keys=True)
 print("SNAPSHOT_OK", {k: s[k] for k in ("targets_total", "targets_up", "rule_groups", "rules", "rule_files", "prometheusrule_objects",
       "ksm_pods", "ksm_series_v2_20", "ksm_series_v2_21", "ksm_new_metric", "ksm_init_node_label", "ksm_pod_info", "ksm_node_info",
-      "ksm_up", "am_watchdog", "grafana_ds_plugins", "dash_cms", "cr_chart_label")})
+      "ksm_up", "am_watchdog", "grafana_ds_plugins", "dash_cms", "cr_chart_label", "kqe_rules")})
 PY
 cat > "$SCR/cmp.py" <<'PY'
 import json, sys
@@ -403,6 +454,7 @@ for k in ("rule_groups", "rules", "rule_files", "prometheusrule_objects"):
     chk(a[k] == b[k], f"G5 {k} {b[k]} -> {a[k]}")
 chk(a["rule_files"] == a["prometheusrule_objects"], f"G5 loaded rule files {a['rule_files']} != PrometheusRule objects {a['prometheusrule_objects']}")
 chk(not a["rules_not_ok"], f"G5 rules not ok {a['rules_not_ok'][:10]}")
+chk(a["kqe_rules"] == 1, f"G5b KubeQuotaExceeded loaded {a['kqe_rules']} times (want exactly 1: the ci-runner-alerts override)")
 chk("Watchdog" in a["firing"], "G6 Watchdog NOT firing (positive control lost)")
 chk(a["am_watchdog"] >= 1 and (a["am_watchdog_updated"] or "") > (b["am_watchdog_updated"] or ""), f"G6 Alertmanager Watchdog not refreshed: {b['am_watchdog_updated']} -> {a['am_watchdog_updated']}")
 new = sorted(set(a["firing"]) - set(b["firing"]))
@@ -463,7 +515,13 @@ kubectl create --dry-run=server -f "$SCR/good-rule.yaml" 2>&1 | grep -c 'created
    2026-12-12T15:54Z, Ready), `ksm_series_v2_20 1`, `ksm_series_v2_21 -1`, `ksm_new_metric -1`,
    `ksm_init_node_label 76`, `ksm_pod_info 368`, `ksm_node_info 3`, `ksm_up 1`, `am_watchdog 1`,
    `grafana_ds_plugins 14`, `dash_cms 36`, `cr_chart_label kube-prometheus-stack-94.4.0`; firing: Watchdog,
-   VoiceShowWrongBuild; no down pools. (`ksm_init_node_label` and `ksm_pod_info` move with pod churn: the reviewer read
+   VoiceShowWrongBuild; no down pools. Refreshed 2026-12-16 08:10 CET after the ee6e1c58c re-plan: `targets_total 122`,
+   `targets_up 122`, `rule_groups 151`, `rules 641` (unchanged: ee6e1c58c removed the stock KubeQuotaExceeded and added
+   the override, net 0), `rule_files 100` = `prometheusrule_objects 100`, `kqe_rules 1`, KSM on `:v2.20.0` (restarts 16,
+   Ready, same pod `...-7b6ccf5b96-wzzj2`), `ksm_series_v2_20 1`, `ksm_series_v2_21 -1`, `ksm_new_metric -1`,
+   `ksm_init_node_label 100`, `ksm_pod_info 383`, `ksm_node_info 3`, `ksm_up 1`, `am_watchdog 1`,
+   `grafana_ds_plugins 14`, `dash_cms 36`, `cr_chart_label kube-prometheus-stack-94.4.0`; firing: Watchdog,
+   VoiceShowWrongBuild; no down pools; `rules_not_ok` empty. (`ksm_init_node_label` and `ksm_pod_info` move with pod churn: the reviewer read
    85 and 371 minutes earlier.) The gates compare against `before.json` taken in the window, not against these numbers; a baseline far
    from them (for example fewer than 140 rule groups) is a reason to stop and look first.
 
@@ -553,6 +611,14 @@ PASS = `COMPARE_PASS` (exit 0) **and** G1 **and** G8. Each gate, what it reads, 
   `/api/v1/rules` while its object still exists, which prints `G5 loaded rule files 98 != PrometheusRule objects 99`.
   `rules_not_ok` must be empty.
   CONTROL: metric prometheus_rule_group_rules — premise floor (638 on 2026-12-12); the gate itself reads `/api/v1/rules`
+- **G5b CONTENTS ASSERTION: the ee6e1c58c override survives the chart bump** — `KubeQuotaExceeded` is loaded exactly
+  once (`kqe_rules == 1`, the `ci-runner-alerts` copy). Guards against 94.7.1 ignoring `defaultRules.disabled.KubeQuotaExceeded`
+  (the stock rule would come back next to the override, re-introducing the ci-runner farm-quota false page) and against
+  the override being dropped. The render shows 94.7.1 honours the key; this gate measures it in Prometheus. Failure prints
+  `G5b KubeQuotaExceeded loaded 2 times ...` (and `G5 rules 641 -> 642`) or `... loaded 0 times`. Seen failing on doctored
+  snapshots (pre-check 5); premise `kqe-loaded-exactly-once` proves it reads 1 before the change, and the same read for a
+  nonexistent rule name prints 0 (negative control).
+  CONTROL: metric prometheus_rule_group_rules — rule-name read of `/api/v1/rules`, 1 at baseline
 - **G6 Alerts, with a control.** No alertname firing that was not firing in `before.json`, AND `Watchdog` still firing
   in Prometheus, AND Alertmanager holds a Watchdog alert whose `updatedAt` is newer than the baseline's (proves the
   Prometheus -> Alertmanager path delivered after the change). **Keyed by alertname on purpose** (F-fc936789): the KSM
@@ -584,7 +650,7 @@ Do not accept "HelmRelease Ready" as the result: on its own it is G1, the floor.
 Nothing in this change is forward-only: CRD schemas are identical, KSM is stateless (no PVC), no data directory or
 schema changes, Prometheus and Alertmanager are not restarted. The rollback is a plain revert and is symmetric.
 
-1. Trigger: `COMPARE_FAIL` on G2, G3 (beyond the single-liveness-restart caveat), G4, G5, G6 or G7, or G8 printing `0`,
+1. Trigger: `COMPARE_FAIL` on G2, G3 (beyond the single-liveness-restart caveat), G4, G5, G5b, G6 or G7, or G8 printing `0`,
    still present after one re-run 10 minutes later; or G1 not `94.7.1 deployed True` 15 minutes after the push; or a
    KSM CrashLoopBackOff in step 3.4 (do not wait 15 minutes for that one).
 2. Revert and push (separate calls; verify the subject):
@@ -618,7 +684,14 @@ schema changes, Prometheus and Alertmanager are not restarted. The rollback is a
 - **Alert re-keying side effect.** Any `kube_*`-based alert that is firing at the time re-keys onto the new KSM pod's
   `instance` label: the old instance resolves and the new one goes through its `for:` again, which can produce one
   resolved+re-fired Telegram pair per such alert. At authoring time none of the six firing alerts reads a `kube_*`
-  series, so none is expected.
+  series, so none is expected. Re-plan 2026-12-16: the new `KubeQuotaExceeded` override (ee6e1c58c) reads
+  `kube_resourcequota` from KSM but aggregates `max without (instance, job, type)` / `max by (cluster, namespace,
+  resourcequota)`, so it does not double-count during the surge overlap of old and new KSM pod; it was `inactive` at
+  08:10 CET. Firing at that time: Watchdog, VoiceShowWrongBuild only (neither reads `kube_*`).
+- **coredns-1.50.10 (repo correction, not edited here):** its `conflicts_with` entry for this plan says "restarts
+  Prometheus". The render (section 1.3, re-taken 2026-12-16) shows this plan replaces only the KSM pod; Prometheus is
+  not restarted. Its `kube_*`-based gates are still perturbed by the KSM swap, so the entry may stand on that ground,
+  but its stated reason is wrong.
 - **Window suggestion (the window agent assigns):** an otherwise empty slot before 2026-12-19, e.g. `nightly:2026-12-15`
   or `nightly:2026-12-16`. Not `sat-attended:2026-12-19` (helm-drift-detection, and since the 2026-12-14 operator GO
   also plex-1.43.6.11212, which runs first in that already-full slot),

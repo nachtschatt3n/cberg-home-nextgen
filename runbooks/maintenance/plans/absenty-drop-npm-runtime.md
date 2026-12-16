@@ -7,10 +7,13 @@ current: "node + npm installed in the Dockerfile `base` stage, inherited by `pro
 target: "node + npm confined to the build stages (`assets`, `dev`); `production` runtime is node-free"
 update_type: refactor                 # Dockerfile stage restructure, no dependency version moves
 risk: low
-est_duration_min: 90   # Raised from 60 on 2026-09-20 (no local docker build on the
-                       # executor host; freeze + suspend sequencing). Does NOT fit
-                       # nightly or sat-attended (70-min schedulable budget each);
-                       # only sun-attended (180). See §10.
+est_duration_min: 65   # 2026-12-16 re-plan: 90 -> 65. The 90 carried a 15-min
+                       # in-window dev-lane soak and a human browser check; both are
+                       # gone (§10: the dev auto-roll is not awaited, the browser check
+                       # is redundant with §7.5 byte identity). Built from measured CI
+                       # times (PR CI 6.4 min, no-cache push build 9.9 min, 2026-12-14).
+                       # Fits the nightly schedulable budget (90 - 20 = 70). §9.1 has
+                       # explicit time stops so an overrun ends in a safe resting state.
 needs_reboot: false
 touches:
   namespaces: [my-software-development, my-software-production, arc-build]
@@ -22,54 +25,87 @@ touches:
     - ciliumnetworkpolicy/absenty-build-egress  # arc-build: the runner's egress (registry, GitHub)
   shared: [arc-build, monitoring]  # the in-cluster ARC build pool; perturbed by the cilium
                                # CNP plan and by node reboots (see §11.2)
-depends_on: [absenty-production-rebaseline]   # split out of §2.0 on 2026-12-14 (reviewer
-                               # correction: §2.0 had no owner in the pipeline). That plan
-                               # rolls production to the current-source build; this one
-                               # stays un-runnable until it is executed, soaked >= 24h,
-                               # and §4.5 re-captured (premise artifact-under-test-is-unchanged).
+depends_on: []   # 2026-12-16: absenty-production-rebaseline EXECUTED green in the nightly
+                 # (6c23393ab, production -> production-20261214221827, pod started
+                 # 2026-12-16T02:38:17Z) and was retired (d4543a586). The remaining
+                 # condition, the >= 24h soak, is now the premise
+                 # baseline-pod-soaked-24h-clean, which fails before 2026-12-17T02:38:17Z.
 # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
 conflicts_with:
   - talos-linux-1.14.6                # (b) rolls/reboots all nodes; evicts arc-build runners + absenty pods mid-build/roll
   - etcd-timeouts-5000-500            # (b)+(c) etcd restart on all CPs; suspends/resumes ImageUpdateAutomations vs §9.1 step 4
   - app-template-5.4.0                # (a) same objects: helmrelease/absenty + chart line in both absenty helmrelease.yaml
-  - absenty-production-rebaseline     # (d) declared depends_on; must execute + soak >=24h in an earlier window
   - longhorn-priority-class-critical  # (b) detaches all Longhorn volumes, scales absenty pods to 0, suspends Flux
   - longhorn-1.13.0                   # (b) one-way storage engine swap under absenty PVCs + Flux storm
   - flux-oci-chart-sources            # (b) stage 6 rolls cilium (CNI under runner egress CNP) and longhorn-manager
   - talos-power-tuning-ab             # (c) A/B CI_NOT_QUIET gate cannot be judged while this plan's ARC builds run
   - flux-reconciler-impersonation     # (b) swaps Flux reconcile identity under helmrelease/absenty roll + IUA
-  # pruned earlier (dead refs): cilium-1.20.5
+  - helm-drift-detection              # (a) same helmrelease/absenty (production tag bump = Helm upgrade); (c) its P1 no-Helm-upgrade gate unjudgeable mid-roll
+  # pruned earlier (dead refs): cilium-1.20.5; 2026-12-16: absenty-production-rebaseline (executed + retired)
+  # helm-drift-detection added 2026-12-16 (reviewer): it named only the retired
+  # absenty-production-rebaseline for this object, so the dead ref had been the
+  # only thing pairing the two; its own file does not list this plan yet (§11.2).
 capability_change: false
 rollback_class: git-revert    # The production runtime is Rails + puma and never
                               # invokes npm; npm is present only through stage
                               # inheritance. Removing it changes the image's SHAPE,
                               # not what the software can do. Undo = revert the
                               # Dockerfile commit and rebuild (§9.2).
-status: blocked   # 2026-12-14 final scheduler: BLOCKED: depends_on absenty-production-rebaseline (not executed, needs its own review) + >=24h soak + §2.0 <BASELINE_TAG> one-edit re-plan (§12 Q1 ANSWERED 2026-12-14: committed as absenty PR #123, unmerged) then re-review; no merges to absenty prod/dev meanwhile. Earliest sun-attended 2027-01-03
-window: null   # 2026-12-14: blocked, no window
-               # and sat-attended budgets, §7.4 needs a browser check, and §12 Q1
-               # needs an operator decision. Not a Monday (§11.1). Not before
-               # absenty-production-rebaseline has soaked >= 24h AND this plan has
-               # been re-captured and re-reviewed. 2026-12-20 is full (180 - 100 =
-               # 80 < 90) and 2026-12-27 is exclusive: realistically 2027-01-03.
+status: vetted   # 2026-12-16 re-plan + review (operator: "rerun all the plans that need to")
+review: ready-for-go@2026-12-16   # re-plan after rebaseline landed (6c23393ab); reviewer r2 needs-fix (1 blocking: build-run selection) fixed by coordinator, selection verified live incl. negative control; vuln-split prose trimmed (public repo); soak premise SOAKING until 2026-12-17T02:38Z by design
+window: "nightly:2026-12-23"   # 2026-12-16 re-slot: SD-10 AUTO-NIGHT, no GO; ALONE (65 of 70 usable min); soak premise clears 2026-12-17T02:38Z, 12-18 taken by plex
+               # (the 2026-12-17 nightly starts 02:30Z, 8 min before the soak premise
+               # can pass). Any day of the week (§11.1).
 premises:
   - id: artifact-under-test-is-unchanged
     why: >-
-      PLACEHOLDER BY DESIGN (2026-12-14). §4.5's digests and §7.5's within-lane
-      identity assertion describe the image production runs at the moment §4.5
-      is captured. The deployed image is production-20261102132014, which
-      PREDATES production HEAD 7cc71917, so it is not a same-source baseline.
-      The plan absenty-production-rebaseline (depends_on) rolls production to
-      the ImagePolicy's newest current-source tag, which is not knowable today:
-      the 2026-12-14 Monday rebuild had not published at authoring (08:20Z) and
-      the target moves weekly. <BASELINE_TAG> therefore fails closed on
-      every run. The re-plan after the roll replaces EVERY <BASELINE_TAG> in
-      this file with the rolled tag in ONE edit, together with the re-captured
-      §4.5 / §4.2 / §4.4 / §7.3 values. `kubectl exec` is not permitted in a
-      premise, so this asserts identity of the deployed artifact; §4.3/§7.2
-      inspect its contents.
+      FILLED 2026-12-16 (was the <BASELINE_TAG> placeholder). §4.5's digests and
+      §7.5's within-lane identity assertion describe the image production runs
+      when §4.5 was captured: production-20261214221827, rolled by the executed
+      and retired absenty-production-rebaseline (6c23393ab, registry created
+      2026-12-14T22:21:39Z, after production HEAD 7cc71917's commit time). Any
+      other deployed tag means §4.5 no longer describes the artifact under test,
+      so this fails closed. `kubectl exec` is not permitted in a premise, so this
+      asserts identity of the deployed artifact; §4.3/§7.2 inspect its contents.
+      Measured 2026-12-16 07:08Z: PASS.
     run: kubectl get deploy -n my-software-production absenty -o jsonpath='{.spec.template.spec.containers[0].image}'
-    expect_exact: "ghcr.io/nachtschatt3n/absenty:<BASELINE_TAG>"
+    expect_exact: "ghcr.io/nachtschatt3n/absenty:production-20261214221827"
+  - id: baseline-pod-soaked-24h-clean
+    why: >-
+      ADDED 2026-12-16; replaces the depends_on on the retired rebaseline plan
+      with its real remaining condition. The baseline pod started
+      2026-12-16T02:38:17Z, so the >= 24h soak ends at epoch 1797475097
+      (2026-12-17T02:38:17Z). One line per production pod: image, startTime,
+      ready, restartCount, then a verdict that awk computes from the executor's
+      clock (POSIX `srand()` seeds from the time of day and returns the PREVIOUS
+      seed, so the call in the main block returns the epoch the BEGIN call set;
+      no `;` because plan-premises.py refuses it anywhere in the string). FAILS while the time is before the soak end
+      (SOAKING-until-...), on any container restart (restarts!=0), on a pod that
+      is not ready, on a second pod (two lines), on a recreated pod (startTime
+      changes: the soak evidence then belongs to a different pod, so re-plan with
+      the new start), and on no pod (empty output fails closed). Measured
+      2026-12-16 07:08Z: `... start=2026-12-16T02:38:17Z ready=true restarts=0
+      SOAKING-until-2026-12-17T02:38:17Z`, i.e. FAIL, as intended. Pass state
+      reachable: the same pipeline with the cutoff set to 1797400000 (in the past)
+      printed `... SOAKED-24h`. Known-bad input: the dev-lane pod printed
+      `...development-20261214221317 start=2026-12-14T22:20:28Z ...`, which
+      cannot equal the expected line.
+    run: >-
+      kubectl get pod -n my-software-production -l app.kubernetes.io/name=absenty
+      -o jsonpath='{range .items[*]}{.spec.containers[0].image} start={.status.startTime} ready={.status.containerStatuses[0].ready} restarts={.status.containerStatuses[0].restartCount}{"\n"}{end}'
+      | awk 'BEGIN{srand()} {now=srand()} {print $0, (now < 1797475097 ? "SOAKING-until-2026-12-17T02:38:17Z" : "SOAKED-24h")}'
+    expect_exact: "ghcr.io/nachtschatt3n/absenty:production-20261214221827 start=2026-12-16T02:38:17Z ready=true restarts=0 SOAKED-24h"
+  - id: pr-123-head-is-the-reviewed-commit
+    why: >-
+      ADDED 2026-12-16. §9.1 step 2 merges absenty PR #123. This pins WHAT gets
+      merged to the single reviewed commit e49ac041 (Dockerfile only, +34/-13,
+      stages base 4 / nodebase 44 / assets 71 / gems 81 / production 105 / dev
+      141). A force-push or an extra commit on the PR branch fails it closed.
+      Reads the remote-tracking ref, so §3.0's `git fetch origin` must run first
+      (same freshness caveat as the two SHA premises). Measured 2026-12-16:
+      local ref and `git ls-remote` both e49ac0411cb6bf7616c854cbcad6eb305392f1b4.
+    run: git --git-dir=/Users/mu/code/absenty/.git rev-parse origin/build/node-free-production-runtime
+    expect_exact: e49ac0411cb6bf7616c854cbcad6eb305392f1b4
   - id: production-source-is-unchanged
     why: >-
       ADDED 2026-12-12, replacing no-newer-production-tag-has-been-published.
@@ -93,26 +129,35 @@ premises:
       closed. Same freshness caveat as above.
     run: git --git-dir=/Users/mu/code/absenty/.git rev-parse origin/development
     expect_exact: caea96c5c38750ac1fdb80f4c5ebd7339ad2ca5c
-  - id: production-image-automation-is-live-not-broken
+  - id: production-image-automation-is-gated
     why: >-
-      ADDED 2026-09-20, replacing a stale and inverted prose claim that this
-      automation was Ready=False. Measured 2026-12-12: ready=True
-      suspend=[true] (the suspend is committed in git, 6194c9f11, §9.1). What
-      this asserts is `ready=True`; `suspend` may be unset, true or false,
-      because §9.1 step (4) lifts it after §7 passes and this premise must not
-      fail on a correctly gated or correctly ungated automation.
+      Renamed and TIGHTENED 2026-12-16 (was production-image-automation-is-live-not-broken,
+      which accepted suspend true, false or unset). The sequencing in §9.1 and
+      the whole rollback in §9.2 rely on the gate being ON when the plan starts:
+      with it on, the promotion merge publishes production-<NEW_TS> without
+      rolling, the hand-bump is the only roll, and a revert of the hand-bump
+      sticks. With it off, the automation would roll production ~10-40 min after
+      the promotion CI, unattended and before §7, and a reverted pin would be
+      rewritten back to the new tag. So suspend must be exactly true at start;
+      §9.1 step 4 lifts it only after §7 passes. Ready=True is still required
+      (a suspended automation still reports Ready=True, so Ready alone is not
+      the gate). Measured 2026-12-16: `ready=True suspend=[true]` (PASS).
     run: kubectl get imageupdateautomation -n my-software-production absenty-image-updates -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} suspend=[{.spec.suspend}]'
-    expect_matches: '^ready=True suspend=\[(true|false)?\]$'
+    expect_exact: "ready=True suspend=[true]"
 # auto_execute RETIRED 2026-08-26 (P2.1b) — execution class is now DERIVED
 # from capability_change/rollback_class per runbooks/autonomy-policy.yaml.
-security_ref: F-fb685199              # live security driver on the deployed production
-                                      # image; detail is DB-only. (Historical driver
-                                      # F-fec7ea4b is resolved, 2026-08-19.)
-finding_refs: [F-fb685199, F-e5ecafdf, F-856e1ff1]  # F-e5ecafdf = the suspended production
+security_ref: F-fb685199              # security driver; detail is DB-only. Still open
+                                      # 2026-12-16, last seen 02:19Z, i.e. BEFORE the
+                                      # 02:38Z rebaseline roll; expect the next sweep to
+                                      # re-key it onto production-20261214221827 (§1a).
+                                      # (Historical driver F-fec7ea4b resolved 2026-08-19.)
+finding_refs: [F-fb685199, F-e5ecafdf, F-17c22fd6]  # F-e5ecafdf = the suspended production
                                         # ImageUpdateAutomation; §9.1 step (4) lifts it.
-                                        # F-856e1ff1 = the open finding on the deployed DEV
-                                        # tag; §9.1 step 2's dev rebuild touches it, but the
-                                        # dev lane keeps node, so it may only partly clear (§1a).
+                                        # F-17c22fd6 = the open finding on the deployed DEV
+                                        # tag development-20261214221317 (replaces F-856e1ff1,
+                                        # resolved 2026-12-16 when dev rolled off its tag);
+                                        # §9.1 step 2's dev rebuild touches it, but the dev
+                                        # lane keeps node, so it may only partly clear (§1a).
 sops_refs:
   - docs/sops/vulnerability-disclosure.md
   - docs/sops/self-built-image-rebuild.md
@@ -147,8 +192,10 @@ deployed `production-20261102132014`. F-fec7ea4b (the original driver) is
 answers **F-e5ecafdf** (the suspended production ImageUpdateAutomation): §9.1
 step (4), lifting the suspend after §7 passes, is what closes it.
 
-**F-856e1ff1** (open, on the deployed dev tag `development-20261207165138`,
-checked 2026-12-14) is also listed. §9.1 step 2 rebuilds and rolls the dev
+**F-17c22fd6** (open, on the deployed dev tag `development-20261214221317`,
+first seen 2026-12-16) is also listed. It replaces F-856e1ff1, which was keyed
+on the previous dev tag and resolved on 2026-12-16 when the dev lane rolled
+off it. §9.1 step 2 rebuilds and rolls the dev
 lane, so it touches this finding. It **may only partially clear**: the `dev`
 target deliberately keeps node (it builds `FROM nodebase`), so the dev image
 keeps npm's bundled tree and the application's own `node_modules`. Only the
@@ -156,20 +203,32 @@ base-layer share moves with the no-cache rebuild. A residue on the new dev tag
 is expected and is not a §7 failure. Read it off the record, never off this
 file.
 
-F-fb685199 is keyed on the deployed production tag. It is expected to leave
-the board when `absenty-production-rebaseline` rolls production. The npm
-attribution class this plan removes then shows up again, if at all, on the
-rebaselined tag.
+F-fb685199 is keyed on the old production tag `production-20261102132014`. It
+was last seen 2026-12-16T02:19Z, 19 minutes BEFORE the rebaseline roll, so the
+next sweep is expected to re-key it: resolve it on the old tag and open a
+successor keyed on `production-20261214221827` (no successor existed at
+08:30 CET 2026-12-16; `finding list --grep absenty` read-only). Its id is not
+knowable yet; the next re-plan or the window agent adds it to `finding_refs`.
+
+**This plan does NOT clear that finding, and the sweep after it will not
+resolve it.** Read the split off the record
+(`runbooks/policy-cli.py finding show F-fb685199`), never off this file
+(public repo, docs/sops/vulnerability-disclosure.md).
 
 - **The change's scope is narrower than "fix the image".** It removes one
-  ATTRIBUTION CLASS permanently — everything carried by npm's own bundled tree
-  (149 of the 151 node-pkg packages in the production image sit under
-  `usr/local/lib/node_modules/`, measured from the registry 2026-12-12, §4.4).
-  The image's remaining items are debian/ruby-layer items that this plan does
-  not touch; they move with base-image bumps (dependabot #119, §11.1) and with
-  the `absenty-production-rebaseline` roll to a newer same-source build. Read the current split off the
-  finding record, never off this file:
-  `runbooks/policy-cli.py finding list --section security --grep absenty`.
+  ATTRIBUTION CLASS permanently: everything carried by npm's own bundled tree,
+  149 of the 151 node-pkg packages in the production image, all under
+  `usr/local/lib/node_modules/` (§4.4). **The image does NOT go to 0 node-pkg.**
+  The other 2 stay, by design, and §7.1 expects them:
+  `app/mobile/package.json` (tracked in absenty `mobile/`, arrives through
+  `COPY . .`, not excluded by `.dockerignore`) and
+  `usr/local/bundle/ruby/3.3.0/gems/actiontext-8.0.5.1/package.json` (arrives
+  through `COPY --from=gems /usr/local/bundle`). The production stage in PR #123
+  (`e49ac041`, lines 105-138) keeps both COPYs. They are manifests, not a JS
+  runtime. The image's remaining items are debian/ruby-layer items that this
+  plan does not touch; they move with base-image bumps (dependabot #119,
+  §11.1), with lockfile bumps, and with same-source no-cache rebuilds such as
+  the executed `absenty-production-rebaseline` roll.
 - **The structural argument is independent of any scan.** "npm is in the
   runtime layer for no reason" is a fact about the Dockerfile, and §7.1/§7.2
   assert it directly.
@@ -191,82 +250,77 @@ re-attempted. *(The incorrect comment was already corrected in absenty
 **The actual remedy is structural.** The production runtime is Rails + puma and
 never invokes npm. npm is a *build* tool that is present in the runtime layer
 only as an accident of stage inheritance. Remove it from the runtime and the
-entire class of finding leaves with it — permanently, rather than being chased
-version by version.
+npm-attributed share leaves with it, permanently, rather than being chased
+version by version. That share is not what drives the finding's severity (§1a).
 
-## 2.0) PREREQUISITE — production re-baseline is its OWN plan: `absenty-production-rebaseline`
+## 2.0) PREREQUISITE — production re-baseline: DONE 2026-12-16; remaining condition = the soak
 
-**Why it is split out (2026-12-14, reviewer correction).** §2.0 used to be a
-prerequisite commit for "the operator or window agent, own commit, own day".
-The window agent runs only scheduled plans, and neither a plan nor a
-`depends_on` carried §2.0. So the `artifact-under-test-is-unchanged` premise
-could never become true through the pipeline. It sat undone from 2026-12-12
-while F-fb685199 stayed open on the old image. It is now
-`runbooks/maintenance/plans/absenty-production-rebaseline.md`: kind image, risk
-low, nightly-eligible, finding_refs [F-fb685199]. It pins production to the
-ImagePolicy's newest current-source tag and gates on the registry `created`
-being after 7cc71917's commit time. Its rollback pins back to
-`production-20261102132014`. This plan carries `depends_on: [absenty-production-rebaseline]`.
+**`<BASELINE_TAG>` = `production-20261214221827`** (filled 2026-12-16; every
+former placeholder in this file now carries it).
 
-**Why the baseline is needed.** §7.5's within-lane identity assertion compares
-the production pod before the change against the pod after it. It only means
-something if the ONLY source delta between the two builds is the Dockerfile
-split. Measured 2026-12-14 (registry + cluster, read-only):
+**What happened.** `absenty-production-rebaseline`, the plan that split out of
+this section on 2026-12-14, EXECUTED green in the 2026-12-16 nightly (SD-10,
+AUTO-NIGHT, unsupervised) and was retired (`d4543a586`):
 
 | fact | value |
 |---|---|
-| deployed production image | `production-20261102132014` (created 2026-11-02T13:23:07Z) |
-| production HEAD | `7cc71917` (2026-11-03T00:16:09Z, package-lock merge #95) |
-| newest current-source production build at 08:20Z | `production-20261207164738` (created 2026-12-07T16:50:19Z) |
-| `ImagePolicy` latest | `production-20261207164738` (automation suspended, not rolled) |
-| 2026-12-14 Monday rebuild | NOT yet published at 08:20Z (lands 13:00–17:00 UTC: 1116 13:28, 1123 15:49, 1130 16:49, 1207 16:47) |
+| roll commit (this repo) | `6c23393ab`, pushed 02:37:28Z; `helmrelease.yaml` line 32 `tag: production-20261214221827` |
+| registry `created` of the baseline | 2026-12-14T22:21:39Z, after production HEAD `7cc71917` (2026-11-03T00:16:09Z), so it is a same-source build |
+| baseline pod | `absenty-5c54d5f996-bkbwf`, started **2026-12-16T02:38:17Z**, 1/1, 0 restarts (read 2026-12-16 07:08Z) |
+| production `ImagePolicy` latest | `production-20261214221827` (== deployed); automation still `suspend=[true]` |
+| source SHAs | `origin/production` `7cc71917`, `origin/development` `caea96c5`, unchanged (`git ls-remote`, 2026-12-16) |
 
-**`<BASELINE_TAG>` (used throughout this file).** This is the production tag
-that `absenty-production-rebaseline` actually rolled, which is its ImagePolicy
-`latestRef` at execution. It is not knowable when this is written: the Monday
-rebuild moves it every week. Every occurrence is a placeholder that fails
-closed. The `artifact-under-test-is-unchanged` premise cannot pass while it
-reads `<BASELINE_TAG>`, and `plan-refine.py` flags that as `premise-fail`. That
-flag is the owner hook for the re-capture below. It is expected and correct
-until the re-capture lands.
+**The one condition left is the soak.** The baseline must have run for >= 24h,
+1/1 with 0 restarts, before this plan may start. That ends at
+**2026-12-17T02:38:17Z** (epoch 1797475097). The premise
+`baseline-pod-soaked-24h-clean` enforces it. It prints `SOAKING-until-...` and
+FAILS before that time, and it also fails on a restart, a not-ready pod, a
+second pod or a recreated pod. The 2026-12-17 nightly starts at 02:30Z, 8
+minutes too early, so the first nightly in which it can pass is **2026-12-18**.
+Until then `plan-refine.py` may flag `needs_replan: premise-fail` on this plan.
+That flag is premise-only and clears itself on the first run where the premises
+pass (`plan-refine.py`, the `clear-premise-flag` branch). It is expected, not a
+defect. If the pod is ever recreated before the window (node drain, eviction),
+the premise stays failed: re-plan with the new `startTime` and a new 24h
+cutoff. Do not relax it.
 
-**After `absenty-production-rebaseline` has executed. This is the re-plan,
-done in ONE edit:**
+**Hand-off capture re-run read-only on 2026-12-16 (07:08–07:20Z) on the
+baseline pod. It matches the rebaseline plan's capture exactly:**
 
-1. **Soak >= 24h** on the rolled tag: pod 1/1, 0 restarts, and the §7.4 gate
-   PASS.
-2. Replace every `<BASELINE_TAG>` with the rolled tag. The occurrences are in
-   the premise `expect_exact`, §4.2's TAG loop, §4.4, the §7.1 CONTROL line,
-   §7.6, §7.9, §9.0 and §9.2 step 2.
-3. In the same edit, paste the re-captured values:
-   - §4.5: three served fingerprints and five on-disk digests, from the
-     rebaseline plan's §4.4 hand-off capture, re-run after the soak.
-   - §4.2: layer bytes.
-   - §4.4 and the §7.1 CONTROL: node-pkg count.
-   - §7.2 CONTROL: the inventory, with `PRESENT node_modules` expected.
-4. Re-measure the §7.3 dev control (node-pkg count) against the
-   then-deployed `development-<ts>`. The dev automation is live, so the Monday
-   rebuild rolls dev by itself.
-5. Clear `needs_replan`, set `status: draft` and drop `review:`. The plan goes
-   back to the reviewer.
+- §4.5 (a) served fingerprints: the same three URLs as the old pre-HEAD build,
+  each `sha==url:True`. §4.5 (b) on-disk digests: the same five. The
+  `package.json`/`package-lock.json` delta between `828c84d1` and `7cc71917` did
+  NOT change the bundle bytes. That was possible, but it did not happen, so
+  §7.5's EXPECTED values carry over unchanged. They are now measured on the
+  real baseline, not inherited.
+- §4.2: 15 layers, **366.7 MB** compressed.
+- §4.3 / §7.2 CONTROL: `PRESENT node/npm/npx/corepack/node_modules`, `absent
+  yarn/nodezzz/node_moduleszzz`.
+- §4.4 / §7.1 CONTROL: **151** node-pkg packages, 149 of them under
+  `usr/local/lib/node_modules/`; created 2026-12-14T22:21:39Z. The other 2 are
+  `app/mobile/package.json` and the actiontext gem's `package.json`; they stay
+  in the new image (§1a, §7.1).
+- §7.3 dev control: `development-20261214221317` (deployed since
+  2026-12-14T22:20:28Z), **900** node-pkg packages (149 under the global tree);
+  `command -v node npm` in the dev pod prints both paths.
+- §7.4: `sign_in: status=200 size=7785`, 3 refs, `GATE PASS`, rc=0; no
+  port-forward left afterwards.
+- §7.9: Absenty/ARC alert gate `['0']`, all-firing control `['4']`, ready pods
+  `['2']`. 24h restart increase on production `['0']`. Negative control: the
+  same ready-pods query on a nonexistent namespace returned `[]`. An empty list
+  is a FAIL.
 
-**Prior measurement worth knowing (2026-12-12, read-only).** The deployed
-`production-20261102132014` pod serves the same three fingerprints and holds
-the same five on-disk digests as the 2026-08-18 baseline in §4.5, across the
-2026-09-20 dependabot drain. Do NOT expect the re-capture to match. The source
-delta to `7cc71917` is `package.json` + `package-lock.json` (JS dependency
-bumps, including CSS/sourcemap tooling; `git diff --stat 828c84d1 7cc71917`,
-3 files, no `db/`), and those can legitimately change the bundle bytes. That
-is exactly why the baseline must be re-captured and not carried forward.
+The re-plan steps that used to sit here (replace the tag, paste values, clear
+the flag) are done. This section is now the record.
 
 ## 2) Where npm comes from, and who actually needs it
 
 `Dockerfile` **as committed on both `origin/development` (`caea96c5`) and
 `origin/production` (`7cc71917`)** — identical on both branches and unchanged
 since `f5e9b0f5`, verified 2026-12-12 — has one `base` stage that
-every other stage inherits. *Line numbers in this section describe HEAD, not the
-working copy: the worktree already carries the uncommitted restructure (§5a),
-where the same content sits at different lines.*
+every other stage inherits. *Line numbers in this section describe the branch
+HEADs. The restructure is PR #123 (`e49ac041`, §5a), where the same content
+sits at different lines.*
 
 ```
 FROM ruby:3.3.12-slim-bookworm AS base
@@ -326,34 +380,41 @@ the gate did not run, and that is a FAIL, not a pass.**
 
 ```bash
 cd /Users/mu/code/absenty
-# 3.0 SUPERSEDED 2026-12-14: the change is committed as absenty PR #123 and the
-#     worktree is clean on origin/development (§5a UPDATE). Replace this block in
-#     the §2.0 re-plan with: git fetch origin; git status --porcelain (expect empty);
-#     gh pr view 123 --json state,mergeable (expect OPEN, MERGEABLE).
-# 3.0 (old) Bring the worktree onto origin/development WITHOUT touching the
-#     uncommitted Dockerfile (§5a). Measured 2026-12-12: local HEAD f5e9b0f5 is
-#     25 commits behind origin/development caea96c5 (fast-forwardable), and none
-#     of those 25 commits touches the Dockerfile.
-git status --porcelain                   # expect exactly ONE line: " M Dockerfile"
+# 3.0 (rewritten 2026-12-16; the old fast-forward-the-uncommitted-Dockerfile block
+#     is gone: the change is committed as absenty PR #123 and the worktree is clean).
+git status --porcelain                   # expect: EMPTY (2026-12-16: empty)
 git rev-parse --abbrev-ref HEAD          # expect: development
-git fetch origin                         # ALSO refreshes the refs the SHA premises read
-git diff HEAD origin/development --stat -- Dockerfile
-#   expect: EMPTY. Any output = the incoming range rewrites the Dockerfile the
-#   worktree change is based on: STOP, re-derive §5 on the new base.
-#   CONTROL (the command can print): git diff HEAD origin/development --stat | tail -1
-#   printed "5 files changed, 1038 insertions(+), 1007 deletions(-)" on 2026-12-12.
-git pull --ff-only                       # refuses rather than merges if not a fast-forward
-git rev-parse HEAD                       # expect: caea96c5c38750ac1fdb80f4c5ebd7339ad2ca5c
-                                         #   (== premise development-source-is-unchanged)
-git status --porcelain Dockerfile        # expect exactly: " M Dockerfile" (still there)
-git diff --stat Dockerfile               # expect: 1 file changed, 34 insertions(+), 13 deletions(-)
-grep -n '^FROM' Dockerfile               # expect the §5a stage table: base 4, nodebase 44,
-                                         #   assets 71 (FROM nodebase), gems 81, production 105
-                                         #   (FROM base), dev 141 (FROM nodebase)
+git fetch origin                         # refreshes the refs the three git premises read
+gh pr view 123 --json state,isDraft,mergeable,mergeStateStatus,baseRefName,headRefOid \
+  --jq '"\(.state) draft=\(.isDraft) \(.mergeable) \(.mergeStateStatus) base=\(.baseRefName) head=\(.headRefOid)"'
+#   expect exactly: OPEN draft=false MERGEABLE CLEAN base=development head=e49ac0411cb6bf7616c854cbcad6eb305392f1b4
+#   2026-12-16: exactly that. mergeable can read UNKNOWN for a few seconds after
+#   a push to the base branch: re-ask once after 10 s; anything else is a STOP.
+gh pr checks 123                         # expect: every check pass or skipping, none fail/pending.
+#   2026-12-16: "build (validate only, no push)" pass 4m33s, test pass, Asset
+#   Precompile pass, Lint & Security pass; build_and_push, scan_image, keepalive
+#   and the two scheduled jobs "skipping" (push/schedule-only, correct for a PR).
+#   CONTROL: the list must contain "build (validate only, no push)"; an empty
+#   list means the query reached the wrong PR or repo, which is a FAIL.
+git diff --stat origin/development origin/build/node-free-production-runtime | tail -1
+#   expect: "1 file changed, 34 insertions(+), 13 deletions(-)" (2026-12-16: exactly that)
+git show origin/build/node-free-production-runtime:Dockerfile | grep -n '^FROM'
+#   expect: base 4, nodebase 44, assets 71 (FROM nodebase), gems 81,
+#   production 105 (FROM base), dev 141 (FROM nodebase). 2026-12-16: exactly that.
+git log --oneline origin/production..origin/development | wc -l
+#   expect: 0 (development has nothing production lacks; 2026-12-16: 0). So after
+#   step 2, the promotion carries ONLY PR #123.
+git diff --stat origin/development origin/production | tail -1
+#   expect: "1 file changed, 6 insertions(+), 6 deletions(-)" (package-lock.json only,
+#   from the production-only dependabot merges #81/#92; 2026-12-16: exactly that).
+#   PR #123 touches only Dockerfile, so the step-3 promotion cannot conflict.
+gh run list --workflow ci.yml --event schedule --limit 1 --json status --jq '.[0].status'
+#   expect: completed (2026-12-16: completed). In flight = the weekly rebuild holds
+#   the single ARC runner: do not start step 2 (§11.1).
 ( cd /Volumes/MacOffload/code/cberg-home-nextgen && \
   .venv/bin/python3 runbooks/plan-premises.py absenty-drop-npm-runtime --require-premises )
-#   must PASS now (all 4). The two SHA premises read the refs `git fetch` just
-#   refreshed; any merge into either branch since this plan was written fails them.
+#   must PASS now (all 6). 2026-12-16 07:2xZ: 5 PASS; baseline-pod-soaked-24h-clean
+#   FAIL with "...SOAKING-until-2026-12-17T02:38:17Z", which is correct before the soak end.
 
 # 3.1 Nothing on the boot path shells out to a JS toolchain.
 #     Production CMD: bash -lc "bin/rails db:prepare && bundle exec puma -C config/puma.rb"
@@ -491,28 +552,32 @@ request time, which is exactly what the verification checks.
 > no Docker.app / OrbStack / Rancher. The previous version of this section
 > (`docker image inspect`) could not run at all, and neither could three of the
 > four image checks in §7. Every baseline below is taken from the **registry**,
-> the **running pod**, or the **served bytes**. `trivy` 0.70.0 IS installed and
-> authenticates to GHCR with a `gh` token.
+> the **running pod**, or the **served bytes**. `trivy` 0.77.0 IS installed and
+> authenticates to GHCR with a `gh` token. It is active ONLY through this
+> repo's `.mise.toml` (`"aqua:aquasecurity/trivy" = "0.77.0"`), so every trivy
+> block starts with `cd /Volumes/MacOffload/code/cberg-home-nextgen`. Measured
+> 2026-12-16: from `/Users/mu/code/absenty` (where §9.1 step 2 leaves the
+> shell) mise errors `trivy is a mise bin however it is not currently active`
+> and starts on absenty's own toolchain instead.
 
 **4.1 — source position of both lanes**
 
 ```bash
 cd /Users/mu/code/absenty
 git fetch origin
-git rev-parse origin/development            # 2026-12-12: caea96c5c38750ac1fdb80f4c5ebd7339ad2ca5c
+git rev-parse origin/development            # 2026-12-16: caea96c5c38750ac1fdb80f4c5ebd7339ad2ca5c
 git log -1 --format='%H %ci' origin/production
-#   2026-12-12: 7cc71917caacf5d4d9d13a0e220b8a3406618560 2026-11-03 01:16:09 +0100
+#   2026-12-16: 7cc71917caacf5d4d9d13a0e220b8a3406618560 2026-11-03 01:16:09 +0100
+#   (unchanged since 2026-12-12; `git ls-remote origin` agreed on 2026-12-16)
 ```
 
-**The production baseline must be a current-source build (§2.0).** The image
-deployed on 2026-12-14, `production-20261102132014` (created
-`2026-11-02T13:23:07Z`), PREDATES production HEAD `7cc71917`.
-`absenty-production-rebaseline` rolls production to `<BASELINE_TAG>`, a build
-whose `created` is after HEAD's commit time. That plan's §2 step 2 asserts
-this from the registry, with a known-bad control. After the roll, the only
-source delta to the next production build is the Dockerfile stage split
+**The production baseline is a current-source build (§2.0).** The executed
+`absenty-production-rebaseline` rolled production from `production-20261102132014`
+(created 2026-11-02, before HEAD `7cc71917`) to `production-20261214221827`
+(created 2026-12-14T22:21:39Z, after HEAD's commit time). So the only source
+delta to the next production build is the Dockerfile stage split
 **provided the §11.1 freeze holds**. The two SHA premises enforce the freeze;
-`artifact-under-test-is-unchanged` enforces the roll.
+`artifact-under-test-is-unchanged` enforces the baseline.
 
 **4.2 — image size, from the registry manifest (compressed layer bytes)**
 
@@ -520,7 +585,7 @@ source delta to the next production build is the Dockerfile stage split
 TOKEN=$(curl -s -u "x:$(gh auth token)" \
   "https://ghcr.io/token?service=ghcr.io&scope=repository:nachtschatt3n/absenty:pull" \
   | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
-for TAG in <BASELINE_TAG> development-20261207165138; do   # re-plan: fill in <BASELINE_TAG>; dev = then-deployed dev tag
+for TAG in production-20261214221827 development-20261214221317; do   # dev = the then-deployed dev tag (re-read it from the dev pod)
   curl -s -H "Authorization: Bearer $TOKEN" \
        -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
        "https://ghcr.io/v2/nachtschatt3n/absenty/manifests/$TAG" \
@@ -531,11 +596,11 @@ print('$TAG', len(m['layers']), 'layers', round(sum(l['size'] for l in m['layers
 done
 ```
 
-**`<BASELINE_TAG>`: TO BE RE-MEASURED in the re-plan (§2.0).** Reference
-values measured 2026-12-12 and re-confirmed from the registry on 2026-12-14:
-`production-20261207164738` 15 layers, 358.6 MB compressed;
-`development-20261207165138` 15 layers, 414.6 MB; `production-20261102132014`
-(still deployed) 15 layers, 356.1 MB. 2026-09-20 on
+**MEASURED 2026-12-16 (re-plan):** `production-20261214221827` (the baseline)
+15 layers, **366.7 MB** compressed; `development-20261214221317` 15 layers,
+422.7 MB; `production-20261102132014` (the old deployed tag) 15 layers,
+356.1 MB. Earlier reference, 2026-12-12: `production-20261207164738` 358.6 MB,
+`development-20261207165138` 414.6 MB. 2026-09-20 on
 `production-20260818185444`: 352.1 MB. Two different numbers from one command is
 this probe's own control: it demonstrably reads the tag it is handed rather
 than returning a constant. Note these are **compressed** bytes, not the
@@ -552,10 +617,11 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
    if [ -d /usr/local/lib/node_modules ]; then echo "PRESENT node_modules"; else echo "absent  node_modules"; fi'
 ```
 
-MEASURED 2026-12-14 on the deployed `production-20261102132014` pod (same
-result as 2026-12-12 and 2026-09-20): `PRESENT node`, `PRESENT npm`, `PRESENT npx`,
-`PRESENT corepack`, `absent yarn`, `absent nodezzz`, `PRESENT node_modules`.
-Re-run on `<BASELINE_TAG>` in the re-plan. (2026-09-20 also recorded
+MEASURED 2026-12-16 on the baseline `production-20261214221827` pod (same
+result as on `production-20261102132014` 2026-12-14, 2026-12-12 and 2026-09-20):
+`PRESENT node`, `PRESENT npm`, `PRESENT npx`, `PRESENT corepack`, `absent yarn`,
+`absent nodezzz`, `PRESENT node_modules`; an added `[ -d
+/usr/local/lib/node_moduleszzz ]` probe printed `absent`. (2026-09-20 also recorded
 `node v22.23.2`, `npm 12.0.2`, `/usr/local/lib/node_modules` present.) The deliberate
 `nodezzz` probe is the **negative control**: it proves the `absent` branch
 prints for something that genuinely is not there, so an `absent` line is
@@ -564,34 +630,39 @@ evidence rather than an artefact of a broken loop.
 **4.4 — package inventory of the production image, from the registry**
 
 ```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen   # trivy is active only via this repo's .mise.toml
 export TRIVY_USERNAME=nachtschatt3n TRIVY_PASSWORD="$(gh auth token)"
-mise exec -- trivy image --quiet --scanners vuln --list-all-pkgs --format json \
-  --severity CRITICAL ghcr.io/nachtschatt3n/absenty:<BASELINE_TAG> \
-  | python3 -c "
+count_node_pkgs() {
+  mise exec -- trivy image --quiet --scanners vuln --list-all-pkgs --format json \
+    --severity CRITICAL "$1" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
-n = sum(len(r.get('Packages') or []) for r in d.get('Results', []) if r.get('Type') == 'node-pkg')
-print('node-pkg packages:', n)
-print('image created    :', d['Metadata']['ImageConfig']['created'])"
+ps = [p for r in d.get('Results', []) if r.get('Type') == 'node-pkg' for p in (r.get('Packages') or [])]; g = [p for p in ps if 'usr/local/lib/node_modules/' in (p.get('FilePath') or '')]; o = sorted(p.get('FilePath') for p in ps if 'usr/local/lib/node_modules/' not in (p.get('FilePath') or '')); print('$1', 'node-pkg:', len(ps), 'global-tree:', len(g), 'other:', o, 'created:', d['Metadata']['ImageConfig']['created'])"
+}
+count_node_pkgs ghcr.io/nachtschatt3n/absenty:production-20261214221827
 ```
 
-**`<BASELINE_TAG>`: TO BE RE-MEASURED in the re-plan (§2.0).** Reference,
-MEASURED 2026-12-12: `production-20261207164738` node-pkg packages 151, created
-`2026-12-07T16:50:19Z` (`production-20261102132014`: also 151; 2026-09-20
-on `production-20260818185444`: 151). 149 of the 151 sit under
-`usr/local/lib/node_modules/`
-— i.e. npm's own bundled tree, exactly the class §1 says cannot be moved by any
-npm version bump. (`--severity CRITICAL` only narrows the vulnerability table;
-`--list-all-pkgs` enumerates the full inventory regardless, which is the part
-this gate reads.)
+**MEASURED 2026-12-16 08:2x CET with this exact block (trivy 0.77.0):**
+
+```
+ghcr.io/nachtschatt3n/absenty:production-20261214221827 node-pkg: 151 global-tree: 149 other: ['app/mobile/package.json', 'usr/local/bundle/ruby/3.3.0/gems/actiontext-8.0.5.1/package.json'] created: 2026-12-14T22:21:39.135433375Z
+```
+
+Every production tag measured before gave the same total (2026-12-12:
+`production-20261207164738` and `production-20261102132014`; 2026-09-20:
+`production-20260818185444`). `global-tree` is npm's own bundled tree, exactly
+the class §1 says no npm version bump can move, and the only thing this plan
+removes. `other` is the 2 manifests that stay (§1a): it is the reference list
+§7.1 compares the new tag against. (`--severity CRITICAL` only narrows the
+vulnerability table; `--list-all-pkgs` enumerates the full inventory
+regardless, which is the part this gate reads.)
 
 **4.5 — served-asset and on-disk bundle baseline**
 
-Capture both from the production pod **after `absenty-production-rebaseline`
-has rolled to `<BASELINE_TAG>` and soaked** (§7.5 compares against these). The
-values below are the LAST captured baseline, on the pre-HEAD build. They are
-NOT valid for §7.5 until re-captured on `<BASELINE_TAG>` and pasted here in the
-same edit as the `artifact-under-test-is-unchanged` premise (§2.0).
+Captured from the baseline pod `production-20261214221827` (§7.5 compares
+against these). Valid for §7.5 only while `artifact-under-test-is-unchanged`
+passes. Re-run this block once in §3 at the window: any difference from the
+values below before the change is a STOP (something moved the baseline).
 
 ```bash
 P=$((20000 + RANDOM % 9999))
@@ -604,11 +675,13 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
   'cd /app/app/assets/builds && find . -type f | sort | xargs sha256sum'
 ```
 
-MEASURED 2026-09-20 on `production-20260818185444`, RE-MEASURED 2026-12-12 on
-`production-20261102132014` with an IDENTICAL result (all three fingerprints
-and all five digests), and the three fingerprints re-confirmed 2026-12-14 on
-the same pod. Still to be re-captured on `<BASELINE_TAG>`. Served
-fingerprints:
+**RE-CAPTURED 2026-12-16 on the baseline `production-20261214221827` pod**
+(first by the rebaseline plan's hand-off capture in `d4543a586`, then re-run
+read-only at 07:1xZ by this re-plan). Both runs gave the same values, and they
+are IDENTICAL to the older builds: `production-20260818185444` (2026-09-20) and
+`production-20261102132014` (2026-12-12/14). The `package.json`/`package-lock.json`
+delta to `7cc71917` did not move the bundle bytes. Each served body hashed to
+the digest in its own URL (`sha==url:True` 3/3). Served fingerprints:
 
 | asset | bytes |
 |---|---|
@@ -815,32 +888,47 @@ as that. Do not call it the old §7d.
 ### 7.1 — PRIMARY: the new production image carries no JS toolchain (registry)
 
 ```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen   # trivy is active only via this repo's .mise.toml (§4)
 export TRIVY_USERNAME=nachtschatt3n TRIVY_PASSWORD="$(gh auth token)"
 count_node_pkgs() {
   mise exec -- trivy image --quiet --scanners vuln --list-all-pkgs --format json \
     --severity CRITICAL "$1" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
-n = sum(len(r.get('Packages') or []) for r in d.get('Results', []) if r.get('Type') == 'node-pkg')
-print('$1', 'node-pkg:', n, 'created:', d['Metadata']['ImageConfig']['created'])"
+ps = [p for r in d.get('Results', []) if r.get('Type') == 'node-pkg' for p in (r.get('Packages') or [])]; g = [p for p in ps if 'usr/local/lib/node_modules/' in (p.get('FilePath') or '')]; o = sorted(p.get('FilePath') for p in ps if 'usr/local/lib/node_modules/' not in (p.get('FilePath') or '')); print('$1', 'node-pkg:', len(ps), 'global-tree:', len(g), 'other:', o, 'created:', d['Metadata']['ImageConfig']['created'])"
 }
 
-count_node_pkgs ghcr.io/nachtschatt3n/absenty:production-<NEW_TS>       # EXPECT: 0
-count_node_pkgs ghcr.io/nachtschatt3n/absenty:<BASELINE_TAG>             # CONTROL: the §4.4 count for <BASELINE_TAG> (151 on production-20261207164738)
-count_node_pkgs ruby:3.3.12-slim-bookworm                               # NEG CONTROL: 0
+count_node_pkgs ghcr.io/nachtschatt3n/absenty:production-<NEW_TS>       # EXPECT: node-pkg: 2 global-tree: 0, other == the baseline list, created after the promotion merge
+count_node_pkgs ghcr.io/nachtschatt3n/absenty:production-20261214221827 # CONTROL: node-pkg: 151 global-tree: 149 (measured 2026-12-16)
+count_node_pkgs ruby:3.3.12-slim-bookworm                               # NEG CONTROL: node-pkg: 0 global-tree: 0 other: []
 ```
 
-- **EXPECT 0** on the new tag, and a `created` timestamp that is the new build's
-  (a stale timestamp means CI re-tagged a cached image — trap 5 in
-  `docs/sops/self-built-image-rebuild.md`).
-- **CONTROL (sensitivity):** the same command on `<BASELINE_TAG>` returns the
-  §4.4 count. Every tag measured so far returned **151**:
-  `production-20261207164738` and `production-20261102132014` from the
-  registry on 2026-12-12, and the then-deployed tag on 2026-09-20. This is what proves the probe can SEE
-  node when node is there, so a `0` is a finding rather than a broken query.
-- **NEGATIVE CONTROL (specificity), run 2026-09-20:** the same command against
-  `ruby:3.3.12-slim-bookworm` — a genuinely node-free image — returns **0**.
-  The pass state is reachable and is not an error artefact.
+- **EXPECT on `production-<NEW_TS>`, all four must hold:**
+  1. `global-tree: 0`: npm's bundled tree is gone. This is the gate.
+  2. `node-pkg: 2`: only the 2 manifests named in §1a remain. **Not 0.** They
+     arrive through `COPY --from=gems /usr/local/bundle` and `COPY . .`, which
+     the PR #123 production stage keeps (`e49ac041`, lines 105-138).
+  3. `other` is exactly the baseline list:
+     `['app/mobile/package.json', 'usr/local/bundle/ruby/3.3.0/gems/actiontext-8.0.5.1/package.json']`.
+     A different list means the source or the gem set moved under the §11.1
+     freeze. That is a STOP, not a pass.
+  4. a `created` timestamp after the promotion merge. A stale timestamp means
+     CI re-tagged a cached image (trap 5 in `docs/sops/self-built-image-rebuild.md`).
+- **CONTROL (sensitivity), measured live 2026-12-16 with this exact block:**
+  `production-20261214221827 node-pkg: 151 global-tree: 149 other: ['app/mobile/package.json', 'usr/local/bundle/ruby/3.3.0/gems/actiontext-8.0.5.1/package.json'] created: 2026-12-14T22:21:39.135433375Z`.
+  This is the known-bad input for limb 1: on an image that still carries npm's
+  tree, `global-tree` reads 149, and the gate fails. It also proves the probe
+  can SEE node when node is there, so a `global-tree: 0` is a finding and not a
+  broken query.
+- **NEGATIVE CONTROL (specificity), measured live 2026-12-16:**
+  `ruby:3.3.12-slim-bookworm node-pkg: 0 global-tree: 0 other: [] created: 2026-10-21T01:13:11.38470534Z`.
+  The `global-tree: 0` state is reachable and is not an error artefact. This
+  control cannot see the 2 manifests (that image has no app and no gems), which
+  is why limbs 2 and 3 compare against the baseline list rather than against it.
+- **Why `0` was the wrong EXPECT (reviewer, 2026-12-16):** the old block
+  summed all node-pkg packages and expected 0. The new image reads 2, so the
+  old gate would have failed a correct change and §9.2 would have rolled it
+  back, unattended, in a nightly.
 
 ### 7.2 — PRIMARY: the RUNNING production container is node-free
 
@@ -861,9 +949,9 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
   `node_modules`**. The last line is what actually tests
   `/usr/local/lib/node_modules`, npm's bundled tree. Before 2026-12-14 the
   EXPECT named it but no command tested it.
-- **CONTROL (sensitivity), measured 2026-12-14 on the deployed
-  `production-20261102132014` pod** (re-capture on `<BASELINE_TAG>` in the
-  re-plan): `PRESENT node` / `PRESENT npm` / `PRESENT npx` / `PRESENT corepack`
+- **CONTROL (sensitivity), measured 2026-12-16 on the baseline
+  `production-20261214221827` pod** (same as on `production-20261102132014`
+  2026-12-14): `PRESENT node` / `PRESENT npm` / `PRESENT npx` / `PRESENT corepack`
   / **`PRESENT node_modules`**. That last line is the known-bad input. On a
   pod that still carries npm's tree, the new line prints `PRESENT`, so the
   gate can fail.
@@ -872,7 +960,7 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
   evidence and not a silently broken loop. **If `nodezzz` ever prints anything
   other than `absent`, discard the whole gate.** (The same `[ -d ]` test on
   a nonexistent `/usr/local/lib/node_moduleszzz` printed `absent` on
-  2026-12-14, so the directory test's `absent` branch prints too.)
+  2026-12-14 and 2026-12-16, so the directory test's `absent` branch prints too.)
 
 ### 7.3 — FLOOR: the DEV lane must still HAVE node
 
@@ -884,28 +972,63 @@ that separates *confined* from *destroyed*.
 # SELF-CONTAINED ON PURPOSE. Every Bash call is a FRESH SHELL, so the export and
 # the count_node_pkgs function defined in §7.1's block are NOT in scope here.
 # Repeat them; do not assume §7.1 ran in this same shell (it did not).
+# The cd is LOAD-BEARING: §9.1 step 2 leaves the shell in /Users/mu/code/absenty,
+# where trivy is not active (§4).
+cd /Volumes/MacOffload/code/cberg-home-nextgen
 export TRIVY_USERNAME=nachtschatt3n TRIVY_PASSWORD="$(gh auth token)"
-count_node_pkgs() {
+# Same counter as §7.1, except that `other` prints as a COUNT here: on a dev image
+# it is ~750 paths (the app's own node_modules), one unreadable line.
+count_node_pkgs_dev() {
   mise exec -- trivy image --quiet --scanners vuln --list-all-pkgs --format json \
     --severity CRITICAL "$1" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
-n = sum(len(r.get('Packages') or []) for r in d.get('Results', []) if r.get('Type') == 'node-pkg')
-print('$1', 'node-pkg:', n, 'created:', d['Metadata']['ImageConfig']['created'])"
+ps = [p for r in d.get('Results', []) if r.get('Type') == 'node-pkg' for p in (r.get('Packages') or [])]
+g = [p for p in ps if 'usr/local/lib/node_modules/' in (p.get('FilePath') or '')]
+print('$1', 'node-pkg:', len(ps), 'global-tree:', len(g), 'other-count:', len(ps) - len(g), 'created:', d['Metadata']['ImageConfig']['created'])"
 }
 
-count_node_pkgs ghcr.io/nachtschatt3n/absenty:development-<NEW_TS>   # EXPECT: large (control: 900 on 2026-12-12)
+count_node_pkgs_dev ghcr.io/nachtschatt3n/absenty:development-<NEW_TS>   # EXPECT: global-tree == 149 AND node-pkg >= 800 (control 900/149 on development-20261214221317)
+# (b) dev POD check, NON-BLOCKING since 2026-12-16 (see below): run it only if the
+#     dev pod already runs development-<NEW_TS>; otherwise record "dev roll pending".
+kubectl -n my-software-development get pods -l app.kubernetes.io/name=absenty \
+  -o jsonpath='{range .items[*]}{.spec.containers[0].image} ready={.status.containerStatuses[0].ready} restarts={.status.containerStatuses[0].restartCount}{"\n"}{end}'
 kubectl -n my-software-development exec deploy/absenty -c app -- sh -c \
   'command -v node && command -v npm'                                # EXPECT: both paths print
-kubectl -n my-software-development get pods -l app.kubernetes.io/name=absenty
 ```
 
-**Re-measure in the re-plan (§2.0 step 4)** against the then-deployed
-`development-<ts>`. On 2026-12-14 at 08:20Z no newer dev tag than
-`development-20261207165138` had been published (registry), so nothing newer
-could be measured. The dev automation is live and rolls the Monday rebuild by
-itself. Measured 2026-12-12 on `development-20261207165138` (still the deployed
-dev tag on 2026-12-14): **900** node-pkg packages, 149 of them under the global
+**Limb (a), the registry count, is the gate.** It is what separates *confined*
+from *destroyed*: it reads the dev image CI built from the PR #123 tree. **Limb
+(b), the dev pod, is no longer awaited in the window (2026-12-16).** The dev
+`ImageUpdateAutomation` rolls on its own schedule: ImageRepository scan 10m plus
+automation interval 30m, so the roll can come up to ~40 min after CI publishes.
+Waiting for it was most of the old 15-min "dev soak", and it tests the `dev`
+target, which keeps node by design. It does not test the node-free
+`production` target, which is the only thing at risk; §7.1–§7.5 test that
+directly on production. So:
+
+- If the dev pod already runs `development-<NEW_TS>` when §7 is done, run (b).
+  `ready=true restarts=0` and both `command -v` paths printing is a PASS. A
+  crashlooping dev pod is a dev-lane rollback (§9.2 step 3), not a production
+  rollback.
+- If it does not, write `7.3b: dev roll pending` in the execution record. The
+  `AbsentyPodCrashLooping` / `AbsentyPodNotReady` alerts cover the later roll,
+  and the next sweep sees it.
+
+**Limb (a) PASS = `global-tree: 149` AND `node-pkg` >= 800**, with a
+`created` after the PR #123 merge. Anything else is the STOP below.
+
+Measured 2026-12-16 08:3x CET with this exact block on the then-deployed
+`development-20261214221317` (running since 2026-12-14T22:20:28Z):
+`node-pkg: 900 global-tree: 149 other-count: 751 created: 2026-12-14T22:17:06.678040249Z`;
+(b) earlier that day printed `/usr/local/bin/node` and `/usr/local/bin/npm`,
+pod 1/1, 0 restarts. **Known-bad input, same block:** the production tag
+`production-20261214221827` printed `node-pkg: 151 global-tree: 149
+other-count: 2`, which fails the `>= 800` limb. So a dev image that lost the
+application's `node_modules` fails, and a dev image that lost npm's tree fails
+the `== 149` limb (cf. §7.1's `global-tree: 0`).
+
+History: measured 2026-12-12 on `development-20261207165138`: **900** node-pkg packages, 149 of them under the global
 `usr/local/lib/node_modules/` (2026-09-20 on `development-20260818184524`: 931;
 the drop is the application's own lockfile churn, not node). That is vs 151 in production — the dev image also carries the application's own
 `node_modules`). A dev image that drops toward the production number means the
@@ -963,7 +1086,10 @@ echo "7.4 rc=$RC"
   Re-measured 2026-12-12 on `production-20261102132014`: `status=200
   size=7785`, the same 3 refs. **Re-run 2026-12-14 in exactly this
   self-contained form:** `GATE PASS`, rc=0, and no port-forward left
-  afterwards (`pgrep -fl "port-forward svc/absenty"` empty).
+  afterwards (`pgrep -fl "port-forward svc/absenty"` empty). **Re-run
+  2026-12-16 on the baseline `production-20261214221827`:** `root: status=302
+  size=0`, `sign_in: status=200 size=7785`, 3 refs (29182 / 2273728 / 1108677
+  bytes), all `sha==url:True`, `GATE PASS`, rc=0, no forward left.
 - **Known-bad run, 2026-12-14:** the same block with the sign-in path replaced
   by `/` (zero-byte 302) printed `fingerprinted refs: 0`, `GATE FAIL`, rc=1.
 - **Known-bad run, 2026-12-12:** the same python block against the saved
@@ -972,8 +1098,18 @@ echo "7.4 rc=$RC"
   gate can fail.
 - A few hundred bytes, or a body starting with `<!DOCTYPE`, means sprockets
   failed to resolve and is serving an error page — **STOP and roll back**
-  (§9.2). Finally load the sign-in page in a browser and confirm the React
-  bundle mounts: a broken bundle returns 200 and renders nothing.
+  (§9.2).
+- **Browser check: OPTIONAL and non-gating since 2026-12-16** (it used to be one
+  of the reasons this plan needed an attended slot). The failure it guarded
+  against is "a broken bundle returns 200 and renders nothing". §7.5(a) proves
+  the browser receives byte-identical JS and CSS. The fingerprint is the sha256
+  of the served body, and the URLs are the ones the baseline has served for
+  24h+ with the bundle mounting. So a client-side mount failure cannot come from
+  this change, which removes server-side files the Rails process never executes
+  (§3). If a Chrome session is available to the executor, it may open the
+  sign-in page and record "operator-sanctioned browser check (existing
+  session)". It must never type a password. Absence of the check is not a
+  failure.
 
 ### 7.5 — HEADLINE: the bundle is byte-identical across the change
 
@@ -989,8 +1125,8 @@ sleep 3
 GOT=$(curl -s --max-time 20 http://127.0.0.1:$P/users/sign_in \
   | grep -oE '/assets/[A-Za-z0-9._/-]+-[0-9a-f]{64}\.(js|css)' | sort -u)
 kill $PF 2>/dev/null
-# EXPECTED = the three §4.5 URLs, sorted, one per line. RE-PLAN: replace with the
-# values re-captured on <BASELINE_TAG>; the three below are the pre-HEAD build's.
+# EXPECTED = the three §4.5 URLs, sorted, one per line, as re-captured on the
+# baseline production-20261214221827 (2026-12-16; identical to the pre-HEAD build's).
 EXPECTED='/assets/application-43074dc7d7528f7dba38dd2cfee35b037e7c1c6aa88516cf05c3a2d57024ac54.css
 /assets/application-a33158a9e255e39b51f7fe0c8fbc3f8e07fb706ca446ff8cb6e8c16c5bf1dd55.js
 /assets/entrypoints/login-0c6d073f6d1eb0658138eb7bb765fffe7be4d4f07024b30450b2c92de536abe5.js'
@@ -1016,10 +1152,14 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
      `7.5a FAIL: served set differs from 4.5` plus the one-line diff.
 
   So both failure branches print.
+- **Re-run 2026-12-16 against the baseline `production-20261214221827` pod
+  with this EXPECTED:** `7.5a PASS: 3 refs identical to 4.5`; limb (b)
+  printed the five §4.5 digests.
 - **EXPECT (b):** the identical five digests listed in §4.5.
 - **CONTROL / sensitivity evidence:** limb (b) already discriminates between
   two real builds — the dev pod's `application.js` is `99373bee…` against
-  production's `f200563b…`. It is not a check that returns "same" for
+  production's `f200563b…` (re-read 2026-12-16 on `development-20261214221317`:
+  still `99373bee…`). It is not a check that returns "same" for
   everything.
 - **A DIFFERENCE HERE IS A STOP.** This change alters the stage graph only;
   same esbuild, same inputs, same `COPY --from=assets`. A changed digest means
@@ -1029,14 +1169,17 @@ kubectl -n my-software-production exec deploy/absenty -- sh -c \
 ### 7.6 — CORROBORATING (not a gate on its own): the image got smaller
 
 Re-run §4.2's registry probe against the new production tag. Expect a drop from
-**the §4.2 figure for `<BASELINE_TAG>`**. That is 358.6 MB compressed if the
-rebaseline landed on `production-20261207164738`; otherwise use the value
-re-measured in the re-plan. The old 352.1 MB was the 2026-08-18 build and is
-stale. The drop is roughly the size of node's `/usr/local` tree minus
+**366.7 MB compressed**, the §4.2 figure for the baseline
+`production-20261214221827` (2026-12-16). The older 358.6 / 352.1 MB figures
+were other builds and are stale. The drop is roughly the size of node's `/usr/local` tree minus
 compression. Treat a *smaller* image as corroboration and a *same-or-larger*
 image as a reason to re-check 7.1 — but do not pass or fail the change on this
 number alone: compression flattens the delta, and layer counts move for
-unrelated reasons.
+unrelated reasons. One such reason is specific to this change (§8): the
+baseline came from the no-cache scheduled rebuild, while `production-<NEW_TS>`
+comes from a push build with `cache-from: ...:buildcache`, which may reuse an
+OLDER base/apt layer than the baseline carries. So the size delta mixes the
+node removal with a possible base-layer difference.
 
 ### 7.7 — FLOOR: the rollout actually happened (NECESSARY, NOT SUFFICIENT)
 
@@ -1055,12 +1198,12 @@ command here rather than the first.
 
 ### 7.9 — Named instruments and contents assertions (README §4)
 
-CONTENTS ASSERTION: the production runtime carries no JS toolchain — measured by §7.1 (`node-pkg` count of `production-<NEW_TS>` from the registry, expect 0) and §7.2 (`command -v` in the running pod, expect `absent` for node/npm/npx/corepack), compared to the `<BASELINE_TAG>` baseline (§4.4 count, 151 on every tag measured so far; `PRESENT` incl. `node_modules`).
-CONTENTS ASSERTION: the served asset bundle is unchanged — measured by §7.5 (three served fingerprints + five on-disk digests), compared to the §4.5 values re-captured on `<BASELINE_TAG>` after `absenty-production-rebaseline`.
-CONTENTS ASSERTION: the dev lane still has node — measured by §7.3 (`node-pkg` count of `development-<NEW_TS>`, expect in the hundreds), compared to the §7.3 value re-measured in the re-plan (900 on `development-20261207165138`).
+CONTENTS ASSERTION: the production runtime carries no JS toolchain — measured by §7.1 (node-pkg split of `production-<NEW_TS>` from the registry, expect global-tree 0, node-pkg 2, other list unchanged from the baseline, fresh `created`) and §7.2 (`command -v` in the running pod, expect `absent` for node/npm/npx/corepack and `node_modules`), compared to the `production-20261214221827` baseline (§4.4: node-pkg 151, global-tree 149, other = the 2 manifests, measured 2026-12-16; `PRESENT` incl. `node_modules`).
+CONTENTS ASSERTION: the served asset bundle is unchanged — measured by §7.5 (three served fingerprints + five on-disk digests), compared to the §4.5 values re-captured on `production-20261214221827` on 2026-12-16.
+CONTENTS ASSERTION: the dev lane still has node — measured by §7.3(a) (node-pkg split of `development-<NEW_TS>`, expect global-tree == 149 AND node-pkg >= 800), compared to the §7.3 value re-measured in the re-plan (node-pkg 900, global-tree 149 on `development-20261214221317`, 2026-12-16).
 
-CONTROL: alertname AbsentyPodNotReady — must be NOT firing 15 min after each roll (dev, then production).
-CONTROL: alertname AbsentyPodCrashLooping — must be NOT firing 15 min after each roll.
+CONTROL: alertname AbsentyPodNotReady — must be NOT firing 15 min after the production roll (and after the dev roll if it has happened inside the window, §7.3b).
+CONTROL: alertname AbsentyPodCrashLooping — must be NOT firing 15 min after the production roll (same dev caveat).
 CONTROL: alertname ARCBuildRunnerScaleSetNotRegistered — must be NOT firing before each push that triggers a build (the absenty runner pool is registered).
 CONTROL: metric kube_pod_status_ready — `count(kube_pod_status_ready{namespace=~"my-software-(production|development)",pod=~"absenty-.*",condition="true"} == 1)` must be 2 (one pod per lane).
 
@@ -1078,7 +1221,12 @@ kill $PF
 ```
 
 Measured 2026-12-12 (before any change): gate `['0']`, all-firing control non-zero,
-ready pods `['2']`. **Known-bad run:** the identical `ALERTS{alertstate="firing",
+ready pods `['2']`. **Re-measured 2026-12-16 07:2xZ on the baseline:** gate
+`['0']`, all-firing control `['4']`, ready pods `['2']`; the same ready-pods
+query against a nonexistent namespace returned `[]` (no series reads as `[]`,
+never as `['0']`, so an empty result must be treated as FAIL). If ready pods
+reads `['1']` while the dev pod is mid-roll to `development-<NEW_TS>` (§7.3b),
+wait 5 min and query once more; a second `['1']` is a FAIL. **Known-bad run:** the identical `ALERTS{alertstate="firing",
 alertname=...}` shape pointed at `EtcdLeaseRenewalErrorsHigh` (firing that day)
 returned `['1']` — the gate does report a firing alert. An empty list `[]` from
 the ready-pods query is a FAIL (no series), never a pass.
@@ -1087,9 +1235,14 @@ the ready-pods query is a FAIL (no series), never a pass.
 
 Quote the **finding record**, never counts from this file:
 `runbooks/policy-cli.py finding list --section security --grep absenty`. Note
-§1a: the live driver is F-fb685199; F-fec7ea4b is `resolved` history. After §7
-passes, the window agent closes neither finding by hand — the next sweep re-scans
-the new tag (F-fb685199) and sees the automation unsuspended (F-e5ecafdf).
+§1a: the live driver is F-fb685199 (or its successor on
+`production-20261214221827`, once the sweep opens it); F-fec7ea4b is
+`resolved` history. After §7 passes, the window agent closes neither finding
+by hand. The next sweep sees the automation unsuspended (F-e5ecafdf should
+clear) and re-scans the new production tag. **Do not report that this plan
+resolved the security finding** (§1a). Report
+the before/after from `runbooks/policy-cli.py finding show <id>`, never from
+this file.
 
 ## 8) Blast radius
 
@@ -1117,23 +1270,38 @@ the new tag (F-fb685199) and sees the automation unsuspended (F-e5ecafdf).
   problem. The **development** ImageUpdateAutomation is NOT suspended (live
   2026-12-12: `suspend=[]`), so the dev lane auto-rolls after the Dockerfile
   push with nobody acting.
+- **The new production tag is a CACHED build; the baseline was not.** absenty
+  `ci.yml` `build_and_push` (origin/production line 203, also at `e49ac041`)
+  uses `cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache` with no
+  `no-cache`, while the baseline `production-20261214221827` came from the
+  no-cache `scheduled_rebuild` job (run event `schedule`, 2026-12-14T22:12Z;
+  ci.yml line 311 `no-cache: true`). So `production-<NEW_TS>` may reuse an
+  OLDER base/apt layer than the baseline. That affects §7.6 (size) and the
+  debian share of the security findings (they may read worse right after the
+  roll, until the next Monday no-cache rebuild). It does NOT affect §7.5:
+  the bundle comes from the `assets` stage of the same source, and §7.5
+  compares bytes. Do not read a debian-share change as caused by the stage
+  split.
 - **The realistic failure is a build break** (loud, caught in CI before any tag
   is published) or **assets that resolve differently at runtime** (quiet — §7 is
   built to catch it).
 - Because CI publishes only from a branch push (plus the Monday rebuild), a bad
   restructure is contained to the `development` lane until the promotion PR is
-  merged. Do not skip the dev-lane soak.
+  merged. The production target is first built, unpublished, by the promotion
+  PR's validation job, and only then published and hand-rolled. The in-window
+  dev-lane soak was dropped 2026-12-16 (§7.3b): it tested the `dev` target,
+  which keeps node, not the node-free `production` target.
 
 ## 9) Sequencing, blast radius, and rollback
 
-### 9.0 — Live state of both automations (measured 2026-12-12)
+### 9.0 — Live state of both automations (measured 2026-12-16)
 
 | | `my-software-development` | `my-software-production` |
 |---|---|---|
 | `Ready` | True | True |
 | `.spec.suspend` | unset — **auto-rolls** | **`true`**, committed in git (`6194c9f11`, 2026-09-20) |
-| deployed tag (2026-12-14) | `development-20261207165138` (== ImagePolicy latest) | `production-20261102132014` (ImagePolicy latest `production-20261207164738`, not rolled) |
-| deployed tag when this plan runs | the then-current `development-<ts>` (auto-rolled) | `<BASELINE_TAG>` (pinned by `absenty-production-rebaseline`) |
+| deployed tag (2026-12-16) | `development-20261214221317` (== ImagePolicy latest) | `production-20261214221827` (== ImagePolicy latest; hand-pinned by `6c23393ab`) |
+| deployed tag when this plan runs | the then-current `development-<ts>` (auto-rolled) | `production-20261214221827` (premise `artifact-under-test-is-unchanged`) |
 
 A suspended automation still reports `Ready=True`; read `.spec.suspend`, not
 `Ready`. The production suspend was committed for the 2026-09-20 dependabot
@@ -1142,34 +1310,99 @@ that date is past and nobody revisited it — the open finding F-e5ecafdf is the
 sweep saying so). The policy is `^production-(?P<ts>\d{14})$`, numerical
 ascending; the ImageRepository scans every 10m; the automation interval is 30m
 and pushes to `main` of this repo via setter markers on `helmrelease.yaml`.
+**The DEV automation pushes to `main` too** (it rolls the dev lane after step 2,
+possibly mid-window): `git pull --rebase` before every push in this repo.
 
 ### 9.1 — Sequencing, and the production gate
 
 **The manual gate is ALREADY ON** (`suspend: true` in
 `kubernetes/apps/my-software-production/absenty/app/image-automation.yaml`,
-line 54). While it is on, merging the promotion PR publishes a new
-`production-<ts>` tag but does NOT roll production; production moves only when
-a human bumps `helmrelease.yaml`'s tag. That is what makes the
-`absenty-production-rebaseline` hand-pin stick and what makes this window
-deliberate.
+line 54; premise `production-image-automation-is-gated`). While it is on,
+merging the promotion PR publishes a new `production-<ts>` tag but does NOT
+roll production; production moves only through the hand-bump commit in step 3.
+That is what makes a `git revert` of that commit a complete production rollback.
+
+**Time stops (so an overrun ends in a safe resting state, never half-rolled):**
+
+- **Before step 2:** start step 2 only if >= 55 min of the window remain.
+  Merging PR #123 moves `origin/development`, so after it the
+  `development-source-is-unchanged` premise fails on any later run. Do not
+  begin what cannot be finished. Stopping here changes nothing; the plan stays
+  runnable for the next nightly.
+- **Safe resting states after step 2:** (a) PR #123 merged, promotion not
+  merged; (b) promotion merged and `production-<NEW_TS>` published, tag not
+  bumped. In both, production still runs the baseline and the gate is on. If
+  the window ends in either state, stop, record it, and flag the plan for a
+  re-plan (the SHA premises have moved by design).
+- **Before the step-3 tag bump:** push it only if >= 15 min remain (roll +
+  §7 + a possible revert). A pushed tag bump is never left unverified: either
+  §7 completes, or the bump is reverted (§9.2 step 1) before the window closes.
 
 Order inside the window:
 
-1. §3 pre-checks (incl. §3.0 fast-forward), all four premises PASS.
-2. Merge absenty PR #123 into `development` (§12 Q1 answered 2026-12-14; the commit
-   already exists, nothing to write in the worktree); CI builds on
-   `absenty-build-k8s`; the dev automation rolls the dev lane; §7.3 on dev; soak.
-3. Promotion: merge `development` → `production` (the absenty PR flow). CI
-   publishes `production-<NEW_TS>`. Production does NOT roll (suspended).
-   Hand-bump `helmrelease.yaml` to `production-<NEW_TS>`:
-   `sed -i '' "s/tag: <BASELINE_TAG> # /tag: production-<NEW_TS> # /" kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml`.
-   This is the same shape as `absenty-production-rebaseline` §3, which was
-   dry-tested 2026-12-14 and gives a one-line diff on line 32. Dry-test it on a
-   scratch copy first. Commit with `--only`, check
-   `git log -1 --format=%s`, push. Run §7.1–§7.7.
+1. §3 pre-checks (incl. §3.0: PR #123 OPEN/MERGEABLE/CLEAN at `e49ac041`, checks
+   green), all six premises PASS, §4.5 re-run unchanged, §7.4 `GATE PASS` on
+   the baseline.
+2. **Dev lane.** Merge PR #123 (merge commit, same as the repo's history):
+   `cd /Users/mu/code/absenty && gh pr merge 123 --merge --match-head-commit e49ac0411cb6bf7616c854cbcad6eb305392f1b4`.
+   `--match-head-commit` refuses the merge if the head moved after the premise
+   read. The push to `development` runs ci.yml `build_and_push` (target `dev`)
+   on `absenty-build-k8s` and publishes `development-<NEW_TS>`. Wait for THAT
+   run, selected by workflow AND merge commit (a push also starts 'Quality
+   Checks' in the same second, and `--limit 1` alone can return the previous
+   push's green run):
+   ```bash
+   MERGE_SHA=$(gh pr view 123 -R nachtschatt3n/Absenty --json mergeCommit --jq .mergeCommit.oid)
+   RUN=""; for i in $(seq 1 8); do RUN=$(gh run list -R nachtschatt3n/Absenty --workflow ci.yml --branch development --event push --commit "$MERGE_SHA" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$RUN" ] && break; sleep 15; done
+   [ -n "$RUN" ] || { echo "STOP: no ci.yml run registered for $MERGE_SHA after 2 min"; exit 1; }
+   gh run watch "$RUN" -R nachtschatt3n/Absenty --exit-status && echo "BUILD PASS run=$RUN"
+   ```
+   PASS = last line `BUILD PASS run=<id>`. Verified live 2026-12-16 (review
+   round 2): `--commit caea96c5…` returns the CI run 41547699526; an all-zero
+   SHA returns an empty string (negative control -> STOP, never a false
+   pass). A failed build is a STOP with nothing deployed (§9.2 step 3). Run §7.3(a) on the new dev tag. Do NOT wait for the
+   dev auto-roll (§7.3b).
+3. **Promotion and production roll.**
+   - Open the promotion PR in the repo's own shape (PR #95 is the precedent:
+     head `development`, base `production`):
+     `gh pr create --base production --head development --title "Promote development to production: node-free production runtime (#123)" --body "Maintenance plan absenty-drop-npm-runtime §9.1 step 3. security_ref F-fb685199."`
+     Its CI `build (validate only, no push)` builds the **production** target
+     (ci.yml selects `BUILD_TARGET=production` for base `production`), so the
+     node-free stage is proven to build before anything is published. Wait for
+     its checks to pass (`gh pr checks <n> --watch --fail-fast`). Any failure
+     is a STOP in safe resting state (a); close the PR.
+   - Merge it (`gh pr merge <n> --merge`). The push to `production` runs
+     `build_and_push` (target `production`) and publishes
+     `production-<NEW_TS>`. Production does NOT roll (gate on). Wait for
+     that build with the same selection block as step 2, using
+     `MERGE_SHA=$(gh pr view <n> -R nachtschatt3n/Absenty --json mergeCommit --jq .mergeCommit.oid)`
+     and `--branch production`; PASS = `BUILD PASS run=<id>`. A failed or
+     unregistered build is a STOP in safe resting state (b). Only then read
+     `<NEW_TS>` from the registry or the ImagePolicy
+     (`kubectl get imagepolicy -n my-software-production absenty -o jsonpath='{.status.latestRef.tag}'`).
+     It must be newer than `production-20261214221827`, and its `created` must
+     be after the merge (§7.1).
+   - Hand-bump, in this repo (dry-tested 2026-12-16 on a scratch copy with
+     `<NEW_TS>`=`20261220000000`; the diff is exactly line 32
+     `tag: production-20261214221827 #` -> `tag: production-20261220000000 #`,
+     and the inverse sed restored the file byte-identical):
+
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+NEW=production-<NEW_TS>
+sed -i '' "s/tag: production-20261214221827 # /tag: $NEW # /" kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml
+git diff --stat kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml   # 1 file, 1 insertion, 1 deletion
+git commit --only kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml \
+  -m "fix(absenty): roll production to node-free runtime $NEW (absenty-drop-npm-runtime)"
+git log -1 --format=%s     # must be YOUR subject before pushing
+git pull --rebase && git push
+TAGBUMP_SHA=$(git log -1 --format=%H --grep="absenty-drop-npm-runtime" -- kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml)
+```
+
+   Then run §7.1–§7.7 and §7.9. Any failure: §9.2 step 1.
 4. **Lift the gate — this is what closes F-e5ecafdf.** Only after §7 passes, as
    its OWN commit in this repo, delete the `suspend: true` line (dry-tested
-   2026-12-12 on a scratch copy; the diff is exactly `54d53 <   suspend: true`):
+   2026-12-16 on a scratch copy; the diff is exactly `54d53 <   suspend: true`):
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
@@ -1178,99 +1411,175 @@ git diff kubernetes/apps/my-software-production/absenty/app/image-automation.yam
 git commit --only kubernetes/apps/my-software-production/absenty/app/image-automation.yaml \
   -m "fix(absenty): lift production image-automation suspend after npm-runtime verification"
 git log -1 --format=%s     # must be YOUR subject before pushing
-git push
+git pull --rebase && git push
 kubectl get imageupdateautomation -n my-software-production absenty-image-updates \
-  -o jsonpath='suspend=[{.spec.suspend}]{"\n"}'     # expect: suspend=[]
+  -o jsonpath='suspend=[{.spec.suspend}]{"\n"}'     # expect: suspend=[]  (before the lift: suspend=[true], read 2026-12-16)
 ```
 
-   Also tidy the now-stale SUSPENDED/REVISIT comment block above it in the
-   same commit. After the lift, the policy's latest tag is the one production
-   runs (it will be `production-<NEW_TS>` or a newer same-source Monday
-   rebuild), so nothing unexpected rolls; any later merge into `production`
-   rolls unattended again, which is the pre-2026-09-20 normal.
-
-`flux -n my-software-production suspend image update absenty-image-updates`
-exists and takes effect instantly — keep it as the **emergency stop** if a roll
-is in flight after step 4 — but it is cluster-only drift that the next
-reconcile of the committed manifest undoes.
+   The now-stale SUSPENDED/REVISIT comment block above it is left for a
+   follow-up tidy. Keeping this commit at one line keeps its revert exact.
+   After the lift, the policy's latest tag is the one production runs
+   (`production-<NEW_TS>`), so nothing unexpected rolls. Any later merge into
+   `production` rolls unattended again, which is the pre-2026-09-20 normal.
 
 ### 9.2 — Rollback
 
-**While the automation is live, a hand-pin of the tag does not stick** — the
-`Setters` strategy rewrites `helmrelease.yaml` back to whatever the ImagePolicy
-selects (after a bad promotion: the bad tag), in a `fluxcdbot` commit that does
-not look like anyone undid anything. Before step 4 the gate is still on and a
-pin sticks.
+**Triggers:** §7.1 `global-tree` != 0, or the `other` list differs from the
+baseline list, or a stale `created` (NOT `node-pkg` != 0: a correct image
+reads `node-pkg: 2`, §7.1); §7.2 any `PRESENT`;
+§7.4 `GATE FAIL`; §7.5 any difference; §7.7 pod not 1/1, restarts, or the wrong
+image; §7.9 an Absenty alert firing or ready pods != 2 after the one re-query.
 
-Ordered, from fastest to most complete:
+**Why it is simple.** The production roll is ONE commit in this repo (the
+step-3 tag bump). While the gate is on, nothing else writes that line, so
+reverting the commit puts production back on the soaked baseline and it stays
+there. Nothing in this plan is forward-only: no schema migration (`db/` is not
+touched), no PVC, no data write. The baseline image stays in the registry
+(`production-20261214221827`, verified pullable from the registry 2026-12-16).
 
-1. **If step 4 has already landed, stop the automation first:**
-   `flux -n my-software-production suspend image update absenty-image-updates`,
-   then `git revert` the step-4 commit so the reconcile cannot undo it; verify
-   `suspend=[true]`.
-2. **Then pin** `kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml`
-   back to the baseline tag `<BASELINE_TAG>`, the value
-   `artifact-under-test-is-unchanged` expects. That is the tag
-   `absenty-production-rebaseline` rolled; never `production-20261102132014`,
-   which is that plan's own rollback target. Use the inverse `sed` of §9.1
-   step 3, then let Flux reconcile. Verify against
-   the **live pod**, not the HelmRelease's Ready status:
-   `kubectl -n my-software-production get pod -l app.kubernetes.io/name=absenty -o jsonpath='{.items[*].spec.containers[*].image}'`
-3. **Before promotion:** `git revert` the Dockerfile commit on `development`,
-   push, let CI publish a replacement dev tag (the dev automation rolls it).
-4. **After promotion:** `git revert` the promotion merge on `production`; CI
-   republishes from the reverted tree. Because the policy is
-   **numerical-ascending on the build timestamp**, the reverted rebuild gets a
-   *newer* timestamp and is selected normally. Lift the gate again (§9.1 step 4)
-   only once that tag is live and §7.4 passes on it.
+1. **Production (this repo), the only urgent step:**
 
-Nothing in this plan is forward-only: no schema migration, no PVC, no data
-write; every step is a git revert plus a rebuild.
+```bash
+# SELF-CONTAINED: every Bash call is a fresh shell (§7.3), so nothing from §9.1
+# (TAGBUMP_SHA included) is in scope here. Both SHAs are looked up from git.
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+git pull --rebase
+HR=kubernetes/apps/my-software-production/absenty/app/helmrelease.yaml
+IUA=kubernetes/apps/my-software-production/absenty/app/image-automation.yaml
+# Anchored on the §9.1 subjects, so a git-generated 'Revert "fix(absenty): ..."'
+# subject is never picked up.
+TAGBUMP_SHA=$(git log -1 --format=%H --grep='^fix(absenty): roll production to node-free runtime' -- "$HR")
+LIFT_SHA=$(git log -1 --format=%H --grep='^fix(absenty): lift production image-automation suspend after npm-runtime verification' -- "$IUA")
+echo "TAGBUMP_SHA=[$TAGBUMP_SHA] LIFT_SHA=[$LIFT_SHA]"
+if grep -q 'tag: production-20261214221827 # ' "$HR"; then
+  echo 'STOP: pin is already production-20261214221827 (nothing to revert); verify the live pod only'
+elif [ -z "$TAGBUMP_SHA" ]; then
+  echo 'STOP: tag-bump commit not found'
+elif [ -z "$LIFT_SHA" ]; then
+  # Step 4 has NOT landed: the gate is still on, so revert the tag bump only.
+  git revert --no-edit "$TAGBUMP_SHA"
+else
+  # Step 4 HAS landed: the automation is live. Stop it in the cluster FIRST, so it
+  # cannot rewrite the pin between the push and the kustomize apply. Then revert
+  # both in ONE commit, so the gate comes back on in the same Flux apply that
+  # restores the tag. The reverted manifest reconciles spec.suspend to true anyway.
+  flux suspend image update absenty-image-updates -n my-software-production
+  git revert --no-commit "$LIFT_SHA" "$TAGBUMP_SHA" \
+    && git commit -m "revert(absenty): back to production-20261214221827, gate on (absenty-drop-npm-runtime rollback)"
+fi
+git log -1 --format=%s && git show --stat HEAD   # only helmrelease.yaml (+ image-automation.yaml)
+case "$(git log -1 --format=%s)" in
+  [Rr]evert*) git push ;;
+  *) echo 'NOT PUSHING: HEAD is not the rollback revert' ;;
+esac
+```
+
+   **Dry-tested 2026-12-16 in a scratch git repo** holding copies of the two
+   live files and the §9.1 commit subjects (`flux suspend` echoed, not run):
+   - nothing landed: `STOP: pin is already production-20261214221827 ...`,
+     then `NOT PUSHING`;
+   - tag bump only: `LIFT_SHA=[]`, git's `Revert "fix(absenty): roll production ..."`
+     commit, and the tree is identical to the pre-bump base
+     (`git diff --stat <base> HEAD` empty);
+   - tag bump + lift: both SHAs found, ONE commit
+     `revert(absenty): back to production-20261214221827, gate on ...` with
+     2 files changed, 2 insertions(+), 1 deletion(-), tree identical to the base;
+   - re-run after a rollback: `STOP: pin is already ...`, no second revert.
+   The old form (`git revert --no-edit "$TAGBUMP_SHA"` with the variable unset)
+   gave `fatal: bad revision ''`, rc=128 (reviewer, 2026-12-16). Neither
+   subject matches any commit in this repo today (`git log --grep`, both
+   empty), so the lookup cannot pick up an older commit.
+
+   Verify against the **live pod**, not the HelmRelease's Ready status:
+   `kubectl get pod -n my-software-production -l app.kubernetes.io/name=absenty -o jsonpath='{range .items[*]}{.spec.containers[0].image} ready={.status.containerStatuses[0].ready} restarts={.status.containerStatuses[0].restartCount}{"\n"}{end}'`
+   must print exactly one line, `ghcr.io/nachtschatt3n/absenty:production-20261214221827 ready=true restarts=0`.
+   Also check `kubectl get imageupdateautomation -n my-software-production absenty-image-updates -o jsonpath='suspend=[{.spec.suspend}]'`
+   reads `suspend=[true]`. Then run §7.4 (expect `GATE PASS`) and §7.5 (expect
+   PASS against §4.5): the rollback is proven by the same contents gates. This
+   is never `production-20261102132014`, the retired rebaseline plan's own
+   rollback target.
+   The `flux suspend` in the step-4-landed branch is cluster-only drift; the
+   reverted manifest reconciles it back to `true` anyway. If the automation
+   has ALREADY written a commit between step 4 and the rollback (a newer
+   `production-<ts>` pin), the grep guard does not see it: the revert then
+   conflicts or leaves that pin. STOP and revert the automation's commit too,
+   in the same commit.
+2. **Source (absenty repo), same window if time allows, else a follow-up
+   issue.** This is not urgent while the gate is on, because nothing rolls
+   production from source. But it must happen before anyone lifts the gate:
+   `git revert -m 1 <promotion merge sha>` on `production` and push. CI
+   republishes from the reverted tree. The policy is numerical-ascending on the
+   build timestamp, so that rebuild is newer than `production-<NEW_TS>` and
+   would be the one selected once the gate is lifted.
+3. **Dev lane (before or after promotion):** `git revert -m 1 <PR #123 merge sha>`
+   on `development`, push; CI publishes a replacement dev tag and the dev
+   automation rolls it. Needed only if the dev lane itself is broken (§7.3) or
+   step 2 above was done. A failed dev BUILD in step 2 needs no revert of
+   anything deployed: nothing was published.
 
 ## 10) Risk, duration and execution class
 
 - **risk: low.** No version moves — a stage-graph refactor that removes files
   from one layer. The residual uncertainty is the sprockets live-compile path
   (§3, second subtlety), which §7.4 and §7.5 exercise end-to-end against the
-  running pod.
+  running pod. Interruption: one Recreate roll of the production pod (~1 min),
+  plus the same on rollback.
 - **The headline signal is conditional.** §7.5 is a within-lane before/after
   comparison of the served fingerprints and the in-pod bundle, valid only while
-  the source tree is otherwise unchanged — enforced by the two SHA premises and
-  the same-source baseline from `absenty-production-rebaseline`. State it that way in the report; do not call it
+  the source tree is otherwise unchanged — enforced by the two SHA premises, the
+  PR-head premise, and the same-source baseline `production-20261214221827`.
+  State it that way in the report; do not call it
   "bit-identical image filesystems" (old §7d, not runnable on this host).
-- **est_duration_min: 90.** ~10 min §3 pre-checks and fast-forward, ~5 min
-  commit on `development`, ~10 min dev CI round trip on the ARC runner, ~15 min
-  dev soak (§7.3), ~10 min promotion + CI, ~10 min hand tag bump + roll,
-  ~15 min §7 verification, ~5 min §9.1 step 4 and its verification, plus the
-  §7.4 browser check. The production re-baseline is NOT in this figure. It is
-  its own plan (`absenty-production-rebaseline`, est 30, nightly) and runs
-  ≥24h earlier.
+- **est_duration_min: 65** (was 90). Built from measured CI times: PR CI 6.4
+  min (PR #123, 2026-12-14; validate build 4m33s), no-cache push build 9.9 min
+  (scheduled production rebuild, 2026-12-14). The breakdown: ~7 §3 pre-checks +
+  premises + §4.5/§7.4 re-run; ~11 merge #123 + dev push build + §7.3(a); ~8
+  promotion PR + its production-target validation build; ~9 merge + production
+  push build; ~6 tag bump + Flux roll; ~8 §7.1–§7.9; ~3 step 4; ~5 slack for ARC
+  runner scale-up from 0 (max 1 runner, so builds queue). The 25 minutes
+  removed are the in-window dev auto-roll wait (§7.3b) and the human browser
+  check (§7.4). The §9.1 time stops bound an overrun.
 - **Execution class: derives AUTO-NIGHT** (`capability_change: false`,
-  `rollback_class: git-revert`). Deliberately requested for an ATTENDED
-  **sun-attended** slot anyway, for three reasons: est 90 exceeds the 70-min
-  schedulable budget of both `nightly` and `sat-attended` (90 − 20 Step-0
-  reserve), so only `sun-attended` (180) fits; §7.4 ends with a browser check
-  that the React bundle mounts, which needs a human; and §12 Q1 is an operator
-  decision that must be answered before step 2. Not a Monday (§11.1), and not
-  before `absenty-production-rebaseline` has soaked ≥24h and this plan has
-  been re-captured (§2.0) and re-reviewed.
-- **Slot (checked 2026-12-14 against `runbooks/maintenance-windows.yaml` and the
-  plan files).** `sun-attended` is 200 min, so 180 schedulable.
-  - `sun-attended:2026-12-20` already holds `flux-oci-chart-sources` (100 min),
-    leaving 80, which is less than this plan's 90.
-  - `sun-attended:2026-12-27` is held exclusively by
-    `longhorn-priority-class-critical`.
+  `rollback_class: git-revert`; snapshot 2026-12-16 08:05:
+  `maintenance-plan.json` lists it AUTO-NIGHT, `weekend_attended: false`). **Re-
+  assessed 2026-12-16 under the 2026-12-14 operator policy: nothing in this plan
+  needs a human, so it is NOT kept attended.** It now goes to the nightly.
+  The three 2026-12-14 reasons for an attended slot no longer hold:
+  1. *est 90 exceeded the nightly budget.* Now 65, which is within the 70
+     schedulable minutes. The SD-11 refusal `est_duration_min 90 exceeds the
+     nightly budget 70` in the snapshot goes away with the new figure.
+  2. *§7.4 browser check needed a human.* It is now optional and non-gating:
+     §7.5 byte identity already covers the failure it guarded against. The
+     operator's standing permission (2026-09-26) also lets the executor do a
+     browser check itself.
+  3. *§12 Q1 was an open operator decision.* It was answered on 2026-12-14
+     (PR #123).
 
-  Request the first `sun-attended` slot that is ≥24h after the rebaseline
-  lands and after re-review. Realistically that is **2027-01-03**. `window:`
-  stays `null`; the window agent assigns it.
+  Checked against the concrete reasons that WOULD keep it human-gated, none
+  applies:
+  - Data loss: no DB, PVC or migration.
+  - Manual operator step: none. The PR merges are agent `gh` calls on our own
+    repo, with no branch protection or required review (`protected: false` on
+    both branches, read 2026-12-16).
+  - New permissions, exposure or write powers: none. The image loses files;
+    lifting the suspend restores the pre-2026-09-20 behaviour.
+  - Core cluster layer change: none.
+
+  The rollback is a `git revert` of one tag-bump commit, back to a baseline
+  that has soaked 24h (§9.2). No `autonomy_override` is set. SD-10
+  pre-approval then needs only a `ready-for-go` review and a runnable status
+  from the reviewer.
+- **Earliest slot: the nightly of 2026-12-18.** The 2026-12-17 nightly starts at
+  02:30Z, before the soak premise can pass at 02:38:17Z. Any weekday works
+  (§11.1). `window:` stays `null`; the window agent assigns it.
 
 ## 11) Interference surface
 
 ### 11.1 — PRE-CHECK: freeze the dependabot queue, and know the Monday rebuild
 
 **MEASURED 2026-12-12: 31 open PRs against `production`, all from dependabot;
-0 against `development`.** They include **#119, ruby `3.3.12-slim-bookworm` →
+0 against `development`. Re-measured 2026-12-16: 31 against `production`, 1
+against `development` (#123, this plan's own change).** They include **#119, ruby `3.3.12-slim-bookworm` →
 `4.0.10-slim-bookworm`**, which rewrites the `base` stage this plan
 restructures (and is a major Ruby bump in its own right).
 
@@ -1280,27 +1589,29 @@ gh pr list --base production --state open --limit 100 --json number --jq 'length
 gh pr list --base production --state open --limit 100 --json number,author \
   --jq '[.[] | select(.author.login=="app/dependabot")] | length'                      # 2026-12-12: 31
 #  CONTROL — the query discriminates by base branch:
-gh pr list --base development --state open --limit 100 --json number --jq 'length'     # 2026-12-12: 0
+gh pr list --base development --state open --limit 100 --json number --jq 'length'     # 2026-12-16: 1 (#123 only)
 ```
 
 (`gh pr list` uses GraphQL; on 2026-12-12 the shared REST core budget was at 0
 while these still answered. Pass `--limit 100`: the default of 30 silently
 truncated a 31-PR queue to 30.)
 
-**Freeze: merge none of them from the `absenty-production-rebaseline` roll until §9.1 step 4 has landed.**
+**Freeze: merge none of them from the rebaseline roll (`6c23393ab`, 2026-12-16) until §9.1 step 4 has landed.**
 Any merge changes the source under §7.5, and with the production gate on it
 would not even roll — it would silently sit in the next promotion. The freeze
 is not advisory: `production-source-is-unchanged` and
 `development-source-is-unchanged` fail CLOSED on any merge into either branch
 (after `git fetch`), and `plan-premises.py` then refuses execution. Re-baseline
-via a fresh `absenty-production-rebaseline`-shaped roll plus the §2.0 re-plan;
-never relax the SHA. Sequence #119 AFTER this plan, as its own change
+with a fresh same-source roll shaped like the retired `absenty-production-rebaseline`
+(see `git show d4543a586^:runbooks/maintenance/plans/absenty-production-rebaseline.md`)
+plus a §2.0 re-plan; never relax the SHA. Sequence #119 AFTER this plan, as its own change
 with its own re-baselined §4.5.
 
 **The weekly scheduled rebuild moves tags, not source.** absenty `ci.yml` has
 `schedule: cron "0 5 * * 1"` (commit `52dbd130`, plus `workflow_dispatch`): a
-no-cache rebuild of BOTH branches every Monday (observed landing 13:00–17:00
-UTC, e.g. `production-20261207164738`), publishing new `production-<ts>` and
+no-cache rebuild of BOTH branches every Monday (GitHub delays scheduled runs:
+observed landing 13:00–17:00 UTC, and on 2026-12-14 at 22:12–22:22 UTC, which
+produced `production-20261214221827`, this plan's baseline), publishing new `production-<ts>` and
 `development-<ts>` tags from unchanged source. Consequences:
 
 - It does NOT invalidate §7.5 (same source, same lockfile) and does NOT fail
@@ -1309,26 +1620,41 @@ UTC, e.g. `production-20261207164738`), publishing new `production-<ts>` and
   the Monday build, and the ImagePolicy's latest production tag moves. A no-cache
   rebuild also re-pulls the floating `node:22-bookworm-slim` and the ruby base,
   so a Monday build is not guaranteed byte-identical in its node layer.
-- **Do not schedule the window on a Monday.** If a Monday rebuild lands between
-  the rebaseline and the window, §4.5 stays valid (production is pinned to
-  `<BASELINE_TAG>` and does not move), but re-run §7.3's dev control against
-  the new dev tag. The rebuild makes the ImagePolicy's latest differ from
-  `<BASELINE_TAG>`. That is expected and is not a reason to re-baseline again.
+- **Any weekday is fine for the nightly** (the "not a Monday" rule is dropped
+  2026-12-16). The nightly runs ~02:30–04:00 UTC, before Monday's 05:00 UTC
+  cron, and every observed scheduled run landed between 13:00 and 22:22 UTC.
+  The one real hazard is a scheduled run still IN FLIGHT. It would hold the
+  single ARC runner and delay this plan's builds. So the §3 pre-check runs
+  `gh run list --workflow ci.yml --event schedule --limit 1 --json status --jq '.[0].status'`
+  (2026-12-16: `completed`) and does not start step 2 unless it reads
+  `completed`. If a Monday rebuild lands between now and the window,
+  production stays pinned to `production-20261214221827` (§4.5 stays valid;
+  the premise holds), the ImagePolicy's latest moves ahead of the pin (expected,
+  no re-baseline), and the dev lane rolls to the new dev tag (re-read the dev
+  tag for §4.2/§7.3).
 
 ### 11.2 — Other plans
 
-- **`conflicts_with: [cilium-1.20.5, talos-linux-1.14.6, etcd-timeouts-5000-500, kube-prometheus-stack-94.7.1, app-template-5.4.0]`.**
-  `app-template-5.4.0` was added 2026-12-14. It re-renders both absenty
-  HelmReleases (absenty-dev is in its C0 canary) and already lists this plan;
-  the conflict now goes both ways.
-  `cilium-1.20.5` declares `arc-build` and modifies the CNPs including
-  `absenty-build-egress`; a Cilium agent roll during this plan's CI build can
-  drop the runner's egress mid-build. `talos-linux-1.14.6` reboots nodes and
-  evicts runner pods (and the app pods). `etcd-timeouts-5000-500` restarts etcd
-  under the current lease-renewal stalls; an apiserver blip mid-window breaks
-  runner pod scheduling and the Flux roll this plan waits on.
-  `kube-prometheus-stack-94.7.1` restarts the Prometheus that §7.9's CONTROL
-  gates read (the window's instrument is shared infra).
+- **`conflicts_with`** is the frontmatter list, and each entry carries its
+  `# why` there. As of 2026-12-16 it has 9 entries: talos-linux-1.14.6,
+  etcd-timeouts-5000-500, app-template-5.4.0, longhorn-priority-class-critical,
+  longhorn-1.13.0, flux-oci-chart-sources, talos-power-tuning-ab,
+  flux-reconciler-impersonation and helm-drift-detection. All 9 files exist.
+  The first 8 list this plan back. Changes on 2026-12-16:
+  - Dropped `absenty-production-rebaseline`: executed and retired.
+  - Added `helm-drift-detection` (vetted, slotted sat-attended 2026-12-19).
+    Its P1 gives `helmrelease/absenty` a new generation and gates on "no Helm
+    upgrade" (§3.0.0 steps 6/8). This plan's step-3 tag bump IS a Helm upgrade
+    of the same object, so that gate cannot be judged while this roll is in
+    flight. Until today the pair was covered only by its entry
+    `absenty-production-rebaseline` (a dead ref since `d4543a586`). Its file
+    does not list this plan back yet. That is a repo correction for its owner,
+    not an edit made here.
+  - Already pruned earlier: `cilium-1.20.5` (executed) and
+    `kube-prometheus-stack-94.7.1`. The latter is only a "both read Prometheus"
+    overlap under the 2026-12-14 rule, so it is in `touches.shared:
+    [monitoring]`, not a conflict. Windows are serial, so §7.9 is not judged
+    while Prometheus restarts.
 - **Do not co-schedule with any other absenty change** — including the open
   chart finding F-08398bf3 (absenty chart 5.3.0 → 5.4.0) or a dependency batch
   — same reason as §11.1. Land this plan first.
@@ -1348,6 +1674,72 @@ UTC, e.g. `production-20261207164738`), publishing new `production-<ts>` and
    window, #119 (ruby 4.0) strictly after. The SHA premises enforce it.
 
 ## Refinement log
+
+- **2026-12-16, second pass (reviewer corrections applied, status stays
+  draft).** Every change was verified read-only first (trivy 0.77.0 against
+  the registry, `git show` on absenty `e49ac041` and `origin/production`,
+  `gh run list`, `finding list`, and a scratch-repo dry run of the rollback).
+  - **§7.1 EXPECT was wrong (blocking).** The new image reads `node-pkg: 2`,
+    not 0. `app/mobile/package.json` (`COPY . .`) and the actiontext gem's
+    `package.json` (`COPY --from=gems`) stay. The counter now splits
+    `global-tree` / `other`. EXPECT is `global-tree: 0`, `node-pkg: 2`, `other`
+    == the baseline list, and a fresh `created`. The same counter is used in
+    §4.4. §7.3 uses a count-only variant. The §7.9 assertions and the §9.2
+    trigger were changed to match. The live baseline output is pasted in §4.4
+    and §7.1.
+  - **conflicts_with += helm-drift-detection (blocking).** Reason: same
+    `helmrelease/absenty`, and its P1 no-Helm-upgrade gate (§11.2). Mirroring
+    it in `helm-drift-detection.md` is left to that plan's owner.
+  - **§9.2 step 1 is self-contained (blocking).** It looks up both SHAs from
+    git by anchored subject, branches on whether step 4 landed, runs
+    `flux suspend` BEFORE the push when it has, and guards both the
+    already-rolled-back case and the push. The block was dry-tested in all
+    four cases.
+  - **trivy blocks `cd` into this repo first.** trivy is 0.77.0, not 0.70.0, and
+    it is active only through this repo's `.mise.toml`.
+  - **§7.3(a) EXPECT is numeric:** `global-tree == 149` AND `node-pkg >= 800`.
+    The production tag is the known-bad input (151).
+  - **§1/§1a/§7.8:** this plan does not clear the security finding; the
+    split lives on the finding record only.
+  - **§8/§7.6:** the push build is cached and the baseline was a no-cache
+    build, so the base/apt layers may differ. This touches §7.6 and the
+    debian share of the findings, not §7.5.
+
+- **2026-12-16 (re-plan in place after the rebaseline executed).** This is the
+  §2.0 re-plan. Every value below was measured read-only on 2026-12-16 between
+  07:08 and 07:30Z: cluster get/exec, registry, trivy, Prometheus via
+  port-forward, `gh`, and `git ls-remote` without fetch. Nothing was written to
+  the cluster or to the absenty repo.
+  - **Baseline filled.** `<BASELINE_TAG>` = `production-20261214221827` in the
+    premise, §4.2, §4.4, §7.1, §7.6, §7.9, §9.0 and §9.1/§9.2.
+  - **§4.5 re-captured.** Identical to the old values (3 fingerprints, 5
+    digests), so §7.5 EXPECTED is unchanged but now measured on the real
+    baseline. Other re-measured values: §4.2 366.7 MB, §4.4 151 node-pkg, §7.3
+    dev 900 on `development-20261214221317`.
+  - **Dependency on the retired plan replaced by a time gate.**
+    `depends_on: [absenty-production-rebaseline]` (retired, would read as
+    `dead-depends-on`) became the premise `baseline-pod-soaked-24h-clean`. It
+    FAILS before 2026-12-17T02:38:17Z and on a restart, a not-ready pod, a
+    second pod or a recreated pod (live FAIL and a forced-PASS control are
+    recorded in its `why`). The matching `conflicts_with` entry was dropped.
+  - **New premise** `pr-123-head-is-the-reviewed-commit` (`e49ac041`).
+  - **IUA premise tightened** to `suspend=[true]`: the rollback relies on the
+    gate being on.
+  - **§3.0 rewritten for PR #123.** It checks state, checks, scope,
+    `production..development` = 0, and that no weekly rebuild is in flight.
+  - **§9 re-sequenced.** The promotion PR's production-target validation build
+    comes before publish. Time stops are added. The rollback is a `git revert`
+    of the one tag-bump commit, combined with the step-4 revert if that has
+    landed.
+  - **Execution class re-assessed (§10).** It is AUTO-NIGHT, with nothing that
+    needs a human. Estimate 90 -> 65 (no in-window dev auto-roll wait, browser
+    check non-gating). Earliest is the 2026-12-18 nightly; "not a Monday" is
+    dropped.
+  - **finding_refs.** F-856e1ff1 (resolved) was replaced by F-17c22fd6, the
+    finding on the current dev tag. F-fb685199 was last seen before the roll; its
+    successor on the baseline tag gets added once the sweep opens it.
+  - **status draft, window null.** No `review:`; this goes back to the
+    reviewer.
 
 - **2026-12-14 (operator answer to §12 Q1).** Dockerfile committed unchanged as
   absenty PR #123 against `development` (not merged); worktree fast-forwarded to

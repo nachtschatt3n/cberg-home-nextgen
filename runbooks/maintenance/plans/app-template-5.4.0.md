@@ -45,7 +45,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
-  - absenty-production-rebaseline     # (a) same file/HR: my-software-production/absenty helmrelease.yaml (B1)
   - makemkv-26.12.2                   # (a) same file/HR: media/makemkv helmrelease.yaml (B1)
   - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
   - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
@@ -54,7 +53,7 @@ conflicts_with:
   - otbr-thread-rcp-recovery          # (a) same HR: home-automation/otbr (replicas/image; B3 re-versions it)
   - paperclip-26.04                   # (a) same file/HR: ai/paperclip helmrelease.yaml (B2)
   - pgvector-fleet-1.0.0              # (a) same HRs: office/affine-pg, office/sure-pg (B2)
-  - phonon-tts-0.8.2                  # (a) same file/HR: ai/phonon-tts helmrelease.yaml (B2)
+  - phonon-tts-0.9.0                  # (a) same file/HR: ai/phonon-tts helmrelease.yaml (B2)
   - redis-fleet-8.12.2                # (a) same HRs: redis, affine/sure/immich/tube-archivist-redis (B1/B2)
   - trmnl-ha-0.15.10                  # (a) same file/HR: home-automation/trmnl-ha helmrelease.yaml (B3)
   - helm-drift-detection              # (a) edits all 77 app-template HRs; (d) its >=7d warn-mode soak

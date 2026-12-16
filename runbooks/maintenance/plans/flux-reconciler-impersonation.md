@@ -43,7 +43,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime          # (b) swaps reconcile identity under its helmrelease/absenty roll
-  - absenty-production-rebaseline     # (b) swaps reconcile identity under its absenty roll + rollback commit
   - anythingllm-1.20                  # (b) swaps helm-controller apply identity under its HR upgrade gate 3.3
   - app-template-5.4.0                # (a) edits same app-template HRs (serviceAccountName); (b) apply identity swap
   - authentik-2026.11.0               # (b) reworks helm-controller apply layer under its forward-only upgrade

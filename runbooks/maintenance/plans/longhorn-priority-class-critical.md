@@ -54,7 +54,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime           # (b) full storage detach; scales absenty pods to 0
-  - absenty-production-rebaseline      # (a)+(b) scales deployment/absenty to 0; detaches all volumes
   - anythingllm-1.20                   # (b) detaches anythingllm volume; scales deployment/anythingllm to 0
   - app-template-5.4.0                 # (a) suspends/scales the same app-template HRs+Deployments; (b) storage roll
   - authentik-2026.11.0                # (b) swaps Longhorn under authentik-pg-data during forward-only migrations
@@ -81,7 +80,7 @@ conflicts_with:
   - open-webui-0.14.0                  # (b) detaches open-webui-20g during its forward-only webui.db migration
   - otel-operator-0.29.1               # (b)+(c) Prometheus down ~45 min: otel 4.1/4.4 gates unjudgeable
   - pgvector-fleet-1.0.0               # (b) detaches postgresql/affine/sure pg volumes under pgvector
-  - phonon-tts-0.8.2                   # (b) detaches the RWO phonon-tts-model volume
+  - phonon-tts-0.9.0                   # (b) detaches the RWO phonon-tts-model volume
   - plex-1.43.6.11212                  # (b) detaches plex-config; rolls longhorn-manager/CSI/instance-managers
   - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
   - superset-0.23.1                    # (b) scales superset-pg18 to 0; suspends HRs: init-db hook + G3 cannot run

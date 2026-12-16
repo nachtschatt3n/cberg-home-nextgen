@@ -33,7 +33,7 @@ conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - flux-oci-chart-sources              # (a) Stage 5 re-sources helmrelease/open-webui and rolls statefulset/open-webui
   - redis-fleet-8.12.2                  # (a) conditional leg 9 edits the same open-webui redis tag line + rolls open-webui-redis
-  - phonon-tts-0.8.2                    # (c) operator check step 5 (Read Aloud via phonon-tts) cannot be judged mid-phonon change
+  - phonon-tts-0.9.0                    # (c) operator check step 5 (Read Aloud via phonon-tts) cannot be judged mid-phonon change
   - flux-reconciler-impersonation       # (b) swaps the Flux apply identity this forward-only upgrade and its revert rely on
   - longhorn-1.13.0                     # (b) engine upgrade under open-webui-20g, sole copy of webui.db we migrate/restore
   - talos-linux-1.14.6                  # (b) node drains/reboots reschedule open-webui-0; voids 4.0 timing and 4.3/4.4 gates

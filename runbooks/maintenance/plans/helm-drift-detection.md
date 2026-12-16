@@ -64,7 +64,7 @@ touches:
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - absenty-production-rebaseline     # (a) P1 driftDetection gives helmrelease/absenty a new generation; same object
+  - absenty-drop-npm-runtime  # (a) P1 driftDetection gives helmrelease/absenty a new generation; same object
   - app-template-5.4.0                # (a) same 77 app-template HRs + cluster ks.yaml; (d) 7-day P1->P2 warn soak
   - authentik-2026.11.0               # (a) same HR kube-system/authentik; (c) its no-Helm-upgrade gate
   - envoy-gateway-1.10.1              # (a) same HR network/envoy-gateway; (c) rev-gate settled/--require-warn gate

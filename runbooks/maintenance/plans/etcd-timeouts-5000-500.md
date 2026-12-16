@@ -39,7 +39,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime  # (b)+(c) restarts etcd on all 3 CP nodes under absenty's runner scheduling/Flux roll; IUA suspend/resume collides with its unsuspend
-  - absenty-production-rebaseline  # (b) restarts etcd per CP node (quorum 2/3); IUA push-freeze collides with its suspended-automation premise
   - anythingllm-1.20  # (b) etcd restarts stall apiserver under its HR apply/Recreate roll and exec census gates; backup-restore rollback
   - app-template-5.4.0  # (b)+(c) etcd restarts blind its per-batch etcd gate (4.4 lease 5xx); its 77-upgrade burst confounds ours
   - authentik-2026.11.0  # (b)+(c) etcd restarts; its pre-check 0b hard etcd gate cannot be judged during/after them
@@ -69,7 +68,7 @@ conflicts_with:
   - otbr-thread-rcp-recovery  # (b) etcd restarts + talos-machineconfig/k8s-nuc14-03; its gates 4.3/4.8 unjudgeable
   - otel-operator-0.29.1  # (b) etcd/apiserver stalls during its Helm upgrade = the 5.3 remediation trap
   - pgvector-fleet-1.0.0  # (b) etcd restarts under its stage-2 Flux prune/recreate of immutable Jobs and git-revert rollback
-  - phonon-tts-0.8.2  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
+  - phonon-tts-0.9.0  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
   - plex-1.43.6.11212  # (b) etcd restarts under plex's StatefulSet roll, G2 HR reconcile and rollback path
   - redis-fleet-8.12.2  # (b) etcd restarts make redis's wait_img applies read as NOT_ROLLED
   - superset-0.23.1  # (b) etcd restarts + Flux push freeze under its helm upgrade path and 5.1 git-revert rollback

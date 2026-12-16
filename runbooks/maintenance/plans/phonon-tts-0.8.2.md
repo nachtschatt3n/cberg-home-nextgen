@@ -52,10 +52,11 @@ rollback_class: git-revert
 finding_refs: [F-2407abb7, F-c20da7c9]  # F-2407abb7 = security driver (re-evaluated against 0.8.5 at the next scan, section 1);
                                         # F-c20da7c9 = the version-drift finding for this image (closes once the pin is 0.8.5)
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+status: superseded                    # 2026-12-16: 0.9.0 shipped and PR #742 already does 0.8.0 -> 0.9.0 in one step; superseded by phonon-tts-0.9.0
+superseded_by: phonon-tts-0.9.0
 replanned: "2026-12-12"               # in place: Renovate retargeted PR #674 from 0.8.2 to 0.8.5 (2026-12-11). plan_id kept so the
                                       # references in kube-prometheus-stack-94.7.1, open-webui-0.14.0 and phonon-tts-0.8.1 resolve.
-window: "nightly:2026-12-18"   # 2026-12-14 final scheduler: nightly, AUTO-NIGHT low-risk pre-approved; spread one plan per night (window-scheduler dry-run would have packed 3 into 12-15)
+window: null                          # was nightly:2026-12-18; released on supersede 2026-12-16
 premises:
   - id: phonon-live-image-is-0-8-0
     why: >-
