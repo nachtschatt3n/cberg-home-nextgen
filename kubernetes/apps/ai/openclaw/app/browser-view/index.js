@@ -17,7 +17,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
-import { verifyInitData, resolveViewers, viewersForAgent, ViewerHub, pickTab, ControlRegistry, toolBlockFor, pngSize, mapTap } from "./lib.js";
+import { verifyInitData, resolveViewers, viewersForAgent, ViewerHub, pickTab, ControlRegistry, toolBlockFor, pngSize, mapTap, TabSerializer, BLOCK_TAB_BUSY, autoLiveViewTarget, Cooldown } from "./lib.js";
 
 const ROUTE = "/browser-view";
 const MAX_BODY = 16 * 1024;
@@ -448,19 +448,87 @@ export default function register(api) {
     },
   });
 
+  // Send the "Watch browser live" button to one viewer's PRIVATE chat.
+  async function sendLiveButton(v, agent, note) {
+    const origin = publicOrigin();
+    if (!origin) return { ok: false, why: "no public origin" };
+    const tok = botTokens()[v.account];
+    if (!tok) return { ok: false, why: "no bot token for account " + v.account };
+    const r = await fetch("https://api.telegram.org/bot" + tok + "/sendMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: v.telegramId,
+        text: note,
+        reply_markup: {
+          inline_keyboard: [[{ text: "Watch browser live", web_app: { url: origin + ROUTE + "/?agent=" + encodeURIComponent(agent) } }]],
+        },
+      }),
+    }).catch(() => null);
+    if (r && r.ok) return { ok: true };
+    log.warn && log.warn("browser-view: sendMessage failed for viewer " + v.name + " (" + (r ? r.status : "network") + ")");
+    return { ok: false, why: "telegram " + (r ? r.status : "network") };
+  }
+
+  // Auto live view: when an agent opens a browser tab in its owner's private
+  // chat, the owner gets the button without the model having to remember it.
+  // At most once per agent per autoLiveViewCooldownMs (default 20 min).
+  const autoCooldown = new Cooldown(Number(pcfg.autoLiveViewCooldownMs) || 20 * 60_000);
+  function maybeAutoLiveView(agent, sessionKey, params) {
+    if (pcfg.autoLiveView === false) return;
+    const v = autoLiveViewTarget(viewers, agent, sessionKey);
+    if (!v || !autoCooldown.take(agent)) return;
+    let host = "";
+    try {
+      host = new URL(String((params && params.url) || "")).hostname;
+    } catch {}
+    const note = "Ich bin gerade im Browser" + (host ? " (" + host + ")" : "") + ". Hier kannst du live zusehen oder übernehmen:";
+    sendLiveButton(v, agent, note).then((r) =>
+      log.info && log.info("browser-view: auto live view for " + agent + " -> " + v.name + (r.ok ? " sent" : " failed: " + r.why)),
+    );
+  }
+
+  // One camofox call per tab at a time (see TabSerializer in lib.js).
+  const tabs = new TabSerializer({ waitMs: 12000, holdMs: 45000, burstMs: 1500 });
+  let afterLogged = false;
+
   // Phase 2 pause: while a human holds (or stopped) an agent's browser, block
   // that agent's camofox_* calls with a clear reason the model can act on.
+  // Then serialize calls per tab, and offer the live view on a new tab.
   api.on(
     "before_tool_call",
-    (event, ctx) => {
+    async (event, ctx) => {
       const agent = ctx && ctx.agentId;
-      if (agent && ctx.sessionKey && typeof event.toolName === "string" && event.toolName.startsWith("camofox_")) {
-        lastSession.set(agent, ctx.sessionKey);
+      const toolName = event && event.toolName;
+      if (!agent || typeof toolName !== "string" || !toolName.startsWith("camofox_")) return undefined;
+      if (ctx.sessionKey) lastSession.set(agent, ctx.sessionKey);
+      const blocked = toolBlockFor(controls, agent, toolName);
+      if (blocked) return blocked;
+      const params = (event && event.params) || {};
+      if (toolName === "camofox_create_tab") maybeAutoLiveView(agent, ctx.sessionKey, params);
+      const key = TabSerializer.keyFor(agent, params);
+      if (!key) return undefined;
+      const got = await tabs.acquire(key, event.toolCallId || null, toolName);
+      if (!got.ok) {
+        log.info && log.info("browser-view: " + toolName + " blocked, tab busy " + got.busyMs + "ms (" + agent + ")");
+        return { block: true, blockReason: BLOCK_TAB_BUSY };
       }
-      return toolBlockFor(controls, agent, event && event.toolName) || undefined;
+      if (got.waitedMs > 50) log.info && log.info("browser-view: " + toolName + " waited " + got.waitedMs + "ms for its tab (" + agent + ")");
+      return undefined;
     },
     { priority: 100 },
   );
+
+  api.on("after_tool_call", (event, ctx) => {
+    const toolName = event && event.toolName;
+    if (typeof toolName !== "string" || !toolName.startsWith("camofox_")) return;
+    if (!afterLogged) {
+      afterLogged = true;
+      log.info && log.info("browser-view: after_tool_call seen for camofox; per-tab locks now held until each call finishes");
+    }
+    const agent = (ctx && ctx.agentId) || null;
+    tabs.release(TabSerializer.keyFor(agent, event.params || {}), event.toolCallId || null, toolName);
+  });
 
   // Tool: the agent offers the operator a button that opens the live view.
   // It always goes to the allowlisted owner's PRIVATE chat with the bot
@@ -473,7 +541,8 @@ export default function register(api) {
       description:
         "Send your owner a Telegram button that opens a LIVE view of your camofox browser. They can watch, take control " +
         "(you are paused: camofox calls are blocked until they hand back), or stop your browser task. " +
-        "Use it when a human needs to see the page: a login, a CAPTCHA, 2FA, or when asked to 'show me'. " +
+        "The button is already sent automatically when you open a tab in your owner's private chat; call this to re-send it, " +
+        "when a login, CAPTCHA or 2FA needs them, or when asked to 'show me'. " +
         "It is sent to the owner's private chat, not to the current chat.",
       parameters: {
         type: "object",
@@ -487,27 +556,12 @@ export default function register(api) {
         const targets = viewersForAgent(viewers, agent);
         const text = (txt) => ({ content: [{ type: "text", text: txt }], details: {} });
         if (targets.length === 0) return text("No live-view viewer is configured for agent " + agent + "; nothing sent.");
-        const origin = publicOrigin();
-        if (!origin) return text("browser-view has no public origin configured; nothing sent.");
-        const tokens = botTokens();
+        if (!publicOrigin()) return text("browser-view has no public origin configured; nothing sent.");
+        const note = params && typeof params.note === "string" && params.note.trim() ? params.note.trim().slice(0, 500) : "Live view of my browser:";
         const sent = [];
         for (const v of targets) {
-          const tok = tokens[v.account];
-          if (!tok) continue;
-          const note = params && typeof params.note === "string" && params.note.trim() ? params.note.trim().slice(0, 500) : "Live view of my browser:";
-          const r = await fetch("https://api.telegram.org/bot" + tok + "/sendMessage", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: v.telegramId,
-              text: note,
-              reply_markup: {
-                inline_keyboard: [[{ text: "Watch browser live", web_app: { url: origin + ROUTE + "/?agent=" + encodeURIComponent(agent) } }]],
-              },
-            }),
-          }).catch(() => null);
-          if (r && r.ok) sent.push(v.name);
-          else log.warn && log.warn("browser-view: sendMessage failed for viewer " + v.name + " (" + (r ? r.status : "network") + ")");
+          const r = await sendLiveButton(v, agent, note);
+          if (r.ok) sent.push(v.name);
         }
         return text(sent.length ? "Live-view button sent to " + sent.join(", ") + "." : "Could not send the live-view button.");
       },
