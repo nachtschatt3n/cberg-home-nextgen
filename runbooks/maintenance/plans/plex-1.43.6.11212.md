@@ -143,6 +143,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-03"
+needs_replan: "aborted nightly:2026-12-16 at §3.2b restore proof (pre-push, nothing changed): last line printed `sh: 1: cannot create /tmp/rb-b.db: Permission denied` instead of SAME_OK/DIFF_DETECTED (cp -p keeps plex owner; root exec cannot append in sticky /tmp, likely fs.protected_regular). §3.2 backup gate itself PASSED (ok/448/4589=4589/ok; copies pre-11212-20261216T023604Z.* kept in Databases dir). Fix the gate (e.g. cp without -p, or scratch files under $DBDIR) and re-review; do not re-run as-is."
+needs_replan_since: "2026-12-16"
 ---
 
 # Plex Media Server 1.43.5.11079 -> 1.43.6.11212 (no PR)
