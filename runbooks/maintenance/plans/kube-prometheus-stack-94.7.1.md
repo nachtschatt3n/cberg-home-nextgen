@@ -156,6 +156,8 @@ sops_refs:
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-12"
+needs_replan: "premise-fail: values-unchanged-since-render: got 'ee6e1c58c', want exactly '9c78ae847'"
+needs_replan_since: "2026-12-16"
 ---
 
 # kube-prometheus-stack chart 94.4.0 -> 94.7.1 (stage 1 of 2)

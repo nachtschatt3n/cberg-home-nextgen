@@ -129,6 +129,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-16"
+needs_replan: "premise-fail: phonon-live-image-is-0-8-5: got 'ghcr.io/gradium-ai/ptts-openai-server:0.8.0@sha256:0656fcbdc3e47e567a09e98fe9b1971cd8; phonon-repo-pin-is-0-8-5-twice: got '0', want exactly '2'"
+needs_replan_since: "2026-12-16"
 ---
 
 # phonon-tts 0.8.5 -> 0.9.0 (ghcr.io/gradium-ai/ptts-openai-server)
