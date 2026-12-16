@@ -4,8 +4,8 @@
 > working on a login-only (ChatGPT/Codex OAuth) setup, why each exists, how to
 > prove each one is live, and how to restore it. Also records the provider-disable
 > block and the harmless `plugins.entries.*` "not installed" warnings.
-> Version: `2026.11.08`
-> Last Updated: `2026-11-08`
+> Version: `2026.12.16`
+> Last Updated: `2026-12-16`
 > Owner: `operator + openclaw-agent`
 
 ---
@@ -30,14 +30,17 @@ login does not have. The init script in
 
 | Guard | Symptom when missing | Setting | Commit |
 |---|---|---|---|
-| web_search provider | `web_search` answers "disabled or no provider is available" on every call; price/watch crons cannot search | `tools.web.search.provider = duckduckgo` | `8f51d787` (2026-11-01) |
+| web_search provider | `web_search` answers "disabled or no provider is available" on every call; price/watch crons cannot search | seed `tools.web.search.provider = duckduckgo`, switched after the plugin loop to `searxng` (`plugins.entries.searxng.config.webSearch.baseUrl = http://searxng.ai.svc.cluster.local:8080`) | `8f51d787` (2026-11-01), SearXNG 2026-12-16 |
 | memory embeddings | memory index goes stale for days; embeddings call returns 401 `invalid_authentication` | `agents.defaults.memorySearch = {provider: ollama, model: nomic-embed-text:latest, remote.baseUrl: http://ollama-toolfix.ai.svc.cluster.local}` | `4696f187` (2026-10-31) |
 | codex connector strip | the agent offers a "Google Calendar"/GitHub tool, tries it instead of the `gcal` CLI and tells the family the calendar is down | `[plugins."...@openai-curated"]` stanzas deleted from `~/.codex/config.toml` | `d5a21e69` (2026-10-31) |
 
 Why each default is wrong here:
 
 1. **web_search.** Providers that need no API key are never auto-selected; the
-   provider must be named. DuckDuckGo needs no key.
+   provider must be named. DuckDuckGo needs no key, but since November 2026 it
+   serves our egress IP a bot challenge (18/18 calls failed), so web_search now
+   goes to the self-hosted, internal-only SearXNG (`kubernetes/apps/ai/searxng`,
+   `@openclaw/searxng-plugin`). See section 4a.
 2. **Embeddings.** The default `openai` embeddings provider sends the Codex
    ChatGPT-login token to `api.openai.com/v1/embeddings`. That token has no API
    scopes, so the endpoint answers 401. It only worked for a few hours after a
@@ -77,6 +80,43 @@ unused LLM provider plugins disabled so a fresh PVC does not regress to a ~45 s
 boot with a ~30 s event-loop stall (which kills the Discord WebSocket and the
 Telegram poller mid-handshake). Do not remove it wholesale.
 
+### 4a) web_search via SearXNG
+
+- **Two-stage config.** The seed block keeps `provider: 'duckduckgo'` because
+  `doctor --fix` must be able to read the configured provider before the plugin
+  loop runs (section 7, "Plugin migration source config"). After the plugin
+  loop, the block `WEB SEARCH -> SEARXNG` sets `plugins.entries.searxng` and
+  `tools.web.search.provider = searxng`, but ONLY if the searxng plugin is
+  recorded `trusted-official`. A failed install therefore leaves DuckDuckGo,
+  never a provider with no plugin. The duckduckgo plugin stays installed.
+- **SearXNG fails silently.** When every upstream engine blocks us, SearXNG
+  answers HTTP 200 with zero results and the plugin passes an empty list to the
+  agent (no error). The signal is the `searxng-canary` CronJob (a real JSON query
+  every 15 min, pushed to the Pushgateway) and the alerts in
+  `kube-prometheus-stack/app/searxng-alerts.yaml` (`SearXNGNoResults` 45 min,
+  `SearXNGNoResultsLong` 3 h, `SearXNGEngineSilent` per engine 6 h, stale/absent
+  canary).
+- **Engines** (ConfigMap `searxng-settings`): bing, brave, yahoo, wikipedia,
+  wikidata. Measured through SearXNG from our egress on 2026-12-16. Not usable:
+  startpage (inactive upstream, Proof-of-Work captcha), google, qwant, dogpile
+  (access denied), privacywall (429), yep, tusksearch (HTTP error), duckduckgo
+  (bot challenge). `search.formats` must include `json` or the plugin gets 403.
+  Wikipedia/Wikidata do not load without `general.contact_url`.
+- **Re-test an engine** before adding or replacing one (per-engine query; a
+  blocked engine shows up in `unresponsive_engines` or contributes 0 results):
+
+  ```bash
+  kubectl -n ai exec "$OC" -c app -- curl -s -m 25 \
+    'http://searxng.ai.svc.cluster.local:8080/search?q=Berlin&format=json&engines=brave' \
+    | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['results']), d['unresponsive_engines'])"
+  ```
+
+  An engine that is not enabled in the ConfigMap is ignored silently and the
+  query falls back to the default engines, so check `/config` (engine list) too.
+  To test an engine that is not configured yet, run SearXNG's Flask test client
+  in the searxng pod with a scratch settings file in `/tmp`
+  (`SEARXNG_SETTINGS_PATH=/tmp/s.yml /usr/local/searxng/.venv/bin/python`).
+
 ## 5) Examples
 
 ### Example A: web_search is "disabled"
@@ -100,7 +140,9 @@ Run from the repo root (`OC=$(kubectl -n ai get pod -l app.kubernetes.io/instanc
 kubectl -n ai exec "$OC" -c app -- python3 -c "
 import json;d=json.load(open('/home/node/.openclaw/openclaw.json'))
 print(d['tools']['web']['search']); print(d['agents']['defaults']['memorySearch'])"
-# expect {'provider': 'duckduckgo'} and provider ollama / nomic-embed-text:latest
+# expect {'provider': 'searxng'} and provider ollama / nomic-embed-text:latest
+# ({'provider': 'duckduckgo'} means the searxng plugin did not install: boot log
+#  line "WARN: searxng plugin not installed")
 ```
 
 ### Test 2: codex connectors are gone
@@ -147,8 +189,10 @@ kubectl -n ai exec "$OC" -c app -- openclaw agent -m "search the web for the wea
 kubectl -n ai logs "$OC" -c app --since=1h | grep -i "web_search\|no provider"
 ```
 
-Provider present in Test 1 but still failing means DuckDuckGo itself is
-rate-limiting or unreachable from the pod; check egress before touching config.
+Provider present in Test 1 but still failing or returning nothing: query
+SearXNG directly (section 4a) and read `unresponsive_engines`. Zero results with
+every engine unresponsive means the upstream engines block our egress; check
+the `searxng-canary` job log and `SearXNGNoResults` before touching config.
 
 ### Diagnose Example 2: stale memory
 
@@ -178,6 +222,12 @@ Revert the guard's commit (`git revert <sha>`), push, and let Flux roll the pod
 (subject to the no-roll-during-crons rule). Reverting a guard restores the
 broken default behaviour described in section 2.
 
+web_search to SearXNG: revert the OpenClaw switch commit (it only adds the
+plugin to the install loops and the `WEB SEARCH -> SEARXNG` block). The seed
+then leaves `provider: duckduckgo`, whose plugin is still installed. The
+SearXNG app can stay deployed. A stale `plugins.entries.searxng` key is
+harmless.
+
 ## 12) References
 
 - `kubernetes/apps/ai/openclaw/app/helmrelease.yaml`
@@ -186,6 +236,8 @@ broken default behaviour described in section 2.
 - Commits `8f51d787`, `4696f187`, `d5a21e69`
 
 ## Version History
+
+- `2026.12.16`: web_search moved from DuckDuckGo (bot-challenged) to the internal SearXNG (`@openclaw/searxng-plugin`), switched after the plugin loop and gated on a trusted-official install; section 4a covers engines, the fail-loud canary, engine re-test, and rollback.
 
 - `2026.11.08b`: primary `anthropic/claude-sonnet-5-5` with fallbacks terra then local (see `docs/sops/ai-integration.md`); `anthropic` removed from the provider-disable block and enabled; the 18 not-installed `plugins.entries` pruned from the seed and the live config (0 warnings, doctor errors 0); stale session override row; helm upgrade timeout 30m / retries 3 / startup probe 15 min / postRenderer `progressDeadlineSeconds` 1800 replace the temporary roll values. The `could not find bubblewrap` line from `codex_app_server` is noise: the codex shim bypasses the sandbox and exec tool turns work.
 - `2026.11.08`: OpenClaw 2026.11.1 on node 24.22.2 (plan `openclaw-2026.11.1`): per-agent openai auth import, plugin install/trust, doctor loop, whisper `tools.media.models`, skills frontmatter repair, `ANTHROPIC_API_KEY` env (provider detection only), troubleshooting rows above.

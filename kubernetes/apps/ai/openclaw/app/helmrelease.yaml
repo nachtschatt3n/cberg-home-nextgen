@@ -560,7 +560,7 @@ spec:
                   OC_VER=$(node -p "require('/home/node/.openclaw/lib/node_modules/openclaw/package.json').version" 2>/dev/null)
                   if [ -n "$OC_VER" ]; then
                     echo "Realigning managed @openclaw plugins to host $OC_VER..."
-                    if ! ( cd /home/node/.openclaw/npm && npm install --no-audit --no-fund --save "@openclaw/codex@$OC_VER" "@openclaw/discord@$OC_VER" "@openclaw/duckduckgo-plugin@$OC_VER" ); then
+                    if ! ( cd /home/node/.openclaw/npm && npm install --no-audit --no-fund --save "@openclaw/codex@$OC_VER" "@openclaw/discord@$OC_VER" "@openclaw/duckduckgo-plugin@$OC_VER" "@openclaw/searxng-plugin@$OC_VER" ); then
                       echo "WARN: managed plugin realign failed (continuing)"
                     fi
                     # Host peer link (2026-11-07). Managed-store plugins resolve the host
@@ -568,7 +568,7 @@ spec:
                     # (upstream #78185). A raw `npm install` above strips it, so recreate it
                     # idempotently on every boot, AFTER the install and BEFORE the chown.
                     # `openclaw doctor --fix` (app command) repairs it too; this is belt and braces.
-                    for pkg in @openclaw/codex @openclaw/discord @openclaw/duckduckgo-plugin; do
+                    for pkg in @openclaw/codex @openclaw/discord @openclaw/duckduckgo-plugin @openclaw/searxng-plugin; do
                       d=/home/node/.openclaw/npm/node_modules/$pkg
                       [ -d "$d" ] || continue
                       mkdir -p "$d/node_modules"
@@ -1473,6 +1473,11 @@ spec:
                   // provider is available") since at least 26 Oct, so the Black Friday price
                   // check could never search and failed or reported nothing. DuckDuckGo needs
                   // no API key; key-free providers are never auto-selected, so name it.
+                  // 2026-12-16: DuckDuckGo now serves our egress IP a bot challenge (18/18 calls
+                  // failed since November). It stays the SEED value because doctor --fix (below)
+                  // must be able to read the configured provider before the plugin loop runs;
+                  // the switch to the self-hosted SearXNG happens after the plugin install,
+                  // gated on the searxng plugin being installed (search "WEB SEARCH -> SEARXNG").
                   cfg.tools = cfg.tools || {};
                   // Code Mode (2026.11.1) is auto-on for Claude: the model then sees only
                   // exec(title, code)+wait and must call tools from JavaScript, which breaks
@@ -2781,8 +2786,8 @@ spec:
                 # `plugins install --force` on an installed plugin fails for discord
                 # ("no authoritative package-owner metadata", measured on the 2nd boot of
                 # the rehearsal pod) and would crashloop every restart. codex is required
-                # (FATAL); discord and duckduckgo failures only warn.
-                for spec in codex:@openclaw/codex discord:@openclaw/discord duckduckgo:@openclaw/duckduckgo-plugin; do
+                # (FATAL); discord, duckduckgo and searxng failures only warn.
+                for spec in codex:@openclaw/codex discord:@openclaw/discord duckduckgo:@openclaw/duckduckgo-plugin searxng:@openclaw/searxng-plugin; do
                   pid="$${spec%%:*}"; pkg="$${spec#*:}"
                   INSPECT=$(openclaw plugins inspect "$pid" --runtime --json 2>/dev/null || true)
                   if printf '%s' "$INSPECT" | grep -q '"reason": "trusted-official"'; then
@@ -2794,6 +2799,26 @@ spec:
                     echo "WARN: plugins install $pkg@$OC_VER failed (continuing)"
                   fi
                 done
+
+                # WEB SEARCH -> SEARXNG (2026-12-16). web_search goes to the internal SearXNG
+                # (kubernetes/apps/ai/searxng; NetworkPolicy admits only openclaw pods).
+                # Switched only when the plugin is recorded "trusted-official" (installed by the
+                # loop above; "loaded" is no gate: activation.onStartup=false until selected),
+                # so a failed install leaves the duckduckgo seed in place, never a provider
+                # with no plugin behind it.
+                # SearXNG answers an all-engines-blocked query with ZERO results and no
+                # error; the searxng-canary CronJob + SearXNGNoResults alert are the signal.
+                # Rollback: delete this block (provider falls back to the duckduckgo seed,
+                # whose plugin stays installed). SOP: docs/sops/openclaw-config.md
+                if openclaw plugins inspect searxng --runtime --json 2>/dev/null | grep -q '"reason": "trusted-official"'; then
+                  if openclaw config set --batch-json '[{"path":"plugins.entries.searxng","value":{"enabled":true,"config":{"webSearch":{"baseUrl":"http://searxng.ai.svc.cluster.local:8080"}}}},{"path":"tools.web.search.provider","value":"searxng"}]'; then
+                    echo "web_search provider -> searxng"
+                  else
+                    echo "WARN: searxng config set failed; web_search stays on the duckduckgo seed"
+                  fi
+                else
+                  echo "WARN: searxng plugin not installed; web_search stays on the duckduckgo seed"
+                fi
 
                 # camofox-browser (anti-detect browser, 2026-11-23): the plugin only talks
                 # to the REMOTE server (autoStart=false); the API/access key arrives via the
