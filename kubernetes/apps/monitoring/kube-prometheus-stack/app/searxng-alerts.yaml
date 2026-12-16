@@ -1,0 +1,132 @@
+---
+# SearXNG (kubernetes/apps/ai/searxng): OpenClaw's web_search provider.
+# SearXNG exposes no Prometheus /metrics, so signals are kube-state-metrics for
+# the pod plus a synthetic canary CronJob (ai/searxng/app/canary.yaml) that runs
+# a real JSON query every 15 min and pushes to the Pushgateway. The canary is
+# the fail-loud check: when every upstream engine blocks us SearXNG still answers
+# HTTP 200 with ZERO results, and the OpenClaw plugin passes that on silently.
+# Pod selectors match only the Deployment pods (searxng-<rs>-<id>), NOT the
+# searxng-canary-* job pods.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+  name: searxng-alerts
+  namespace: monitoring
+spec:
+  groups:
+  - interval: 30s
+    name: searxng.pods.health
+    rules:
+    - alert: SearXNGPodNotReady
+      annotations:
+        description: SearXNG pod {{ $labels.pod }} has been not ready for more than
+          5 minutes. OpenClaw web_search has no backend.
+        summary: SearXNG pod {{ $labels.pod }} is not ready
+      expr: |
+        sum by (namespace, pod) (
+          kube_pod_status_ready{namespace="ai", pod=~"searxng-[a-z0-9]{8,10}-[a-z0-9]{5}", condition="true"}
+        ) == 0
+      for: 5m
+      labels:
+        category: ai
+        component: searxng
+        severity: warning
+    - alert: SearXNGPodCrashLooping
+      annotations:
+        description: SearXNG container {{ $labels.container }} restarted {{ $value
+          | printf "%.0f" }} times in the last 15 minutes (settings.yml invalid or
+          memory limit hit?).
+        summary: SearXNG is crash looping
+      expr: |
+        rate(kube_pod_container_status_restarts_total{namespace="ai", pod=~"searxng-[a-z0-9]{8,10}-[a-z0-9]{5}"}[15m]) * 900 > 2
+      for: 5m
+      labels:
+        category: ai
+        component: searxng
+        severity: critical
+    - alert: SearXNGPodRestarted
+      annotations:
+        description: SearXNG container {{ $labels.container }} restarted at least
+          once in the last 15 minutes.
+        summary: SearXNG restarted
+      expr: |
+        increase(kube_pod_container_status_restarts_total{namespace="ai", pod=~"searxng-[a-z0-9]{8,10}-[a-z0-9]{5}"}[15m]) > 0
+      for: 1m
+      labels:
+        category: ai
+        component: searxng
+        severity: warning
+  - interval: 60s
+    name: searxng.canary
+    rules:
+    - alert: SearXNGNoResults
+      annotations:
+        description: The SearXNG canary got ZERO results (or no answer) on its last
+          runs for 45 minutes although the pod may be Ready. Most likely every
+          upstream engine now blocks our egress IP; OpenClaw web_search returns
+          empty results silently. Check `kubectl -n ai logs job/<latest searxng-canary>`
+          for unresponsive engines and re-test engines per docs/sops/openclaw-config.md.
+        summary: SearXNG returns no search results
+      expr: |
+        searxng_canary_success{job="searxng-canary"} == 0
+      for: 45m
+      labels:
+        category: ai
+        component: searxng
+        severity: warning
+    - alert: SearXNGNoResultsLong
+      annotations:
+        description: SearXNG has returned no results for 3 hours. OpenClaw web_search
+          is effectively down; Juno will tell the family search is broken.
+          Rollback/alternative provider steps are in docs/sops/openclaw-config.md.
+        summary: SearXNG web search down for 3 hours
+      expr: |
+        searxng_canary_success{job="searxng-canary"} == 0
+      for: 3h
+      labels:
+        category: ai
+        component: searxng
+        severity: critical
+    - alert: SearXNGEngineSilent
+      annotations:
+        description: SearXNG engine {{ $labels.engine }} contributed no results to
+          the canary query for 6 hours (blocked, rate-limited or broken upstream).
+          Search still works while other engines answer; re-test the engine from
+          our egress before replacing it.
+        summary: SearXNG engine {{ $labels.engine }} is not answering
+      expr: |
+        searxng_canary_engine_answered{job="searxng-canary"} == 0
+      for: 6h
+      labels:
+        category: ai
+        component: searxng
+        severity: info
+    - alert: SearXNGCanaryStale
+      annotations:
+        description: The SearXNG canary has not reported in over 45 minutes
+          (CronJob suspended, failing or Pushgateway down). A silent canary is not
+          a healthy service.
+        summary: SearXNG canary stopped reporting
+      expr: |
+        time() - searxng_canary_last_run_timestamp_seconds{job="searxng-canary"} > 2700
+      for: 5m
+      labels:
+        category: ai
+        component: searxng
+        severity: warning
+    - alert: SearXNGCanaryAbsent
+      annotations:
+        description: No searxng_canary_* series exist at all. The canary CronJob never
+          ran or its Pushgateway series expired; the rules above are blind.
+        summary: SearXNG canary metrics absent
+      expr: |
+        absent(searxng_canary_success{job="searxng-canary"})
+      for: 45m
+      labels:
+        category: ai
+        component: searxng
+        severity: warning

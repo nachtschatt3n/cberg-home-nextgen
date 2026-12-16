@@ -337,6 +337,18 @@
       "versioning": "loose"
     },
     {
+      // SearXNG publishes only date+commit tags (`2026.12.12-24d2ed53d`, several
+      // per day, no semver releases). Default docker versioning reads the `-sha`
+      // suffix as a prerelease and would never offer a "stable" update. The regex
+      // names the date parts (year.month.day) and ignores the commit suffix, so a
+      // newer day sorts higher. Same-day rebuilds compare equal and are picked
+      // up with the next day's tag. January moves `major` (held, non-safe).
+      "description": ["searxng: date-style tags YYYY.M.D-<sha>"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/searxng/searxng"],
+      "versioning": "regex:^(?<major>\\d{4})\\.(?<minor>\\d{1,2})\\.(?<patch>\\d{1,2})-[0-9a-f]+$"
+    },
+    {
       // DETECT-ONLY, NEVER AUTO-MERGE — charts sourced from a Flux GitRepository.
       //
       // For csi-driver-smb the version appears in FOUR places that must move

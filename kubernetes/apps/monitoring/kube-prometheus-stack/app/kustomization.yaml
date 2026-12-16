@@ -31,6 +31,7 @@ resources:
   # - ./librechat-alerts.yaml  # DISABLED 2026-10-04 (operator: decommissioned, storage backed up on NAS)
   - ./next-ai-draw-io-alerts.yaml
   - ./phonon-tts-alerts.yaml
+  - ./searxng-alerts.yaml
   - ./wyoming-stt-alerts.yaml
   - ./stt-probe-alerts.yaml
   - ./paperclip-alerts.yaml

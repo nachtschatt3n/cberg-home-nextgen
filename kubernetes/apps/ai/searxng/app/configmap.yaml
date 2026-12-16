@@ -1,0 +1,50 @@
+---
+# SearXNG settings (mounted read-only at /etc/searxng). The entrypoint only
+# WRITES there when settings.yml is missing (it copies its template), and as a
+# non-root user it skips the chown and just prints an ownership WARNING, so a
+# ConfigMap mount is safe (container/entrypoint.sh, upstream 2026-12).
+# Engines were chosen by testing from OUR egress IP (2026-12-16): Bing works,
+# Wikipedia/Wikidata work, Startpage usable; DuckDuckGo serves a bot challenge,
+# Brave 429s, Mojeek/Qwant block us, Google returns a JS page. Re-test before
+# adding one: a blocked engine does not error, it just contributes nothing.
+# server.secret_key comes from env SEARXNG_SECRET (Secret searxng).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-settings
+data:
+  settings.yml: |
+    use_default_settings:
+      engines:
+        keep_only:
+          - bing
+          - startpage
+          - wikipedia
+          - wikidata
+    general:
+      instance_name: searxng
+    server:
+      limiter: false
+      public_instance: false
+      image_proxy: false
+      method: GET
+    search:
+      safe_search: 0
+      autocomplete: ""
+      # json is REQUIRED: the OpenClaw searxng plugin queries format=json and
+      # gets HTTP 403 without it.
+      formats:
+        - html
+        - json
+    outgoing:
+      request_timeout: 4.0
+      max_request_timeout: 10.0
+    engines:
+      - name: bing
+        disabled: false
+      - name: startpage
+        disabled: false
+      - name: wikipedia
+        disabled: false
+      - name: wikidata
+        disabled: false

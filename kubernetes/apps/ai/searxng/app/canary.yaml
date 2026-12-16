@@ -1,0 +1,106 @@
+---
+# Synthetic canary: runs ONE real JSON search every 15 minutes and pushes the
+# result count and the engines that answered to the Pushgateway. SearXNG answers
+# HTTP 200 with an EMPTY result list when every engine is blocked, so readiness
+# (/healthz) never sees "up but useless". Kept at 15 min on purpose: every run
+# is a query against Bing/Startpage from our egress IP, and hammering them is
+# how an engine starts serving a bot challenge.
+# Alert rules: kubernetes/apps/monitoring/kube-prometheus-stack/app/searxng-alerts.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-canary-script
+data:
+  canary.py: |
+    import json, sys, time, urllib.parse, urllib.request
+    URL = "http://searxng.ai.svc.cluster.local:8080/search?" + urllib.parse.urlencode(
+        {"q": "Berlin", "format": "json"})
+    PUSH = "http://prometheus-pushgateway.monitoring.svc.cluster.local:9091/metrics/job/searxng-canary"
+    ENGINES = ("bing", "startpage", "wikipedia", "wikidata")
+    ok, n_results, n_unresp, took = 0, 0, 0, 0.0
+    answered = set()
+    try:
+        t0 = time.time()
+        with urllib.request.urlopen(urllib.request.Request(URL, headers={"Accept": "application/json"}), timeout=30) as r:
+            data = json.load(r)
+        took = time.time() - t0
+        results = data.get("results") or []
+        n_results = len(results)
+        for item in results + (data.get("infoboxes") or []):
+            for e in item.get("engines") or [item.get("engine")]:
+                if e:
+                    answered.add(e)
+        unresp = data.get("unresponsive_engines") or []
+        n_unresp = len(unresp)
+        ok = 1 if n_results > 0 else 0
+        print("canary results=%d engines=%s unresponsive=%s took=%.2fs"
+              % (n_results, sorted(answered), unresp, took))
+    except Exception as e:
+        print("canary failed: %r" % (e,))
+    lines = [
+        "searxng_canary_success %d" % ok,
+        "searxng_canary_results %d" % n_results,
+        "searxng_canary_unresponsive_engines %d" % n_unresp,
+        "searxng_canary_duration_seconds %.3f" % took,
+        "searxng_canary_last_run_timestamp_seconds %d" % time.time(),
+    ]
+    for e in ENGINES:
+        lines.append('searxng_canary_engine_answered{engine="%s"} %d' % (e, 1 if e in answered else 0))
+    rc = 0
+    try:
+        urllib.request.urlopen(urllib.request.Request(PUSH, data=("\n".join(lines) + "\n").encode(), method="PUT"), timeout=10)
+    except Exception as e:
+        print("push failed: %r" % (e,))
+        rc = 1
+    sys.exit(rc)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: searxng-canary
+spec:
+  schedule: "7,22,37,52 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            # admitted by networkpolicy.yaml
+            app.kubernetes.io/name: searxng-canary
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: canary
+              image: python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+              command: ["python", "/canary/canary.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 96Mi
+              volumeMounts:
+                - name: canary-script
+                  mountPath: /canary
+                  readOnly: true
+          volumes:
+            - name: canary-script
+              configMap:
+                name: searxng-canary-script
