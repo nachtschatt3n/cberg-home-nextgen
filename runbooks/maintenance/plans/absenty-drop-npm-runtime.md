@@ -163,6 +163,8 @@ sops_refs:
   - docs/sops/self-built-image-rebuild.md
   - docs/sops/application-update.md
 generated: "2026-08-18"
+needs_replan: "premise-fail: baseline-pod-soaked-24h-clean: got 'ghcr.io/nachtschatt3n/absenty:production-20261214221827 start=2026-12-16T02:38:17Z re"
+needs_replan_since: "2026-12-17"
 ---
 
 # absenty: take npm out of the production runtime layer
