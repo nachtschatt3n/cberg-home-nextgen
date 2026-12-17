@@ -64,7 +64,7 @@ conflicts_with:
   - pgvector-fleet-1.0.0              # (c) KSM replaced = only source of its section-4 CONTROL gates
   - talos-linux-1.14.6                # (b) node roll + etcd bump; (c) 24h Prom lookback, never same day (section 1.6)
   - redis-fleet-8.12.2                # (c) KSM replaced = source of its section-4 GATING CONTROL (9 ready pods)
-  - superset-0.23.1                   # (c) KSM replaced = source of its gate G5 restarts_total series
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
 exclusive: true                   # The deny rule's own wording: "Apply it deliberately, in its own slot, when no plan is
                                   # mid-flight." Also covers plans not written yet and the reciprocity gap of section 6.
 security_ref: F-679e160b          # a security finding exists on the CURRENT kube-state-metrics image (detail in the DB only).

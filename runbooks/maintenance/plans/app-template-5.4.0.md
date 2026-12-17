@@ -47,6 +47,7 @@ conflicts_with:
   - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
   - makemkv-26.12.2                   # (a) same file/HR: media/makemkv helmrelease.yaml (B1)
   - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
+  - music-assistant-server-2.11.0     # (a) same file/HR: home-automation/music-assistant-server helmrelease.yaml; commits must not interleave
   - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
   - nextcloud-mcp-0.263.0             # (a) same file/HR: office/nextcloud-mcp helmrelease.yaml (B2)
   - otbr-0.4.0                        # (a) same file/HR: home-automation/otbr helmrelease.yaml (B3)

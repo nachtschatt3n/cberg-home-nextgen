@@ -83,7 +83,7 @@ conflicts_with:
   - phonon-tts-0.9.0                   # (b) detaches the RWO phonon-tts-model volume
   - plex-1.43.6.11212                  # (b) detaches plex-config; rolls longhorn-manager/CSI/instance-managers
   - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
-  - superset-0.23.1                    # (b) scales superset-pg18 to 0; suspends HRs: init-db hook + G3 cannot run
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned

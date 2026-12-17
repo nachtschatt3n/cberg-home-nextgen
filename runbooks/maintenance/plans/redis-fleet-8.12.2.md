@@ -66,7 +66,7 @@ conflicts_with:
   - etcd-timeouts-5000-500              # (b) restarts etcd on all 3 control-plane nodes; wait_img applies read as NOT_ROLLED
   - longhorn-1.13.0                     # (b) one-way storage-engine upgrade under pvc/redis-data and tube-archivist-redis-data
   - longhorn-priority-class-critical    # (b) full storage downtime: detaches redis's two durable PVCs
-  - superset-0.23.1                     # (a)+(c) both touch deployment/superset-redis-official, superset-worker, superset-celerybeat
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
 exclusive: false
 capability_change: false                # same behaviour for every consumer: a patch on the same minor, no new command used, no route, permission,
                                         # auth, persistence or config change. The only file edit is one image tag line per leg.

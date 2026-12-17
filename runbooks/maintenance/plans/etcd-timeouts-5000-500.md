@@ -59,6 +59,7 @@ conflicts_with:
   - longhorn-priority-class-critical  # (b)+(c) etcd restarts blind its 2.3 start gate and ~320 attach/scale writes
   - makemkv-26.12.2  # (b) restarts etcd/apiserver on all 3 CP nodes under any co-tenant
   - mealie-3.32.0  # (b) etcd restarts under mealie's Flux apply, Recreate roll and 3.6/4.x gates
+  - music-assistant-server-2.11.0  # (b) etcd restarts / node reboots under its 3.0 cold backup (MA scaled to 0) and section-5 restore
   - media-naming-p3  # (b) etcd restarts under its mnp3 ConfigMap/Job create/delete, rollback-input capture and 4(e) gates
   - memgraph-3.15.0  # (b) etcd restarts stall apiservers under memgraph HR upgrade, Recreate re-attach, 4.2/4.5 reads
   - nextcloud-mcp-0.263.0  # (b) etcd restarts stall apiserver/VIP for its 4.1 Flux Ready and 4.2 imageID gates
@@ -71,7 +72,7 @@ conflicts_with:
   - phonon-tts-0.9.0  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
   - plex-1.43.6.11212  # (b) etcd restarts under plex's StatefulSet roll, G2 HR reconcile and rollback path
   - redis-fleet-8.12.2  # (b) etcd restarts make redis's wait_img applies read as NOT_ROLLED
-  - superset-0.23.1  # (b) etcd restarts + Flux push freeze under its helm upgrade path and 5.1 git-revert rollback
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10  # (b) etcd/apiserver restarts under trmnl's HelmRelease upgrade and roll
 exclusive: false                      # not exclusive: nothing structural forbids a no-risk co-tenant, but see nocodb above
 security_ref: null

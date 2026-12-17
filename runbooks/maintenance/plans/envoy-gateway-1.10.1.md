@@ -60,7 +60,7 @@ conflicts_with:
   - nextcloud-notify-push-35.0.4      # (b)+(c) rolls envoy-external, sole parent of the nextcloud route; its gate G7 unjudgeable mid-roll
   - open-webui-0.14.0                 # (b)+(c) rolls EG + both data planes; its 4.6 public-path check runs through envoy-external
   - plex-1.43.6.11212                 # (b) swaps data plane under plex's G6/G7 proxied gates; a G7 regression could not be attributed
-  - superset-0.23.1                   # (b)+(c) rolls envoy-internal + k8s-gateway DNS; its G4 browser login via Authentik unjudgeable mid-roll
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
 capability_change: false              # Same behaviour for OUR configuration, established in §1.4 against live objects: the
                                       # v1.10.1 behaviour changes (DynamicResolver address filter, wildcard-listener

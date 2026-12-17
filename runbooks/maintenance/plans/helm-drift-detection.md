@@ -80,13 +80,14 @@ conflicts_with:
   - kube-prometheus-stack-94.7.1      # (a) same prometheus/kube-prometheus-stack (P2 §3.2.0 re-apply) + HR
   - talos-power-tuning-ab             # (c) P2 intel-gpu-plugin DaemonSet roll voids its A/B iGPU timing gates
   - mealie-3.32.0                     # (a) same HR mealie; (c) P1 no-Helm-upgrade gate
+  - music-assistant-server-2.11.0     # (a) same HR home-automation/music-assistant-server; P1 must be the window's last HR change
   - nextcloud-mcp-0.263.0             # (a) same HR office/nextcloud-mcp; (c) §4.1 revision-identity + rev-gate
   - nextcloud-notify-push-35.0.4      # (a) same HR nextcloud (its temporary remediation/startupProbe values)
   - otbr-0.4.0                        # (a) same HR otbr; (c) §3.0.0 steps 6/8 no-Helm-upgrade gate
   - otbr-thread-rcp-recovery          # (a) same HR otbr (its step 3.5 Helm upgrade); (c) §4.1 revision-identity gate
   - otel-operator-0.29.1              # (a) same HR otel-operator; (c) §3.0.0 step 6/8 no-Helm-upgrade gate
   - pgvector-fleet-1.0.0              # (a) same HRs office/affine-pg + sure-pg; (c) §4.1 revision-identity gate
-  - superset-0.23.1                   # (a) same HR databases/superset; (c) rev-gate/values-gate §4.1
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (a) same HR trmnl-ha; (c) rev-gate no-Helm-upgrade gate, P1 must be last HR change
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the

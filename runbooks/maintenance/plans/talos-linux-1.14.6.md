@@ -98,7 +98,7 @@ conflicts_with:
 - phonon-tts-0.9.0   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
 - plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas
 - redis-fleet-8.12.2   # (b) evicts redis pods + two durable RWO volumes mid-leg
-- superset-0.23.1   # (b) restarts superset-pg18 and rebuilds replicas under its metadata-DB volume
+# 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
 - talos-power-tuning-ab   # (a)+(d) same 3 nodes' machine config; A/B must re-baseline on new kernel in a later window
 - trmnl-ha-0.15.10   # (b) evicts trmnl-ha pod, voiding check 6 (restart=0) and roll attribution
 # plan-refine 2026-11-26: dead ref(s) immich-machine-learning-3.4.1, immich-server-3.4.1, iobroker-v12.0.0-digest-005ba9c, music-assistant-skill-b1ef33a, nextcloud-9.4.3, tube-archivist-elasticsearch-9.5.5, unpoller-5.9.5 pruned

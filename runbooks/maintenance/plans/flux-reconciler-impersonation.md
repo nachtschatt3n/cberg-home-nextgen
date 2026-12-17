@@ -71,7 +71,7 @@ conflicts_with:
   - pgvector-fleet-1.0.0              # (b) rolls controllers + databases/office identity under its HRs
   - plex-1.43.6.11212                 # (b) swaps media identity under its HR, G2 gate + git-revert
   - redis-fleet-8.12.2                # (a)+(b) same HR download/tube-archivist-redis; identity swap
-  - superset-0.23.1                   # (b) swaps databases identity under its helm upgrade + revert
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (b) swaps identity applying helmrelease/trmnl-ha
 exclusive: true                       # No other change may be IN FLIGHT while the
                                       # identity Flux applies under is being swapped:

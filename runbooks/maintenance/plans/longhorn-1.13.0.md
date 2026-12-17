@@ -79,7 +79,7 @@ conflicts_with:
   - phonon-tts-0.9.0                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
   - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward
   - redis-fleet-8.12.2                # (b) one-way engine upgrade under redis-data/tube-archivist-redis-data its legs remount
-  - superset-0.23.1                   # (b) engine swap under superset-pg18-data; its 2.4 dump, G3 contents gate and 5.2 restore ride on it
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (b) Longhorn control-plane swap under trmnl-ha-data (RWO, Recreate)
 exclusive: true                       # the storm fans out to 25 dependents; any other plan's Flux-Ready gate in the
                                       # same slot reads false-red, and a one-way storage change must not share attribution.

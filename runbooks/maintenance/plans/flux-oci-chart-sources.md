@@ -81,11 +81,12 @@ conflicts_with:
   - mealie-3.32.0                     # (b) cluster-meta wait gate + cilium/longhorn roll under mealie apply/restore
   - media-naming-p3                   # (b) cilium/longhorn-manager/flux-source rolls under its in-window Jobs + checks
   - memgraph-3.15.0                   # (b) flux-source/CNI/storage swap under its delivery (bjw-s itself untouched)
+  - music-assistant-server-2.11.0     # (b) any Stage 6 slice rolls longhorn-manager + cilium under its backup/restore and LB .29
   - otbr-0.4.0                        # (b) Stage 6 rolls longhorn-manager + cilium under otbr (HR itself not re-sourced)
   - otbr-thread-rcp-recovery          # (b) Stage 6 longhorn/cilium roll under otbr-data attach + hostNetwork pod
   - pgvector-fleet-1.0.0              # (b) cluster-meta wait gate + longhorn/cilium roll under its git-revert rollback
   - plex-1.43.6.11212                 # (b) Stage 3 swaps flux-source layer + cluster-meta under plex bump/revert
-  - superset-0.23.1                   # (b) flux-source layer swap under its delivery/rollback (Stage 7 parked)
+  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
                                        # does not have today (spec.verify fails CLOSED), and
