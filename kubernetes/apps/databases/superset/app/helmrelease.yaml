@@ -14,7 +14,7 @@ spec:
       # Deployments (immutable spec.selector) so Helm can recreate them, then a
       # `flux reconcile hr superset --force`. See the redis block below for the
       # Redis-auth wiring 0.20.0 requires.
-      version: 0.22.8
+      version: 0.23.1
       sourceRef:
         kind: HelmRepository
         name: apache-superset
@@ -159,6 +159,11 @@ spec:
     # that dead default kept every upgrade's init waiting forever during the
     # 2026-08-17 cutover (attempt/rollback thrash). Point the chart itself
     # at the replacement server.
+    # CHART 0.23.x (2026-12): the chart now ALSO appends envFromSecrets
+    # (superset-secrets) to every init container, AFTER superset-env, so for
+    # init the superset-secrets DB_HOST/REDIS_HOST now win. Keep cache.host /
+    # database.host EQUAL to those keys anyway: on a chart revert the init
+    # containers fall back to superset-env alone (plan superset-0.23.1).
     cache:
       host: superset-redis-official
 
