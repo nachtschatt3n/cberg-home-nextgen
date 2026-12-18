@@ -239,6 +239,8 @@ sops_refs:
 generated: "2026-12-18"               # derived from the retired cilium-1.20.5 plan (git show c1450ed73:runbooks/
                                       # maintenance/plans/cilium-1.20.5.md), every number re-measured live; the
                                       # Lease-rename machinery dropped (rename completed on 2026-12-01).
+needs_replan: "premise-fail: etcd-leader-changes-24h-below-6: got '41.01424105592219', want match /^[0-5](\\.\\d+)?$/"
+needs_replan_since: "2026-12-18"
 ---
 
 # cilium chart 1.20.5 → 1.20.6 (CNI datapath — plan lane by standing rule)
