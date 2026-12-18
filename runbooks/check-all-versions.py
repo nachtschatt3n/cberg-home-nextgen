@@ -28,7 +28,7 @@ import requests
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple, Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 import urllib.request
 import ssl
 import base64
@@ -3351,10 +3351,15 @@ class VersionChecker:
         hi3 = pad(hi)
         lo3 = pad(lo) if lo else None
         wanted, seen = [], set()
-        # Post slugs name one or SEVERAL releases:
-        #   Alpine-3.24.1-released.html
+        # Post slugs name one or SEVERAL releases. Two site layouts:
+        #   Alpine-3.24.1-released.html                       (old, relative)
         #   Alpine-3.21.8-3.22.6-3.23.6-3.24.2-released.html
-        for slug in re.findall(r'(Alpine-[0-9][0-9.\-]*-released\.html)', index):
+        #   /posts/alpine-3.25.1-released/                    (since 2026-12, absolute path)
+        # The old-only pattern matched NOTHING on the new index, so every Alpine
+        # bump read as "release notes unavailable" and was held by G3
+        # (found by the alpine-fleet-3.25.1 planner, sweep d14e846f, 2026-12-18).
+        for slug in re.findall(
+                r'((?:/posts/)?[Aa]lpine-[0-9][0-9.\-]*-released(?:\.html|/))', index):
             if slug in seen:
                 continue
             seen.add(slug)
@@ -3372,7 +3377,7 @@ class VersionChecker:
             return None                      # too wide a hop to read honestly
         parts, sources = [], []
         for slug, _ in wanted:
-            url = self.ALPINE_POSTS_URL + slug
+            url = urljoin(self.ALPINE_POSTS_URL, slug)
             html = self._http_get_text(url)
             if not html:
                 return None                  # one unread post = range not read

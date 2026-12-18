@@ -119,6 +119,31 @@ check("a floating 2-component target is not a release (None)",
 check("an unreadable index is None",
       checker({}).fetch_distro_release_notes("alpine", "3.24.1", "3.24.2") is None)
 
+print("1b. Alpine NEW site layout (/posts/alpine-X-released/, since 2026-12)")
+NEW_INDEX = """
+<ul>
+<li><a href="/posts/alpine-3.25.1-released/">x</a></li>
+<li><a href="/posts/alpine-3.25.0-released/">x</a></li>
+<li><a href="/posts/alpine-3.21.10-3.22.8-3.23.8-3.24.4-released/">x</a></li>
+</ul>"""
+NEW_PAGES = {
+    "https://alpinelinux.org/posts/": NEW_INDEX,
+    "https://alpinelinux.org/posts/alpine-3.25.1-released/":
+        _post("Alpine 3.25.1 released", "<p>a maintenance release</p>"),
+    "https://alpinelinux.org/posts/alpine-3.21.10-3.22.8-3.23.8-3.24.4-released/":
+        _post("Alpine 3.21.10, 3.22.8, 3.23.8 and 3.24.4 released", "<p>bug fixes</p>"),
+}
+ckn = checker(NEW_PAGES)
+n = ckn.fetch_distro_release_notes("docker.io/library/alpine", "3.25.0", "3.25.1")
+check("3.25.0 -> 3.25.1 resolves on the NEW /posts/<slug>/ layout (was None = false G3 hold)",
+      bool(n) and n["source"] == "https://alpinelinux.org/posts/alpine-3.25.1-released/", n)
+check("... and the post body is the notes", bool(n) and "maintenance release" in n["body"], n)
+n = ckn.fetch_distro_release_notes("alpine", "3.24.3", "3.24.4")
+check("a multi-version slug on the NEW layout resolves too",
+      bool(n) and "3.21.10-3.22.8-3.23.8-3.24.4" in n["source"], n)
+check("a target with no post on the NEW layout is still None",
+      ckn.fetch_distro_release_notes("alpine", "3.25.1", "3.25.2") is None)
+
 print("2. Python What's New")
 n = ck.fetch_distro_release_notes("docker.io/library/python", "3.12-alpine", "3.14.7-alpine")
 check("3.12 -> 3.14 reads the What's New page of EVERY minor it enters (3.13, 3.14)",
