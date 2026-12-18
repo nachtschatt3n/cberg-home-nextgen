@@ -66,6 +66,7 @@ conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime  # (a) P1 driftDetection gives helmrelease/absenty a new generation; same object
   - app-template-5.4.0                # (a) same 77 app-template HRs + cluster ks.yaml; (d) 7-day P1->P2 warn soak
+  - coredns-1.50.10                   # (a) same HR kube-system/coredns; (c) its Helm upgrade voids the §3.0.0 step 6/8 no-Helm-upgrade gate (reciprocal, plan-reviewer 2026-12-18)
   - authentik-2026.11.0               # (a) same HR kube-system/authentik; (c) its no-Helm-upgrade gate
   - envoy-gateway-1.10.1              # (a) same HR network/envoy-gateway; (c) rev-gate settled/--require-warn gate
   - flux-fleet-0.65.0                 # (a) same HRs flux-operator/flux-instance; P1 must be day's last HR change

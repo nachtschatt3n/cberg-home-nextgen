@@ -57,6 +57,7 @@ rollback_class: git-revert            # no sqlite migration in 3.10.2 -> 3.12.0;
 finding_refs: [F-bd9fa0e6]            # queried 2026-12-16 (finding list --grep redisinsight --all): F-bd9fa0e6 open (security,
                                       # AR-029 accepted, last seen 2026-12-14). No version-lane row for 3.12 yet; every other
                                       # redisinsight row (F-3a0917b0, F-9533cf69, F-b2efaec7, F-75f8ab9a ...) is resolved.
+review: needs-fix@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): 3 blocking — (1) security_ref/finding_refs cite RESOLVED F-bd9fa0e6; open rows are F-78914ae7 (security) + F-b2efaec7 (version); (2) §2.2/§2.3 hub.docker.com v2 API is 429-rate-limited -> false 'tag gone' STOP / KeyError: use registry-1.docker.io manifest HEAD + tags/list; (3) missing conflict flux-oci-chart-sources. Needs a planner pass.
 status: draft
 window: null
 sops_refs:

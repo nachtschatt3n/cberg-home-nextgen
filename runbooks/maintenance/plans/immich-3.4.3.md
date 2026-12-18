@@ -75,6 +75,7 @@ finding_refs: [F-c25dcac4, F-162bdc99]  # F-c25dcac4: security, server v3.4.2 fi
                                         # Queried 2026-12-17 (`policy-cli.py finding list --grep immich`). No version finding for the
                                         # v3.4.3 images existed yet (release postdates the 2026-12-16 sweep). The chart findings
                                         # F-dd055cec / F-d7e34f0d (app-template 5.4.0) belong to app-template-5.4.0, not here.
+review: needs-fix@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): 2 blocking gates — (1) §4.0 ML log grep reads 680 on today's HEALTHY pod (nightly OCR OpenVINO conversion failure) and 0 on a fresh pod only because nothing ran: add a /predict inference positive control + scoped grep; (2) §4.7 absence gate needs a non-empty demonstration. Also add conflicts envoy-gateway-1.10.1, longhorn-priority-class-critical, kube-prometheus-stack-94.7.1, etcd-timeouts-5000-500, flux-reconciler-impersonation; add refs F-f82121e5, F-df8683aa. Needs a planner pass.
 status: draft
 window: null
 premises:

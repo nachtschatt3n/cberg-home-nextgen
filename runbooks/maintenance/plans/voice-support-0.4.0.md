@@ -43,6 +43,7 @@ conflicts_with:
   - longhorn-1.13.0                   # (b) live engine upgrade under the RWO voice-support-data volume; one-way
   - talos-linux-1.14.6                # (b) node reboots reschedule the pod and re-attach the volume; invalidates 4.x baseline
   - etcd-timeouts-5000-500            # (b) etcd/apiserver restarts on all CP nodes stall the Recreate and gate 4.1
+  - flux-oci-chart-sources            # (b) stage 6 rolls longhorn-manager + cilium under the unbacked-up RWO re-attach (plan-reviewer 2026-12-18)
 exclusive: false
 security_ref: null                    # no security driver. F-aff84a0d is an AR-029 ACCEPTED scan row for the 0.3.1
                                       # image (already-newest at the time); it is not why this bump exists.
@@ -55,12 +56,11 @@ capability_change: true               # 0.4.0 adds a user-facing wake word SENSI
 rollback_class: git-revert            # nothing forward-only: protocol, args, model dir, wake_debug format unchanged;
                                       # 0.4.0 writes /data/settings.json ONLY when someone changes the sensitivity, and
                                       # 0.3.1 never reads that file (verified: voice/settings.py is new in 0.4.0).
-finding_refs: []                      # policy-cli `finding list --grep voice-support` 2026-12-16: no finding exists for
-                                      # 0.3.1 -> 0.4.0 (F-33f1af2e is the applied 0.3.0 -> 0.3.1 row; F-6daf79d5 is the
-                                      # app-template chart stream owned by app-template-5.4.0). Add the ref if the sweep
-                                      # files a 0.4.0 version finding before this runs.
+finding_refs: [F-d26b0601]            # F-d26b0601 = open version row 0.3.1 -> 0.4.0 (verified 2026-12-18). Not answered: (F-33f1af2e is the applied 0.3.0 -> 0.3.1 row; F-6daf79d5 is the
+                                      # app-template chart stream owned by app-template-5.4.0).
 post_apply_gates: []                  # does not restart Home Assistant (HA core/pod untouched); no node reboot.
-status: draft
+review: ready-for-go@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): needs-fix on 2 FRONTMATTER-only blockers (missing F-d26b0601 ref, missing flux-oci-chart-sources conflict), both applied by the sweep orchestrator; premises 5/5, upstream 0.3.1..0.4.0 source verified. Nonblocking: 4.1 re-run at Ready+10min; 4.4 rec cap ~1000 entries. Operator GO required (capability_change).
+status: vetted
 window: null
 premises:
   - id: live-image-is-0.3.1

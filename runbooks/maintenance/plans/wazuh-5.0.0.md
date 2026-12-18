@@ -72,7 +72,7 @@ autonomy_override: human-gated        # credentials (enrollment token, new index
 finding_refs: [F-f6c8f130, F-b70b2c8e, F-b1d8f581, F-178904c1, F-30f27c1e, F-66a99f23, F-79b483a8, F-8a3990f4]
                                       # security image rows (manager/indexer/dashboard/agent) + the four version rows "4.14.11 -> 5.0.0
                                       # (major)", queried 2026-12-17 via policy-cli finding list --grep wazuh.
-review: null
+review: needs-fix@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): 6 blocking — B3 Kustomization namespace is security not flux-system; §4.4 macOS logger lacks -n/-P/-d (use python UDP); §2.3/4.3/5.2 indexer creds live only in manager pod (401); wazuh-alerts PrometheusRule hardcodes namespace=security (passes on absence, file outside commit); gates 4.2/4.5/4.7 are prose pending Stage A; missing conflict authentik-2026.11.0. Operator §0 choice (stay 4.14.x vs migrate) still open.
 status: draft
 window: null
 sops_refs:

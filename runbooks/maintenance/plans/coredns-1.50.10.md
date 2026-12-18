@@ -57,15 +57,16 @@ conflicts_with:
   - etcd-timeouts-5000-500            # why: control-plane/etcd restarts; section 2.0 requires 2 h without a leader change
   - kube-prometheus-stack-94.7.1      # why: restarts Prometheus; section 4's 5-min increase()/min_over_time gates read empty or reset just after it
   - envoy-gateway-1.10.1              # why: swaps the gateway data plane the 4 http probe_success gates of section 4 go through
+  - helm-drift-detection              # (a) its P1 gives helmrelease/kube-system/coredns a new generation; (c) its §3.0.0 step 6/8 no-Helm-upgrade gate (plan-reviewer 2026-12-18)
 capability_change: false              # same image coredns/coredns:1.14.7, byte-identical Corefile, same Service spec, same probes.
                                       # The two template fixes do not render with our values; nothing CoreDNS can do or serve changes
 rollback_class: git-revert
 autonomy_override: human-gated        # `dns`/`coredns`/`flux` are in the SD-11 floor anyway; section 5.3 break-glass needs a human
 security_ref: null                    # not security-driven. Image unchanged, so it does NOT answer F-7eb4c1dc.
-finding_refs: [F-f70523c7]            # `policy-cli.py finding list --grep coredns` 2026-12-16: the doc finding "Bootstrap chart
+finding_refs: [F-3893caaf, F-f70523c7]  # `policy-cli.py finding list --grep coredns` 2026-12-16: the doc finding "Bootstrap chart
                                       # `coredns` version `1.50.8` not in docs/infrastructure.md" is answered by this plan's doc-row
-                                      # edit. No version-row finding for 1.50.10 exists yet (F-3893caaf, the 1.50.8 row, is
-                                      # resolved); if the next sweep opens one, add it here. F-7eb4c1dc (image security) is NOT answered.
+                                      # edit. F-3893caaf is the OPEN version row "chart 1.50.8 → 1.50.10"
+                                      # (status new, verified 2026-12-18 plan-reviewer) — close it with F-f70523c7 in section 6. F-7eb4c1dc (image security) is NOT answered.
 premises:
   # All read-only single commands. Values measured live 2026-12-16.
   - id: coredns-live-image-and-replicas
@@ -135,7 +136,8 @@ premises:
       added timeZone moves the no-run band; prints something else and fails.
     run: kubectl get cronjob descheduler -n kube-system -o jsonpath='{.spec.schedule} tz={.spec.timeZone}'
     expect_exact: "0 4 * * * tz="
-status: draft
+review: ready-for-go@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): needs-fix on 2 FRONTMATTER-only blockers (missing F-3893caaf ref, missing helm-drift-detection conflict), both applied by the sweep orchestrator; premises 11/11, technical content verified; reviewer: no new technical review needed. Nonblocking: make §2 baseline guards blocking (|| exit 1), kps conflict is ordering-only, etcd gate likely STOPs while leader churn >0/2h.
+status: vetted
 window: null
 sops_refs:
   - docs/sops/application-update.md
