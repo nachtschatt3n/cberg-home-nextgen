@@ -55,6 +55,8 @@ premises:
     run: "kubectl get ds -n storage -l bench=longhorn-v2 -o name | wc -l"
     expect_exact: "0"
 generated: "2026-12-18"
+needs_replan: "premise-fail: <unnamed>: got 'docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25f; <unnamed>: got '0', want exactly '1'"
+needs_replan_since: "2026-12-19"
 ---
 
 # alpine-fleet 3.25.0 -> 3.25.1 (icloud-backup-freshness probe + Longhorn v2 bench file)

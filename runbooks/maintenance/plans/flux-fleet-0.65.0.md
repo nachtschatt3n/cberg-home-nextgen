@@ -174,6 +174,8 @@ sops_refs:
   - docs/sops/maintenance-windows.md
   - docs/sops/disaster-recovery.md
 generated: "2026-12-12"
+needs_replan: "premise-fail: etcd-lease-rule-loaded: command failed (rc=1): Error from server (ServiceUnavailable): no endpoints available for ; cluster-reconciles-clean: got '1', want exactly '0'"
+needs_replan_since: "2026-12-19"
 ---
 
 # flux-fleet 0.64.0 -> 0.65.0 (flux-operator + flux-instance charts)

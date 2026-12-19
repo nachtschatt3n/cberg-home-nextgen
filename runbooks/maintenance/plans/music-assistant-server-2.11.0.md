@@ -164,6 +164,8 @@ premises:
     why: "3.0c creates pod ma-backup-pre-2-11-0 and Rung 1 ma-restore-pre-2-11-0; a leftover one may still hold the RWO attachment. Positive anchor: the running MA pod must be in the list."
     run: kubectl get pod -n home-automation -o name
     expect_matches: '^(?![\s\S]*ma-backup-pre-2-11-0)(?![\s\S]*ma-restore-pre-2-11-0)[\s\S]*pod/music-assistant-server-'
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 2.11.1 is the stable-channel head"
+needs_replan_since: "2026-12-19"
 ---
 
 # music-assistant-server: 2.10.16 -> 2.11.0 (forward-only config/library migration, cold backup first)

@@ -59,9 +59,9 @@ conflicts_with:
   - nextcloud-mcp-0.263.0             # (b)+(c) rolls envoy-internal + k8s-gateway, the layer under its gate 4.13 (Claude Desktop half)
   - nextcloud-notify-push-35.0.4      # (b)+(c) rolls envoy-external, sole parent of the nextcloud route; its gate G7 unjudgeable mid-roll
   - open-webui-0.14.0                 # (b)+(c) rolls EG + both data planes; its 4.6 public-path check runs through envoy-external
-  - plex-1.43.6.11212                 # (b) swaps data plane under plex's G6/G7 proxied gates; a G7 regression could not be attributed
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
+  # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
 capability_change: false              # Same behaviour for OUR configuration, established in §1.4 against live objects: the
                                       # v1.10.1 behaviour changes (DynamicResolver address filter, wildcard-listener
                                       # specificity, telemetry ReferenceGrant flag, global-ratelimit mTLS, weight-0 policy
@@ -145,6 +145,8 @@ premises:
     why: "The DNS restart gate rolls k8s-gateway twice under PDB minAvailable 2; it must start at 3/3."
     run: kubectl get deploy k8s-gateway -n network -o jsonpath='{.status.readyReplicas}'
     expect_exact: "3"
+needs_replan: "premise-fail: nine-eg-pods-ready: got 'envoy-internal=2 envoy-external=2 envoy-gateway=2', want match /^envoy-internal=3 env; k8s-gateway-3-ready: got '2', want exactly '3'"
+needs_replan_since: "2026-12-19"
 ---
 
 # envoy-gateway: chart 1.10.0 -> 1.10.1 (+ re-vendored CRDs, one commit)

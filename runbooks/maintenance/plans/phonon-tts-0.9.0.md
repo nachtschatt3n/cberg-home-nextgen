@@ -144,6 +144,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-16"
+needs_replan: "premise-fail: phonon-ready-replicas: command produced NO output \u2014 cannot satisfy expect_exact='1'"
+needs_replan_since: "2026-12-19"
 ---
 
 # phonon-tts 0.8.0 -> 0.9.0 (ghcr.io/gradium-ai/ptts-openai-server)

@@ -45,11 +45,11 @@ conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - flux-oci-chart-sources            # (a) Stage 3 rewrites the same three intel-device-plugin helmrelease.yaml files
   - helm-drift-detection              # (a) both change gpudeviceplugin/intel-gpu-plugin + its DS; (c) gates confounded
-  - plex-1.43.6.11212                 # (c) plex G8 (DRI_OK, i915 limit) unattributable during/after the GPU plugin migration
   - talos-power-tuning-ab             # (c) Gate 4.3 ab-works.py needs a stable intel-gpu-plugin + i915 allocatable
   - talos-linux-1.14.6                # (b) rolls all 3 nodes; i915 allocatable (§4.1/§4.3) + §4.6 unjudgeable
   - etcd-timeouts-5000-500            # (b)+(c) restarts etcd; phase B needs a stable leader lease; §2.00 etcd gate
   - flux-reconciler-impersonation     # (b) swaps Flux reconciler identity/RBAC under this plan's three HelmReleases
+  # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
 exclusive: false
 security_ref: null
 capability_change: true               # Phase B: the operator's 0.37.3 DaemonSet template mounts the host's WHOLE /dev

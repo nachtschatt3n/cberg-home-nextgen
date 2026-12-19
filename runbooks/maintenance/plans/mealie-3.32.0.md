@@ -167,6 +167,8 @@ sops_refs:
 generated: "2026-12-14"                 # RE-PLANNED 2026-12-14 for v3.33.0 (scan, alembic tree, dry-tests re-measured). First
                                         # generated 2026-12-03; re-validated 2026-12-12 (reviewer corrections applied in place:
                                         # live counts, two-way sync contract, findings and conflicts re-measured). Needs a re-review.
+needs_replan: "premise-fail: mealie-pg-volume-healthy: got 'unknown', want exactly 'healthy'"
+needs_replan_since: "2026-12-19"
 ---
 
 # Mealie - image v3.31.0 -> v3.33.0 (Family Hub scan clean; two Alembic revisions)

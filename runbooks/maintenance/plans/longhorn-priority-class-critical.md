@@ -81,12 +81,12 @@ conflicts_with:
   - otel-operator-0.29.1               # (b)+(c) Prometheus down ~45 min: otel 4.1/4.4 gates unjudgeable
   - pgvector-fleet-1.0.0               # (b) detaches postgresql/affine/sure pg volumes under pgvector
   - phonon-tts-0.9.0                   # (b) detaches the RWO phonon-tts-model volume
-  - plex-1.43.6.11212                  # (b) detaches plex-config; rolls longhorn-manager/CSI/instance-managers
   - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
+  # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
@@ -190,6 +190,8 @@ sops_refs:
   - docs/sops/home-assistant-updates.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-12"
+needs_replan: "premise-fail: volume-states-baseline: got 'attached/healthy attaching/unknown detached/unknown', want match /^attached/healthy( "
+needs_replan_since: "2026-12-19"
 ---
 
 # Longhorn priority class -> system-node-critical (full-detach window)

@@ -85,8 +85,8 @@ conflicts_with:
   - otbr-0.4.0                        # (b) Stage 6 rolls longhorn-manager + cilium under otbr (HR itself not re-sourced)
   - otbr-thread-rcp-recovery          # (b) Stage 6 longhorn/cilium roll under otbr-data attach + hostNetwork pod
   - pgvector-fleet-1.0.0              # (b) cluster-meta wait gate + longhorn/cilium roll under its git-revert rollback
-  - plex-1.43.6.11212                 # (b) Stage 3 swaps flux-source layer + cluster-meta under plex bump/revert
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
+  # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
                                        # does not have today (spec.verify fails CLOSED), and
@@ -187,6 +187,8 @@ sops_refs:
 generated: "2026-09-11"
 replanned: "2026-12-12"   # history: re-planned 2026-12-12 on operator decision (moved 12-13 -> 12-20, hard etcd gate added,
                           # every premise re-verified live; record in §1.000). Previous re-plan 2026-11-03 (§1.0).
+needs_replan: "premise-fail: etcd-lease-rule-loaded: command failed (rc=1): Error from server (ServiceUnavailable): no endpoints available for "
+needs_replan_since: "2026-12-19"
 ---
 
 # Migrate HTTP chart sources to OCIRepository + HelmRelease.chartRef

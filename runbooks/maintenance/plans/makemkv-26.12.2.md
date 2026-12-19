@@ -99,6 +99,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/backup.md
 generated: "2026-12-12"
+needs_replan: "premise-fail: config-volume-healthy: got 'attaching/unknown', want exactly 'attached/healthy'"
+needs_replan_since: "2026-12-19"
 ---
 
 # makemkv v26.11.2 -> v26.12.2 (baseimage 4.15.3 + MakeMKV 2.1.0)
