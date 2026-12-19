@@ -103,7 +103,7 @@ autonomy_override: human-gated        # RESTRICTS only. P0 executed. P1 is a ded
                                       # must not treat it as one.
 finding_refs: [F-d1809123]   # the 2026-12-12 abort finding this rewrite answers (P1 text stale)
 review: ready-for-go@2026-12-12   # plan-reviewer round 2 (2026-12-12 P1 rewrite): ready-for-go, 0 blocking, premises 11/11; scope P1 (warn) ONLY -- P2/P3 need a planner pass + review after the soak
-status: vetted  # 2026-12-12 final scheduler: vetted for P1 only, slot sat-attended:2026-12-19 (operator-fixed).
+status: awaiting-go  # 2026-12-19 sat-attended (cron, unattended): HUMAN-GATED, no GO on record + k8s-nuc14-02 down -> deferred, go_no_go ingested. Was: vetted 2026-12-12 final scheduler: vetted for P1 only, slot sat-attended:2026-12-19 (operator-fixed).
                 # HUMAN-GATED: operator must RE-CONFIRM the GO (2026-11-30 GO predates the gate-text change).
                 # 2026-12-12 REWRITE of the P1 section against the live cluster (F-d1809123,
                 # window_runs 221): went back through plan-reviewer (round 2 above).
