@@ -1,10 +1,14 @@
-#!/bin/zsh -il
+#!/usr/bin/env -S DISABLE_AUTO_UPDATE=true /bin/zsh -il
 # Session program of the iTerm window opened by headless-dispatcher-keeper.sh
 # (`create window with default profile command <this file>`), so the dispatcher
 # gets a real tty and an iTerm session the OpenClaw pod resolves by its command
 # line. `-il` (interactive login) loads ~/.zshrc, so mise's python3 and claude
 # resolve exactly as in the operator's own panes -- a plain login shell picked
 # the Command Line Tools python 3.9 in the 2026-09-28 install test.
+# DISABLE_AUTO_UPDATE must be set in the shebang, before ~/.zshrc loads: on
+# 2026-12-19 the first window after a reboot hung at the oh-my-zsh "update?"
+# prompt, so the dispatcher never started while the keeper, which matches the
+# command line, reported it present.
 # When the dispatcher exits the session ends; the keeper opens a fresh window
 # within one poll. Can also be run by hand from any pane.
 # The repo comes from CBERG_OPS_REPO in ~/.config/cberg-ops/env (written by

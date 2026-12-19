@@ -755,6 +755,14 @@ reopened it, and the 02:30Z nightly and 08:00Z Sunday window both failed
 restarted 11-06). Fixes: launchd `KeepAlive` supervision of both, a log that
 cannot kill the keeper, and the Prometheus alerts above.
 
+**Login-shell prompt hang (2026-12-19 incident).** After a reboot the new window
+stopped at the oh-my-zsh update prompt: the keeper log said `dispatcher present`
+(it matches the window's command line) while `headless-dispatcher-keeper.sh --check`
+said `dispatcher absent`. The launcher now sets `DISABLE_AUTO_UPDATE=true` in its
+shebang, before `~/.zshrc` runs. If the two disagree again, trust `--check` and look
+for a shell still running `start-headless-dispatcher.command`; after fixing its
+cause, SIGHUP that shell and the keeper opens a new window.
+
 To stop the dispatcher on purpose: `launchctl bootout gui/$(id -u)/com.cberg.iterm-watchdog`,
 then SIGTERM the keeper (pid in `~/Library/Logs/cberg-headless/iterm-keeper.lock`),
 else the keeper reopens the window within 30 s and the watchdog respawns the
