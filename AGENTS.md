@@ -62,7 +62,7 @@ go/no-go by default — never run fully unattended.
 ## Build/Lint/Test Commands
 - Validate cluster manifests: `task kubeconform` (the old `task template:configure` target was deleted in d12ca558, 2025-10-05)
 - Lint Kubernetes manifests: `kubeconform -summary -exit-on-error -ignore-missing-schemas kubernetes/apps/`
-- Validate Talos configs: `talhelper validate kubernetes/bootstrap/talos/clusterconfig/`
+- Validate Talos configs (from `kubernetes/bootstrap/talos`): `talhelper validate talconfig talconfig.yaml` and, per node, `talhelper validate nodeconfig clusterconfig/kubernetes-k8s-nuc14-0N.yaml` (the old `talhelper validate clusterconfig/` form only prints usage and exits 0 -- it validates nothing)
 - Run all tests: `task test` (checks template rendering, config validation)
 - Test single component: `kubeconform -summary kubernetes/apps/[category]/[app]`
 - Run specific task: `task [task-name]`
