@@ -32,6 +32,15 @@ spec:
         # 0.5 -> 0.6 cutover; 0.6 reports are told apart by appVersion). One replica:
         # the proxy's per-client rate limit and session budget are in-memory.
         replicas: 1
+        # RollingUpdate (not the app-template default Recreate): the old pod
+        # keeps serving until the new one is Ready. On 2026-12-19 a dead node
+        # left the old pod stuck Terminating and Recreate blocked the new pod
+        # (~15 min outage). Safe: no PVC (emptyDir /tmp only). A rollout briefly
+        # runs two pods, each with its own in-memory rate limit/session budget.
+        strategy: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 0
+          maxSurge: 1
         containers:
           app:
             image:
