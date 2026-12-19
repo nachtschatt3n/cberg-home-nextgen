@@ -27,7 +27,7 @@ uv = "latest"
                                      # distribution reaches 2.10 (v1 notification API not served); nothing in the
                                      # repo calls them. Everything else was tested against the live cluster.
 "aqua:getsops/sops" = "3.13.3"
-"aqua:go-task/task" = "3.54.0"
+"aqua:go-task/task" = "3.55.0"
 "aqua:helm/helm" = "4.3.2"
 "aqua:helmfile/helmfile" = "1.8.6"
 "aqua:jqlang/jq" = "1.7.1"
