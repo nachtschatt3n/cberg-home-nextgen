@@ -39,7 +39,7 @@ spec:
             image:
               repository: phpmyadmin
               # Digest-pinned: upstream rebuilds 5.2.3/latest in place
-              tag: 5.2.3@sha256:fdc649bd0f1aeef696807e6fe26fb727ccb82aea8505cf2740719b0132ab4fcd
+              tag: 5.2.3@sha256:77a0dc755fdeaba8f0fb64f1860fe11e676f576231391fe2111fb448a8caa012
               pullPolicy: IfNotPresent
 
             env:
