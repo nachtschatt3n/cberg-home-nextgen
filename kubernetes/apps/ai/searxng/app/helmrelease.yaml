@@ -56,7 +56,7 @@ spec:
             image:
               # Date-style tags (YYYY.M.D-<sha>); Renovate rule in .github/renovate.json5
               repository: docker.io/searxng/searxng
-              tag: 2026.12.12-24d2ed53d@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+              tag: 2026.12.18-f1f69fe65@sha256:992e08bf38881bbde050de6520b4f0c3bb766264e455b2629e2c202cd2fa3e44
               pullPolicy: IfNotPresent
             env:
               TZ: Europe/Berlin
