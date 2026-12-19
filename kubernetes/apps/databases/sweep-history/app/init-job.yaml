@@ -100,7 +100,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+          image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
           command: ["bash", "/sql/bootstrap.sh"]
           env:
             # Service lives in this same namespace; short name resolves via
