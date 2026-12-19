@@ -74,7 +74,7 @@ spec:
             # renovate: image=ghcr.io/immich-app/immich-server
             image:
               repository: ghcr.io/immich-app/immich-server
-              tag: v3.4.2
+              tag: v4.0.0
               pullPolicy: IfNotPresent
             env:
               - name: TZ
