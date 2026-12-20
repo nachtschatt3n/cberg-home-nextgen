@@ -4,20 +4,20 @@ metadata:
   name: icloud-docker-mu-config
   namespace: backup
 data:
-  config.yaml: ENC[AES256_GCM,data:35LduBEnpsMxcAXMuNtZPQ/9uhnlc1c1IK2azvLJTksXDWZkh1Tt7rm8uwV5ECvqHmpdR19wWKeAA0mPC/HNWCcsxFv5ZP2W+8k0dT018Ja15urmSEHGLmUv0EH/QcKzJ47ycUIvBc1omWnnq+2lmn04xxrJVc4MojCiI0OLRb5OaTj1j1y7nc+iATT0dvMstQC+v0nolfW4Utd/Th9wMFyv6VoA3cSsWSaloZlHvKiIoB+ZrkVuTpAgRjyXZK0MXztpCXpHeRXlc6nJk1x+nZW/QFkS/2WSA5q0mb3ydOS5dpPYOVciU1+IC1XKP2AMurDGZCCHoeDjqL6vuWh0eXZfxN5nDHD5yO019dj6qfAJTImDkrxM8j7xJuX/gmNSSWiD5lYSe6j1CCwMSpE6z4AmGg++kg33uLeUcub8m7AlHKn9NguAm39oLkbBELryOyndNJ/BIzqa6sRJqfvinQk3mRqQK097zDwmQLcQLZvnDoSrvlw5gH1jo81mYsGoyC7BhRtzNreNqaigsFMt2j/FfyJFFw/7XcYUAPDa6BsRt/D5cBebVUGrpIiYcs1ARC4LmiS1A7en+7y9bvUK6eApx9jqglLCO9/Xg9ckDu2qc7eEOX5dNNL8Ae7/T13cPhkWBRDg7YkanWB0nAv5QNNzysc/wN9f4SvuFXKOy3pDnExpOEUXHgZpSNqzlJ6I6A==,iv:F1NHQ6lAz1msL4cfHDRv6BUUBJqGCifQCvXByt7gvDI=,tag:dM48xEv1zSJ193qVNwv5mA==,type:str]
+  config.yaml: ENC[AES256_GCM,data:HV9wfgG6B0QQVuY7jmGzmnvm4OeV3BBQaEL2Ct7UotNp1eSCIfg0cl6x4ltmDYtK4R0IyzMAbIqNCMNtZsGUW7+w/n0YWAUE3muXo3yhM/3JyYJ9ObXXnUtiyLyo42zLAtIgGpH/4+pPKOdORV9VTv5AzJghoVpl7ta8bNvXNWttEbHfFQJWYpIKaFW/QPhmD3gV9qKQe7wMoE8V0AbQIcUjF70OMfHX6ifR+NA5zGd4V42Oa3khX71x1OA+2X3AxC5+R+PswWCbBPmdg+bRcGvf3Tj2bkux1gWh2XuAkBjlf81RVH3bkE1bUDPPp9vCqX+1FhG8HzZZzf5CCRwfuPapbMGivbfxu76OB1lPNMi9dkFirQpMdVPe7qRe5+5PVeZ1DZqx80HDjW7vZPOvMrtHqQtauKCME8ugB7oTewQfPQmbxENjRByOBXswQw2qDiBsZd1h5hM0Nw2gKPURV2vHrdeC7BsTPVlBHh2lBPuXyaRRPVbeKF9Yj9PX2Y1EXuHpbfPYbXvYP5D0GcipB2Itoy/7p/acn3kX+q9Ni1iEgc5UdB46q0C3N5F9oDoT6DjoGgBnpUMZY59ixMY156HjQVhOg9pAcETaGsElhifiayVyyzuUujuPvDIdTNkom7JTZVcwyfk2aruqte+hR4RmMy9i2asJlgwnhJXb8jxtMwvhJRHEKcw1EIXmfFyNPZCbGmbpkz+Ic13amvT81n5UUfzj3wWX1MKPAFEWGbvObTn9OIOgqiseBF+6FJo2Qx7HaXf/d/8raXez6TroIR4KMGHMnLqzxAPyqJcWgkafzdIwhEpUnzF6FC5EoHOyNcfi0cHbU+VHclCgAcQ+clRSQlkauIWVqMMiYESeKGLdcePWXIHoCgnfGv2CMF/4V71X0Cu/JkUJApwqLQRj2jeWdQlnbVVLPJWZQdHItVcWyE+NBMpF3Qj030dXLSbJj+EifvGYnOUli5JJpuYt5w7cHtDZuBQaHmXBi0Z5QJuLZu3Or+7bwcNWV0pVYdQFBIsn86/VYphVYEVJsmpV/zMfVBhz35anakCLfNkddc3Y8YRgOR2I6MXZoz0dR62jN+qm,iv:IylTM7ac56emYgAWcHswRhHpRNYH8nSE6bsHtJXvPss=,tag:kO18rlTVAtopxcGHg55N5Q==,type:str]
 sops:
   age:
-    - recipient: age1nw624gkjpl0sattullahnekdswjcvsgarf8gwwyf9jdqc0zm9enqyp2pf6
-      enc: |
+    - enc: |
         -----BEGIN AGE ENCRYPTED FILE-----
-        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBlYml3REVIUlg3ZDFUMjBD
-        Nm85c1V3cHg3RnNTSVJZUGdpZHBsVDUyYlQ0CjRxR2xUZkF5UVBKdUFKc3VPMEFW
-        b3R6RzdOVVJBb1hKOExZTm9TaW9lT00KLS0tIFVkYkRQOU9MZDl0ZU9hOWltOFpl
-        K2diZlYzZkcvdHhPU284a2E3aW1SREEKb9YIQ74/COvugan2xN+TVxdixbqqmqP8
-        juAGz9L1y/hkBn+sGdQXrNiWNqDwRsAeFqwZG8MJWkwGQz5V3Bhppg==
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBORytNQ3BoT0phZXcxZzVK
+        QlNFUGNhOUdNanJLRXhHdHdNYm52OVdDUlI0CklJQjloeFNRSkcyRVlveUp1Y1RH
+        YUU2VDh3alp4emh2dTErWW51c1laZFkKLS0tIEZKLzVzRHNJUmp4RXA3Zm9RalAv
+        eXpya0ZseGtrU0tTQkJ1N0lYcUpjWGMKdjTxNbG62CxZEKl/cm7l50G12oAtux8d
+        S+yvFPBqV98AV4zq9alu1xw4AJ59Ey5xp7qaPXe4N96x/ILRDMOkFQ==
         -----END AGE ENCRYPTED FILE-----
-  lastmodified: "2026-05-04T21:23:16Z"
-  mac: ENC[AES256_GCM,data:lVPYhKLVrHA6/QTyYev39yr9mD9nhBwrHvtYZm/3BAlBiWkL1OVlsQ1atsduCe/aftzOM3bprHROkcrybk7GGiCtDCk75361uDpy+8Z3K9BhmTR1gEPOA2zYLMa4zmJWe/Ft5Fz/p2smyGtGXHh2yxgpqgCu7t5PHRSrPjaiMbU=,iv:bmcdxpdywMUqCuASdM3wdQpHNHzsp845y7B1UsHrlVE=,tag:ieK1KqMgIZv68NT7mwASRg==,type:str]
+      recipient: age1nw624gkjpl0sattullahnekdswjcvsgarf8gwwyf9jdqc0zm9enqyp2pf6
   encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-20T12:19:56Z"
+  mac: ENC[AES256_GCM,data:jPG3gpbRLhRbQ/VZY4hvD8bNCqbd1dcyyaH0bCIxDOAAfwMWJRMpQoQD2RdthwkAsO0jjSKNdm3q7JCLE5hVlT7MBvnJDx39w+qcYl8EJcLFygm22wIWA/TLNo9CBZ9z9EyLB5RaewwDxawgX+eAEjYu2+Lj9vJf5QmvxB+tXBk=,iv:X2r65uZXetREVSz+ba3WBhvTSicRsqU7hwC27KRNJto=,tag:HR5eEnlvmMar7IVmHonMzg==,type:str]
   mac_only_encrypted: true
-  version: 3.12.1
+  version: 3.13.3
