@@ -62,7 +62,7 @@ finding_refs:
   # redis-fleet-8.12.2 (vetted, sat-attended:2027-01-16), whose leg 9 takes the open-webui redis line (section 1.6).
 status: vetted   # 2026-12-20 plan-reviewer: needs-fix, 3 mechanical blockers applied by the orchestrator (4.2 NEW_TABLES sort order; conflict phonon-tts-0.10.0; conflict helm-drift-detection). Premises 12/12 PASS. HUMAN-GATED; recommended sun-attended:2027-01-03 (not 01-10)
 review: ready-for-go@2026-12-20   # after the 3 mechanical fixes; nonblocking: 5.3 wait for image.tag v0.13.5 before flux resume once helm-drift reaches enabled; touches.shared add ollama + phonon-tts
-window: null
+window: "now:2026-12-20"   # ON-DEMAND NOW run 2026-12-20 (run-now.py stamp; was None)
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/backup.md

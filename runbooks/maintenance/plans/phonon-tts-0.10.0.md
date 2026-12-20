@@ -62,7 +62,7 @@ finding_refs: [F-f915f6cc, F-c20da7c9, F-2407abb7]  # F-f915f6cc = version drift
                                       # 0.8.0 -> 0.8.5 drift row; F-2407abb7 = security driver. Carried from phonon-tts-0.9.0.
 status: vetted   # 2026-12-20 plan-reviewer: ready-for-go, 0 blocking, 14/14 premises PASS. HUMAN-GATED (capability_change: 103 voices in 5 languages in HA/Open WebUI pickers; tts.phonon_en default language flips to "de" on the next HA restart -> tell ha-agent). GO must acknowledge both.
 review: ready-for-go@2026-12-20   # nonblocking: F-acd3ce05 (sweep 6e80737b "Phonon TTS unreachable") was an OpenClaw-side transient during its 12:02Z rollout -- out of scope, not a STOP
-window: null
+window: "now:2026-12-20"   # ON-DEMAND NOW run 2026-12-20 (run-now.py stamp; was None)
 premises:
   - id: phonon-live-image-is-0-8-0
     why: >-
