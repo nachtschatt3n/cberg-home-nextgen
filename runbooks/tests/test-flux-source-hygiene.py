@@ -337,6 +337,19 @@ check("real repo: the app-local OCIRepository key carries no namespace and still
       and all(sc.flux_source_declared((k[0], "network", k[2]), set(real_oci)) for k in real_oci),
       str(real_oci))
 
+# A namespace-less repo source (targetNamespace-placed) is referenced by a
+# HelmRelease that names its own namespace — must count as referenced.
+_nsless = src("OCIRepository", "app-chart", "oci://ghcr.io/example/app", ns="")
+_nsless["metadata"].pop("namespace")
+_hr_ns = {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
+          "metadata": {"name": "app", "namespace": "office"},
+          "spec": {"chartRef": {"kind": "OCIRepository", "name": "app-chart"}}}
+_r = sc.flux_source_hygiene([ROOT_SRC, _nsless], [ks("root"), _hr_ns], owner_type=oracle)
+check("namespace-less repo source + namespaced chartRef consumer -> referenced, not stranded",
+      ("OCIRepository", "", "app-chart") not in _r["unreferenced"]
+      and _r["consumer_counts"].get(("OCIRepository", "", "app-chart")) == 1,
+      str(_r["unreferenced"]))
+
 f, checks, new = run_section([], [], FIX_SOURCES)
 check("section: empty inventory -> DEGRADED and NOT MEASURED, zero findings",
       f._items == [] and len(new) == 1 and any("NOT MEASURED" in c for c in checks), f"{new} {checks}")

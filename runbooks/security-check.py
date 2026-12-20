@@ -4929,7 +4929,13 @@ def flux_source_hygiene(sources: list[dict], consumers: list[dict], *,
         rk, rns, rn = ref
         hit = False
         for k in keys:
-            if k[0] == rk and k[2] == rn and (rns is None or rns == k[1]):
+            # k[1] == "": a repo source manifest whose namespace comes from its
+            # Flux Kustomization's targetNamespace (app-local OCIRepository,
+            # e.g. office/paperless-ngx since c43ffde8b) — it matches a
+            # consumer in any namespace, same rule as the declared-vs-live
+            # matcher. Without this the consumer's explicit namespace never
+            # equals "" and the source reads as unreferenced (false positive).
+            if k[0] == rk and k[2] == rn and (rns is None or not k[1] or rns == k[1]):
                 consumer_counts[k] += 1
                 hit = True
         if not hit:
