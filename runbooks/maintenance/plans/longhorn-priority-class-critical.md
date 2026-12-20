@@ -191,6 +191,8 @@ sops_refs:
   - docs/sops/home-assistant-updates.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-20"
+needs_replan: "premise-fail: detached-set-is-baseline: got 'icloud-docker-mu-session pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-4"
+needs_replan_since: "2026-12-20"
 ---
 
 # Longhorn priority class -> system-node-critical (full-detach window)
