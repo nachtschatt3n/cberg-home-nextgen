@@ -810,7 +810,7 @@ for i in items:
               [c['restartCount'] for c in p['status'].get('containerStatuses', [])])
 PY
 rm -f "$W"
-kubectl -n flux-system get helmchart "$NS-$REL" -o jsonpath='{.status.artifact.revision} {.status.artifact.digest}{"\n"}'
+kubectl -n flux-system get helmchart "$NS-$REL" --ignore-not-found -o jsonpath='{.status.artifact.revision} {.status.artifact.digest}{"\n"}'
 EOS
 export NS REL WL
 bash "$S/collect.sh" > "$S/baseline.txt" || { echo "ABORT: baseline failed (0 workloads or unreadable)"; exit 1; }
