@@ -85,6 +85,20 @@ def main() -> int:
     plan, amb = match_held_to_plan(TALOS_HELD, [TALOS_PLAN, twin])
     check("ambiguous match surfaced", plan is TALOS_PLAN and amb == [twin])
 
+    # --- PR number outranks name keys; a pr:null hardening plan of the same
+    #     component must not claim a version PR (2026-12-20: #248 was "covered"
+    #     by nuc14-nic-link-hardening because "nuc14" sorts before "talos").
+    harden = {"plan_id": "nuc14-nic-link-hardening", "pr": None, "component": "talos",
+              "current": "ASPM l1 on", "target": "ASPM l1 off", "_path": "plans/nuc14.md"}
+    upgrade = {"plan_id": "talos-linux-1.14.6", "pr": 248, "component": "talos",
+               "current": "v1.14.1", "target": "v1.14.7", "_path": "plans/talos-linux.md"}
+    h248 = {"number": 248, "dep": "siderolabs/talos", "cur": "v1.14.1", "new": "v1.14.8"}
+    plan, amb = match_held_to_plan(h248, [harden, upgrade])
+    check("PR match outranks file order", plan is upgrade and amb == [])
+    h247 = {"number": 247, "dep": "aqua:siderolabs/talos", "cur": "1.14.1", "new": "1.14.8"}
+    plan, amb = match_held_to_plan(h247, [harden, upgrade])
+    check("name tier prefers a version plan over pr:null", plan is upgrade and amb == [harden])
+
     # --- staleness: target-end only
     check("target_covers: current-drift is fine",
           target_covers(dict(TALOS_PLAN, current="no versions here"), TALOS_HELD))

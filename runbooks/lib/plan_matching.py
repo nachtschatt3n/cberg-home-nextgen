@@ -82,8 +82,24 @@ def match_held_to_plan(held: dict, plans: list[dict]) -> tuple[dict | None, list
     rest come back as `ambiguous` — the caller must WARN, never silently pick.
     """
     hk = held_match_keys(held)
+    # Tier 1: an exact PR-number match is authoritative (module docstring).
+    # Without this tier the PR key ranked equal to the name keys and file
+    # order decided: on 2026-12-20 the Talos version PR #248 was "covered" by
+    # the hardening plan nuc14-nic-link-hardening (component talos, pr: null)
+    # instead of talos-linux-1.14.6 (pr: 248), purely because "nuc14" sorts
+    # before "talos".
+    pr_key = f"pr{held['number']}" if held.get("number") else None
+    if pr_key:
+        by_pr = [p for p in plans if pr_key in plan_match_keys(p)]
+        if by_pr:
+            return by_pr[0], by_pr[1:]
     by_key = [p for p in plans if plan_match_keys(p) & hk]
     if by_key:
+        # Tier 2 ordering: a version plan (carries a pr) before a same-
+        # component config/hardening plan with pr: null. Stable sort keeps
+        # file order inside each group, so everything else (e.g. stale-vs-
+        # live ordering, test-held-match-terminal-plans.py) is unchanged.
+        by_key.sort(key=lambda p: not p.get("pr"))
         return by_key[0], by_key[1:]
     by_ver = [p for p in plans if version_pair_match(p, held)]
     if by_ver:
