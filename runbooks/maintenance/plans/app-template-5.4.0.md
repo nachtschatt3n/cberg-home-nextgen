@@ -45,7 +45,6 @@ depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
-  - makemkv-26.12.2                   # (a) same file/HR: media/makemkv helmrelease.yaml (B1)
   - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
   - music-assistant-server-2.11.0     # (a) same file/HR: home-automation/music-assistant-server helmrelease.yaml; commits must not interleave
   - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
@@ -65,6 +64,7 @@ conflicts_with:
   - longhorn-1.13.0                   # (b) swaps storage under 11 PVCs; (c) 4.3 PVC_SAME / 4.1 gates
   - longhorn-priority-class-critical  # (a) suspends/scales same HRs; (b) detaches all volumes
   - envoy-gateway-1.10.1              # (b) swaps gateway; (c) 4.3 ROUTES_SAME gate unjudgeable
+  # plan-refine 2026-12-20: dead ref(s) makemkv-26.12.2 pruned
 exclusive: false
 security_ref: null                    # no security driver: policy-cli finding list --grep app-template (2026-12-14) shows no security row
 capability_change: false              # template-library bump; rendered objects byte-identical except the chart label (measured, section 1.4).
