@@ -3,19 +3,19 @@ plan_id: longhorn-priority-class-critical
 component: longhorn
 pr: null                              # operator decision 2026-12-12, no Renovate PR
 kind: infra
-current: "priority-class longhorn-critical (1000000000) on every Longhorn pod; 5 instance-managers (3 x v1.12.2 + 2 x v1.12.1)"
+current: "priority-class longhorn-critical (1000000000) on every Longhorn pod; 4 instance-managers (3 x v1.12.2 + 1 x v1.12.1)"
 target: "priority-class system-node-critical (2000001000) on instance-managers, CSI, engine-image, share-manager and longhorn-manager; 3 instance-managers (v1.12.2)"
 update_type: n/a                      # a setting change, no version moves (chart stays 1.12.2)
-risk: high                            # FULL STORAGE DOWNTIME: all 80 attached Longhorn volumes (live 2026-12-12) must
-                                      # detach, i.e. 78 workloads in 14 namespaces go to 0 -- LAN DNS (adguard-home),
-                                      # SSO (authentik-pg), Home Assistant + Zigbee, Prometheus/Alertmanager (the
+risk: high                            # FULL STORAGE DOWNTIME: all 81 attached Longhorn volumes (live 2026-12-20) must
+                                      # detach, i.e. 78 running workloads in 14 namespaces go to 0 -- LAN DNS (adguard-home),
+                                      # SSO (authentik-pg), Home Assistant + its Zigbee (ZHA), Prometheus/Alertmanager (the
                                       # window's own instrument), every database. Data path is never cut while
                                       # attached (Longhorn refuses to apply until all are detached, §1.3), so the risk
-                                      # is reattach/restart failures, not data loss.
+                                      # is reattach/restart failures, not data loss (one ruled exception: voice-support-data, §2.2).
 est_duration_min: 160                 # pre-checks 20 + suspend/scale-down 25 + detach wait 10 + push/apply/IM gates 15
                                       # + tiered scale-up 45 (ES + wazuh-indexer recovery dominate) + verification 30
-                                      # (voice-link gate waits 6.5 min) + Flux resume 15. sun-attended budget: 200.
-needs_reboot: false                   # no node reboot. The Sunday slot is chosen for its 200-min budget and the operator's
+                                      # (voice-link gate waits 6.5 min) + Flux resume 15. sun-attended budget: 240 - 20 (Step 0) = 220.
+needs_reboot: false                   # no node reboot. The Sunday slot is chosen for its 220-min usable budget and the operator's
                                       # presence, not for allow_reboot.
 restarts: [home-assistant]            # the scale-down/up restarts the HA pod -> voice-link step (§4.9, §5.4)
 post_apply_gates: [ha-voice-link]
@@ -31,11 +31,11 @@ touches:
     - daemonset/longhorn-csi-plugin              # updated by the setting controller
     - "daemonset/engine-image-ei-493e04e7, engine-image-ei-5830480e"   # updated by the setting controller
     - "deployment/csi-attacher, csi-provisioner, csi-resizer, csi-snapshotter"   # updated by the setting controller
-    - "instancemanager/* (5 live -> 3: the two v1.12.1 IMs 9e95d755 (nuc14-02) and 2da7895c (nuc14-03) are retired)"
+    - "instancemanager/* (4 live -> 3: the last v1.12.1 IM, 2da7895c (nuc14-03), is retired)"
     - "pod/share-manager-nextcloud-config, share-manager-oc8-sessions"
-    - "volume/* (82 live: 80 attached -> detached -> attached; 2 stay detached)"
-    - "78 workloads scaled 0 and back, 4 CronJobs suspended and restored (inventory §3.2, helper §7)"
-    - "72 Flux objects suspended and resumed (60 HelmReleases + 12 Kustomizations incl. ks monitoring/elasticsearch)"
+    - "volume/* (84 live: 81 attached -> detached -> attached; 3 stay detached)"
+    - "78 workloads scaled 0 and back (80 recorded; otbr + zigbee2mqtt stay at 0), 4 CronJobs suspended and restored (§2.5, helper §7)"
+    - "74 Flux objects suspended and resumed (62 HelmReleases + 12 Kustomizations incl. ks monitoring/elasticsearch)"
     - "elasticsearch/elasticsearch (ns monitoring): annotation eck.k8s.elastic.co/managed=false, removed after"
     - "prometheus/kube-prometheus-stack, alertmanager/kube-prometheus-stack (ns monitoring): spec.paused true, restored after"
     - deployment/home-assistant
@@ -47,9 +47,9 @@ touches:
     - monitoring                      # Prometheus + Alertmanager are DOWN for ~45 min of the window
     - dns                             # adguard-home = LAN DNS 192.168.55.5 is down ~20 min (gateway is the secondary)
     - authentik                       # authentik-pg down -> SSO logins fail during the outage
-    - flux                            # 72 Flux objects suspended; the longhorn HR reconcile is the change itself
-    - home-assistant                  # HA, Zigbee, Matter, mosquitto down -> automations stop
-    - etcd                            # 160 attach/detach + 160 scale writes on a control plane with lease stalls (§2.3)
+    - flux                            # 74 Flux objects suspended; the longhorn HR reconcile is the change itself
+    - home-assistant                  # HA (incl. Zigbee via ZHA), Matter, mosquitto down -> automations stop
+    - etcd                            # ~162 attach/detach + ~162 scale writes on a control plane with lease stalls (§2.3)
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
@@ -62,7 +62,7 @@ conflicts_with:
   - envoy-gateway-1.10.1               # (c) Prometheus/Alertmanager/DNS down: envoy 4.2/4.5 not-firing gates unjudgeable
   - flux-fleet-0.65.0                  # (b)+(c) suspends Flux objects: breaks gates 4.3 suspended-baseline and 4.6 notready=0
   - flux-oci-chart-sources             # (a)+(b) Stage 6 re-sources the same helmrelease/longhorn
-  - flux-reconciler-impersonation      # (c) 72 suspended Flux objects: gate C3 reconcile floors unreachable; (b)
+  - flux-reconciler-impersonation      # (c) 74 suspended Flux objects: gate C3 reconcile floors unreachable; (b)
   - grafana-14.9.0                     # (a)+(b) detaches grafana-config, scales deployment/grafana to 0
   - helm-drift-detection               # (b)/(c) suspends HRs: P1 no-suspended-HR/all-ready gates unjudgeable
   - kube-prometheus-stack-94.7.1       # (a) pauses/edits the same prometheus+alertmanager CRs; (b) detaches TSDB
@@ -71,7 +71,7 @@ conflicts_with:
   - etcd-timeouts-5000-500             # (b) restarts etcd; (c) §2.3 etcd-stall start gate unjudgeable
   - otbr-0.4.0                         # (a)+(c) attaches otbr-data: breaks §3.5/§4 baseline-detached gates
   - otbr-thread-rcp-recovery           # (a)+(c) scales otbr 0->1, attaches otbr-data: breaks §3.5/§4 gates
-  - makemkv-26.12.2                    # (a)+(b) detaches makemkv-config, scales deployment/makemkv to 0
+  # 2026-12-20: dead ref makemkv-26.12.2 pruned (executed nightly 2026-12-20)
   - mealie-3.32.0                      # (a)+(b) same deploy/mealie, mealie-pg, cronjob suspend state; storage detach
   - media-naming-p3                    # (b) detaches plex/jellyfin config volumes: 4(b)/4(e) unjudgeable
   - memgraph-3.15.0                    # (a)+(b) detaches memgraph-data, scales deployment/memgraph to 0
@@ -98,8 +98,7 @@ rollback_class: git-revert            # `git revert` restores the values. CAVEAT
                                       # before §3.8 scale-up, and afterwards only at the next full detach.
 finding_refs: []                      # no sweep finding exists for the 12-11 preemption (checked 2026-12-12:
                                       # policy-cli finding list --grep preempt|priority|remount|dead-mount -> no rows)
-review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 11/11 PASS; round-2 fixes (3.4 count, voice gate, 5.4) verified
-status: vetted  # 2026-12-12 final scheduler: vetted after round-3 review. HUMAN-GATED (autonomy_override), exclusive. Earlier: round-2 NEEDS-FIX applied (3.4 count via jsonpath; --after-rollback voice gate in 5.1/5.3/5.5; 5.4 HA-restart branch removed)
+status: draft   # 2026-12-20 re-planned in place (needs_replan premise-fail; what changed: §1.6). Needs a fresh review. HUMAN-GATED, exclusive.
 window: "sun-attended:2026-12-27"   # 2026-12-12 final scheduler: assigned on vetting (exclusive: true; slot otherwise empty). Operator GO required and must
                                       # name: full storage outage, LAN DNS outage, wyoming-ov + HA restart, unrecoverable voice-support-data risk,
                                       # voice-link exit 1 = notify-only. Before the window: quiet CI (lease 5xx/30m was 202 vs PASS limit 50);
@@ -156,18 +155,20 @@ premises:
     expect_matches: '^0$'
   - id: volume-states-baseline
     why: >-
-      Every volume is attached/healthy or (the 2 baseline: otbr-data, immich-pg-data) detached/unknown.
+      Every volume is attached/healthy or (the 3 baseline ones, next premise) detached/unknown.
       A degraded/faulted volume adds a token and fails: do not start a full detach on a degraded volume.
-      Live 2026-12-12: "attached/healthy detached/unknown".
+      Live 2026-12-20: "attached/healthy detached/unknown".
     run: kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}/{.status.robustness}{"\n"}{end}' | sort -u | tr '\n' ' '
     expect_matches: '^attached/healthy( detached/unknown)?$'
   - id: detached-set-is-baseline
     why: >-
-      Only the two known volumes are detached before the window. A new detached volume means a workload is
-      already down for another reason: find out before adding a full outage on top. Live 2026-12-12:
-      "pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d".
+      Only the three known volumes are detached before the window: pvc-34a7dcaa (media/immich-pg-data, the
+      PG14 rollback copy), pvc-da17b5c6 (home-automation/otbr-data, otbr at 0) and zigbee2mqtt-data
+      (zigbee2mqtt set to replicas 0 on purpose in e7dc372a6: Zigbee moved into Home Assistant on 2026-12-19).
+      Any other detached volume means a workload is already down for another reason: find out before adding a
+      full outage on top. One FEWER means a baseline app was started again: re-read §2.5. Live 2026-12-20.
     run: kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[?(@.status.state=="detached")]}{.metadata.name}{" "}{end}'
-    expect_exact: pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d
+    expect_exact: pvc-34a7dcaa-1069-415b-8abb-84da7acf914e pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d zigbee2mqtt-data
   - id: eck-elasticsearch-exists
     why: >-
       §3.3 pauses ECK on this exact object before scaling its StatefulSet; a wrong name leaves ECK free to
@@ -189,9 +190,7 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/home-assistant-updates.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-12"
-needs_replan: "premise-fail: volume-states-baseline: got 'attached/healthy attaching/unknown detached/unknown', want match /^attached/healthy( "
-needs_replan_since: "2026-12-19"
+generated: "2026-12-20"
 ---
 
 # Longhorn priority class -> system-node-critical (full-detach window)
@@ -298,14 +297,13 @@ Job longhorn-uninstall (hook):       priorityClassName  -> "system-node-critical
 
 ### 1.4 Side effects stated up front
 
-- **The two v1.12.1 instance-managers are retired.** `instance-manager-9e95d755…`
-  (nuc14-02: pgadmin, alertmanager, elasticsearch, prometheus-tsdb, 2 x absenty
-  production, splitfairy) and `instance-manager-2da7895c…` (nuc14-03: 15 engines
-  incl. vaultwarden-data, nextcloud-mariadb, adguard-home-config). With all
-  volumes detached they host no running instance, and
+- **The last v1.12.1 instance-manager is retired.** `instance-manager-2da7895c…`
+  (nuc14-03; 5 engines and 3 replicas live on 2026-12-20). The second one,
+  `9e95d755…` on nuc14-02, disappeared with the nuc14-02 outage of 2026-12-18/19.
+  With all volumes detached 2da7895c hosts no running instance, and
   `controller/node_controller.go` (v1.12.2, ~line 1185) deletes a non-default
   image IM with no running/starting instance. On re-attach every engine starts
-  in the v1.12.2 IM of its node. 5 IMs -> 3. The engine *binary* stays the
+  in the v1.12.2 IM of its node. 4 IMs -> 3. The engine *binary* stays the
   volume's `spec.image` (77 volumes on engine image v1.12.1;
   `concurrent-automatic-engine-upgrade-per-node-limit` is 0). This plan does NOT
   upgrade engines; that remains longhorn-1.13.0 Phase B.
@@ -314,8 +312,8 @@ Job longhorn-uninstall (hook):       priorityClassName  -> "system-node-critical
   AdmissionConfiguration has only PodSecurity, and `storage` is PSA
   `privileged`). A recreated IM can now preempt lower-priority pods (CI runners
   first) when a node is short of CPU. That is intended: storage first.
-- **`auto-delete-pod-when-volume-detached-unexpectedly`.** Another change of
-  2026-12-12 flips it to `true` (`auto-delete-setting.yaml`, operator decision).
+- **`auto-delete-pod-when-volume-detached-unexpectedly`.** Live `true` since
+  2026-12-12 (`auto-delete-setting.yaml`, operator decision; re-read 2026-12-20).
   It acts only on an UNEXPECTED detach (an engine dying while attached, which
   sets `remountRequestedAt`). In this plan every pod is gone BEFORE its volume
   detaches, and the setting cannot delete IM pods while anything is attached
@@ -329,12 +327,32 @@ longhorn-1.13.0 is a one-way chart upgrade with a live engine drain and its own
 is a full outage. Bundling would put a one-way upgrade and a full outage into
 one attribution and one rollback. Order: **this plan first** is better: the
 1.13.0 instance-managers then come up critical from their first start, and the
-two v1.12.1 IMs it plans around (`F-21e6a381`) are already gone. Neither needs
-the other, so `depends_on: []`. Both are `exclusive: true`. longhorn-1.13.0 is
-being edited by another session: its `conflicts_with` should name this plan
-too (reported, not edited here). Note that a chart upgrade re-renders the
+v1.12.1 IMs it plans around (`F-21e6a381`) are already gone. Neither needs
+the other, so `depends_on: []`. Both are `exclusive: true` and
+name each other in `conflicts_with`. Note that a chart upgrade re-renders the
 ConfigMap from the top-level `defaultSettings` this plan adds, so 1.13.0 keeps
 the value.
+
+### 1.6 Re-plan of 2026-12-20: what changed
+
+The flag was set on 2026-12-19 while nuc14-02 was down; all 3 nodes are Ready
+again and 81 volumes are attached/healthy. The change itself (§3.5, §3.6, §3.7)
+is the same. Re-measured or corrected:
+
+- **zigbee2mqtt is at 0 on purpose** (e7dc372a6), so `zigbee2mqtt-data` joins the
+  detached baseline. The helper records it at 0, never scales it up, and
+  `verify-up` wants 0. Never start it in this window: Zigbee belongs to ZHA now.
+- **Zigbee runs inside Home Assistant (ZHA)**, radio reached through HA's ESPHome
+  integration. It stops and starts with the HA pod, and its network database
+  `/config/zigbee.db` is on `home-assistant-config`. §4.7 checks ZHA instead of
+  the zigbee2mqtt log. No Zigbee hardware is touched.
+- **Counts are read from the inventory**, not typed into the gates: the set had
+  already grown by 2 workloads and 2 volumes, and nightly plans run before 12-27.
+- **§3.2 CronJob gate was wrong**: 5 `media` CronJobs are suspended permanently
+  (schedule `0 0 31 2 *`), so a list of "the 4 recorded" could not be what it
+  printed. It now compares with the pre-state.
+- **§4.8 kmsg gate was wrong**: it read the kmsg channel (5171), which this
+  plan's own edot-collector restart can stall. See §4.8.
 
 ## 2) Pre-checks (read-only; every one must PASS)
 
@@ -366,7 +384,9 @@ household audio must not leave the house). Expected `NONE`. PASS = every
 non-FRESH line names a volume in `longhorn.excluded`. Any other STALE/NONE:
 STOP. The GO acknowledges that a reattach failure on voice-support-data is
 unrecoverable (model cache re-downloads; any kept recordings are lost).
-Live 2026-12-12: 79 FRESH, 1 `NONE` (voice-support-data).
+Live 2026-12-20: 80 FRESH, 1 `NONE` (voice-support-data). `rc=1` is expected for that
+one line. `home-assistant-config` must be among the FRESH ones: it now also holds the
+Zigbee network (live: backup 2026-12-19T23:06Z, after the migration).
 
 2.3 **etcd quiet enough to start.** The scale-down/up is about 320 API writes plus
 160 attach/detach. Measure failed lease calls in the last 30 min. Prometheus
@@ -377,12 +397,12 @@ kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-
 ```
 
 PASS <= 50. Baseline 2026-12-12: 7-day median 12, 24 h max 317, at 14:30 CET
-82 (which would WAIT). An empty result prints -1 = WAIT (scrape lost, not
+82 (which would WAIT); 2026-12-20 04:00 CET: 0. An empty result prints -1 = WAIT (scrape lost, not
 "quiet"). On WAIT, re-check every 10 min for up to 30 min, then defer the plan.
 Pausing CI (the measured driver of the stalls) is the operator's call.
 
 2.4 **Admission still accepts the class in `storage`.** This is the dry-run that
-passed 2026-12-12 and persists nothing:
+passed 2026-12-12 and again 2026-12-20, and persists nothing:
 
 ```bash
 kubectl run pc-admission-probe -n storage --image=registry.k8s.io/pause:3.10 --restart=Never --dry-run=server \
@@ -395,7 +415,7 @@ talosctl read /system/config/kubernetes/kube-apiserver/admission-control-config.
 The first talosctl line is the positive control for the second: a wrong path
 or an unreachable node prints 0 on both (talosctl error on stderr, `grep -c` on
 empty input), so the absence read counts only when the first prints 1.
-Live 2026-12-12: 1 and 0; a nonexistent path under the same directory printed 0.
+Live 2026-12-20: 1 and 0; a nonexistent path under the same directory printed 0.
 
 2.4b **Render proof BEFORE the outage** (the §3.5 edit on a scratch copy; nothing
 in the repo changes). Must print exactly the 4 changed lines of §1.3:
@@ -412,7 +432,7 @@ for x in before after; do helm template longhorn longhorn --repo https://charts.
 diff $W/r-before.yaml $W/r-after.yaml | grep -c '^>'   # PASS: 4
 ```
 
-Live 2026-12-12 (scratch run at HEAD 108460450): `edit.py` applied cleanly
+Live 2026-12-20 (scratch run at HEAD 87767e29b; same result as 2026-12-12): `edit.py` applied cleanly
 (23 changed diff lines in the HR file: 1 replaced + 21 appended), and the render
 diff printed exactly 4 `>` lines: `priority-class: "system-node-critical"` (ConfigMap)
 and 3 x `priorityClassName: "system-node-critical"` (longhorn-manager DS,
@@ -425,13 +445,20 @@ from §7 to `$W/lh-fulldetach.py` first (read-only; it only prints commands):
 python3 -I $W/lh-fulldetach.py inventory $W/inv.json
 ```
 
-Live 2026-12-12 printed `workloads=78 cronjobs=4 owners=72 volumes=82
-attached=80 detached=2` plus the five tiers. PASS: every attached volume is
-mounted by a recorded workload:
+Live 2026-12-20 printed `workloads=80 cronjobs=4 owners=74 volumes=84
+attached=81 detached=3` plus the five tiers. Other totals are fine if a plan that
+ran since explains them; the gates below read the inventory, not these numbers.
 
 ```bash
-python3 -c "import json; r=json.load(open('$W/inv.json')); s=set(); [s.update(x['volumes']) for x in r['rows']]; m=sorted(set(r['attached'])-s); print('UNCOVERED', m)"
-# PASS: UNCOVERED []   (an uncovered volume would keep the setting from ever applying)
+python3 -c "
+import json
+r=json.load(open('$W/inv.json')); s=set(); [s.update(x['volumes']) for x in r['rows']]
+u=sorted(set(r['attached'])-s); print('UNCOVERED', u, 'FAIL' if u else 'PASS')
+z=sorted(x['ns']+'/'+x['name'] for x in r['rows'] if x['kind']!='cronjob' and not x['state'])
+print('ZERO', z, 'PASS' if z==['home-automation/otbr','home-automation/zigbee2mqtt'] else 'FAIL')
+n=len(r['attached'])+len(r['detached']); print('STATES', n, r['volumes_total'], 'PASS' if n==r['volumes_total'] else 'FAIL')"
+# PASS: three lines ending PASS. UNCOVERED: such a volume would keep the setting from ever applying.
+# ZERO: a third name = a workload that is down by accident and would be recorded as "leave at 0". STOP.
 python3 -I $W/lh-fulldetach.py verify-up $W/inv.json   # PASS: MISMATCHES=0 (start from a healthy state)
 ```
 
@@ -442,8 +469,13 @@ kubectl get settings.longhorn.io -n storage priority-class auto-delete-pod-when-
 kubectl get pods -n storage -o custom-columns='N:.metadata.name,PC:.spec.priorityClassName,P:.spec.priority' > $W/storage-pods-pre.txt
 kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,NODE:.spec.nodeID,IMG:.spec.image,S:.status.currentState' > $W/im-pre.txt
 git rev-parse HEAD > $W/head-pre.txt
-kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database' > $W/pg-dbcount-pre.txt   # 2026-12-12: 10
+kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database' > $W/pg-dbcount-pre.txt   # 2026-12-20: 10
+kubectl get cronjob -A -o jsonpath='{range .items[?(@.spec.suspend==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | sort > $W/cj-susp-pre.txt   # 2026-12-20: 5, all in media
+.venv/bin/python3 runbooks/lib/ha-integration-gate.py snapshot --out $W/ha-pre.json   # read-only; must print entry/entity counts and exit 0
+python3 -c "import json; z=json.load(open('$W/ha-pre.json'))['domains']['zha']; print('zha', len(z['e']), 'unavailable', len(z['u']))"   # 2026-12-20: zha 299 unavailable 44
 ```
+
+Exit 2 from the snapshot = §4.7 would have no Zigbee baseline: fix that before §3.
 
 2.7 **No other change in flight**: `flux get kustomizations -A | awk 'NR==1 || $5 != "True"'`
 and `flux get helmreleases -A | awk 'NR==1 || $5 != "True"'` print only the header;
@@ -463,8 +495,10 @@ GitOps only.
 ```bash
 for p in suspend down up resume; do python3 -I $W/lh-fulldetach.py cmds $p $W/inv.json > $W/cmds-$p.txt; done
 grep -vc '^#' $W/cmds-*.txt
-# 2026-12-12: suspend 76 / resume 76 (60 HelmReleases + 12 Kustomizations + 4 CronJobs);
-#             down 80 / up 80 (77 scales -- otbr is already 0 and skipped -- + 3 ECK/operator pause|restore lines)
+# 2026-12-20: suspend 78 / resume 78 (62 HelmReleases + 12 Kustomizations + 4 CronJobs);
+#             down 81 / up 81 (78 scales + 3 ECK/operator pause|restore lines). Each pair must be equal.
+grep '^# skip' $W/cmds-down.txt                        # exactly 2 lines: home-automation/otbr, home-automation/zigbee2mqtt
+grep -c -e zigbee2mqtt -e 'deployment otbr' $W/cmds-up.txt   # 0: neither is ever started
 ```
 
 Read every line before running it. The lists contain only `flux suspend|resume`,
@@ -479,14 +513,19 @@ so it must not run while ES restarts.
 
 ```bash
 zsh -x $W/cmds-suspend.txt 2>&1 | tee $W/log-suspend.txt
-flux get helmreleases -A --no-header | awk '$4=="True"' | wc -l     # PASS: 60
-flux get kustomizations -A --no-header | awk '$4=="True"' | wc -l   # PASS: 12
-kubectl get cronjob -A -o jsonpath='{range .items[?(@.spec.suspend==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'   # PASS: the 4 recorded CronJobs
+for k in helmrelease kustomization; do
+  want=$(grep -c "^flux suspend $k " $W/cmds-suspend.txt); got=$(flux get ${k}s -A --no-header | awk '$4=="True"' | wc -l | tr -d ' ')
+  [ "$want" -gt 0 ] && [ "$got" = "$want" ] && echo "$k $got PASS" || echo "$k got=$got want=$want FAIL"
+done   # PASS twice (2026-12-20: want 62 and 12)
+kubectl get cronjob -A -o jsonpath='{range .items[?(@.spec.suspend==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | sort | comm -13 $W/cj-susp-pre.txt -
+# PASS: exactly ai/paperclip-backup-cleanup, media/memory-machine-sort, monitoring/elasticsearch-obs-recovery, office/nextcloud-cron
 ```
 
-Baseline 2026-12-12: 0 HelmReleases and 0 Kustomizations suspended, so the
-counts are exactly what §3.2 did. A count below 60/12 means a suspend failed
-and Flux would scale that workload back up mid-detach. Fix it before §3.3.
+Baseline 2026-12-20: 0 HelmReleases and 0 Kustomizations suspended, so the
+counts are exactly what §3.2 did (run before it, both lines print `got=0 ... FAIL`).
+A lower count means a suspend failed and Flux would scale that workload back up
+mid-detach. Fix it before §3.3. If something was already suspended before §3.2,
+find out why first: `cmds-resume.txt` would resume it.
 
 3.3 **Scale down, tier 4 -> 0** (apps, then home core, monitoring, data stores,
 DNS last). Run tier by tier: split `cmds-down.txt` on the `# --- tier N down`
@@ -497,16 +536,16 @@ markers, and after each tier wait until its pods are gone:
 for d in down up; do for t in 0 1 2 3 4; do
   awk -v m="# --- tier $t $d" 'index($0,m)==1{f=1;next} /^# --- tier/{f=0} f' $W/cmds-$d.txt > $W/$d-t$t.txt
 done; done
-wc -l $W/down-t*.txt $W/up-t*.txt   # scratch run 2026-12-12: down t4 41 (incl. the "# skip otbr" line), t3 8, t2 8, t1 23, t0 1;
-                                    #                         up   t4 40, t3 8, t2 8, t1 23, t0 1
+wc -l $W/down-t*.txt $W/up-t*.txt   # scratch run 2026-12-20: down t4 43 (incl. "# skip otbr"), t3 8 (incl. "# skip zigbee2mqtt"), t2 8, t1 23, t0 1;
+                                    #                         up   t4 42, t3 7, t2 8, t1 23, t0 1
 # run one tier, then watch its pods go (DBs/ES/wazuh-indexer take up to ~2 min), then the next tier
 zsh -x $W/down-t4.txt 2>&1 | tee -a $W/log-down.txt
 # ... t3, t2, t1, t0 the same way ...
 until python3 -I $W/lh-fulldetach.py verify-down $W/inv.json | tail -1 | grep -q 'MISMATCHES=0 '; do sleep 15; done
 ```
 
-Gate: `verify-down` -> `MISMATCHES=0 of 78`. Negative control, live 2026-12-12
-with everything running: `MISMATCHES=77` (otbr is already 0). If a workload
+Gate: `verify-down` -> `MISMATCHES=0 of 80`. Negative control, live 2026-12-20
+with everything running: `MISMATCHES=78` (otbr and zigbee2mqtt are already 0). If a workload
 will not terminate in 10 min: investigate (finalizer, stuck CSI unmount). Do
 NOT force-delete pods holding RWO volumes (`docs/sops/longhorn-rwo-multi-attach.md`).
 From the moment adguard-home stops, LAN clients and the Mac resolve through the
@@ -518,20 +557,20 @@ secondary resolver 192.168.30.1 (Mac `scutil --dns`, 2026-12-12). Nodes use
 ```bash
 until [ "$(kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}{"\n"}{end}' | sort -u | tr '\n' ' ')" = "detached " ]; do sleep 10; done
 kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}{"\n"}{end}' | sort | uniq -c | python3 -c 'import sys,json; n=json.load(open(sys.argv[1]))["volumes_total"]; t=sys.stdin.read().split(); print(" ".join(t) or "<empty>", "PASS" if t==[str(n),"detached"] else "FAIL")' $W/inv.json
-# PASS: "82 detached PASS" (n = volumes_total recorded by §2.5 inventory, 82 on 2026-12-12)
+# PASS: "84 detached PASS" (n = volumes_total recorded by §2.5 inventory, 84 on 2026-12-20)
 kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,IMG:.spec.image' --no-headers
-# EXPECT within ~2 min: only the 3 v1.12.2 IMs (00cbba92, 285aa609, dde61a7c). The v1.12.1 IMs 9e95d755 and
-# 2da7895c are deleted by the node controller (§1.4). If one lingers in state unknown, note it: its pod is
+# EXPECT within ~2 min: only the 3 v1.12.2 IMs (00cbba92, 285aa609, dde61a7c). The v1.12.1 IM
+# 2da7895c is deleted by the node controller (§1.4). If it lingers in state unknown, note it: its pod is
 # deleted by §3.6 anyway, and the node controller skips non-default IMs in state unknown.
 ```
 
 The count reads `.status.state` by jsonpath. The previous form
 (`--no-headers | awk '{print $2}'`) read the DATA ENGINE column (`v1`) and printed
-`82 v1` whatever the state, so its PASS could never be reached (round-2 review,
-confirmed live 2026-12-12). Fail-proof of the new line, 2026-12-12: live cluster
--> `80 attached 2 detached FAIL`; 81 detached + 1 detaching -> `81 detached 1 detaching FAIL`;
-81 detached (a volume missing vs the inventory) -> `81 detached FAIL`; empty input
-(kubectl error) -> `<empty> FAIL`; 82 x detached -> `82 detached PASS`.
+`82 v1` whatever the state, so its PASS could never be reached (round-2 review).
+Fail-proof of the new line, 2026-12-20: live cluster -> `81 attached 3 detached FAIL`;
+83 detached + 1 detaching -> `83 detached 1 detaching FAIL`; 83 detached (a volume
+missing vs the inventory) -> `83 detached FAIL`; empty input (kubectl error) ->
+`<empty> FAIL`; 84 x detached -> `84 detached PASS`.
 
 Timeout 10 min. A volume stuck `detaching` -> `kubectl describe volumes.longhorn.io <v> -n storage`
 and its VolumeAttachment. Never force-detach a volume whose pod is still Running.
@@ -579,7 +618,7 @@ PY
 git diff --stat kubernetes/apps/storage/longhorn/app/helmrelease.yaml   # 1 file, 22 insertions(+), 1 deletion(-)
 ```
 
-Diff (scratch run 2026-12-12): `-        priorityClass: longhorn-critical` /
+Diff (scratch run 2026-12-20): `-        priorityClass: longhorn-critical` /
 `+        priorityClass: system-node-critical   # mirrors ...` plus 21 appended
 lines after `restrictInternalTraffic: false`. The render proof ran in §2.4b
 against a scratch copy, before the outage. Here only confirm the real edit equals
@@ -614,7 +653,7 @@ kubectl get settings.longhorn.io priority-class -n storage -o jsonpath='{.value}
 ```
 
 If the Setting shows `system-node-critical false` for more than 3 min with all
-82 volumes detached, read `kubectl logs -n storage -l app=longhorn-manager --since=10m | grep -i priority`.
+volumes detached, read `kubectl logs -n storage -l app=longhorn-manager --since=10m | grep -i priority`.
 Most likely a volume re-attached (check §3.4 again). Do not edit the Setting by hand.
 
 3.7 **Gate: pods recreated with 2000001000** (contents of the change):
@@ -632,7 +671,7 @@ PASS, all of:
   `engine-image-ei-*` (6): `2000001000`.
 - `longhorn-ui-*`, `longhorn-driver-deployer-*`: still `1000000000` (deliberate).
 - Negative control: `$W/storage-pods-pre.txt` (and the live listing of
-  2026-12-12) shows `1000000000` on every one of these pods, so the gate fails
+  2026-12-20) shows `1000000000` on every one of these pods, so the gate fails
   while the change has not applied.
 
 3.8 **Scale up, tier 0 -> 4, gate between tiers.** Run `zsh -x $W/up-t0.txt`,
@@ -655,14 +694,14 @@ python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES fa
   the Postgres/MariaDB pods Ready before tier 2.
 - Tier 2 (monitoring + wazuh-manager): Prometheus/Alertmanager come back, so
   the window instrument is live again from here.
-- Tier 3 (home core, ends with home-assistant): note `MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
+- Tier 3 (home core; zigbee2mqtt is NOT in it any more; Zigbee comes back with HA): note `MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
   when the home-assistant scale line runs (input to §4.9).
 - Tier 4 (the rest, incl. voice-support, wyoming-ov, music-assistant, trmnl-ha after HA).
 
 The ES annotation and the Prometheus/Alertmanager `paused` restores are emitted
 by the helper right after their scale lines. Prometheus had no `paused` field
 before, so the JSON-patch `remove` restores it exactly. Alertmanager is set back
-to `false`, its live value on 2026-12-12.
+to `false`, its live value on 2026-12-20.
 
 3.9 **Resume Flux and the CronJobs** (restores each CronJob's recorded `suspend`):
 
@@ -679,8 +718,8 @@ resume. A Flux re-apply must not have moved anything: `MISMATCHES=0`.
 4.1 **CONTENTS ASSERTION: every instance-manager runs at 2000001000**, measured by
 `kubectl get pods -n storage -l longhorn.io/component=instance-manager -o jsonpath='{range .items[*]}{.spec.nodeName} {.spec.priorityClassName} {.spec.priority}{"\n"}{end}'`
 -> exactly 3 lines, one per node, each `system-node-critical 2000001000`.
-Compared to the pre-state, 5 lines at `longhorn-critical 1000000000` (live
-2026-12-12, `$W/storage-pods-pre.txt`), which fails this gate.
+Compared to the pre-state, 4 lines at `longhorn-critical 1000000000` (live
+2026-12-20, `$W/storage-pods-pre.txt`), which fails this gate.
 
 4.2 **CONTENTS ASSERTION: the setting is durable**, i.e. it survives a
 manager restart (the §1.3 trap). Measure `kubectl get settings.longhorn.io priority-class -n storage -o jsonpath='{.value} {.status.applied}'`
@@ -697,14 +736,25 @@ kubectl exec deploy/mealie -n office -c main -- sh -c 'f=/app/data/.lhpc-probe; 
 # "Input/output error" or "Read-only file system" (the 12-11 failure) and fails.
 ```
 
-4.4 **All volumes back**: `kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.status.state}/{.status.robustness}{"\n"}{end}' | sort | uniq -c`
--> `80 attached/healthy`, `2 detached/unknown` (the baseline otbr-data +
-immich-pg-data). Anything else = the volume named by
-`kubectl get volumes.longhorn.io -n storage | grep -v -e 'attached.*healthy' -e 'pvc-34a7dcaa' -e 'pvc-da17b5c6'`
-is the incident: §5.2.
+4.4 **All volumes back**, by name against the inventory:
 
-4.5 **All workloads back**: `python3 -I $W/lh-fulldetach.py verify-up $W/inv.json` -> `MISMATCHES=0 of 78`
-(negative control: `verify-down` on the running cluster printed 77, §3.3).
+```bash
+kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.metadata.name} {.status.state}/{.status.robustness}{"\n"}{end}' | python3 -c "
+import sys,json
+r=json.load(open('$W/inv.json')); now=dict(l.split() for l in sys.stdin if l.strip())
+bad=['%s %s' % (v, now.get(v,'MISSING')) for v in r['attached'] if now.get(v)!='attached/healthy']
+bad+=['%s %s' % (v, now.get(v,'MISSING')) for v in r['detached'] if now.get(v)!='detached/unknown']
+print('\n'.join(bad)); print('VOLUMES_BAD=%d of %d' % (len(bad), len(r['attached'])+len(r['detached'])))"
+# PASS: VOLUMES_BAD=0 of 84
+```
+
+Any line above the total names the incident volume: §5.2. The 3 detached ones
+(immich-pg-data, otbr-data, zigbee2mqtt-data) must stay detached. Negative
+control 2026-12-20: empty input prints `VOLUMES_BAD=84 of 84`.
+
+4.5 **All workloads back**: `python3 -I $W/lh-fulldetach.py verify-up $W/inv.json` -> `MISMATCHES=0 of 80`
+(zigbee2mqtt and otbr count as correct at 0; negative control: `verify-down` on the
+running cluster printed 78, §3.3).
 
 4.6 **No dead mount** (SOP recipe, `docs/sops/longhorn.md`): no volume's
 `remountRequestedAt` is newer than its pod's start:
@@ -724,7 +774,7 @@ print('DEAD_MOUNT_SUSPECTS=%d' % bad)"
 # PASS: DEAD_MOUNT_SUSPECTS=0
 ```
 
-Negative control (demonstrated): the identical query run live 2026-12-12 printed
+Negative control (demonstrated): the identical query run live 2026-12-12 and 2026-12-20 printed
 `DEAD_MOUNT_SUSPECTS=2`: volume `oc8-sessions`, pods `oc8-backend` and
 `oc8-worker` (started 2026-11-03, `remountRequestedAt` 2026-12-11T15:41:05Z),
 so the gate can fail. `oc8-sessions` is RWX (share-manager); RWX volumes are
@@ -737,42 +787,68 @@ after the window is a real dead mount: SOP fix (scale 0, wait detached, scale ba
 - DNS: `dig @192.168.55.5 github.com +short | head -1` prints an IP.
 - SSO: a real login through Authentik to one app (Grafana) succeeds.
 - Postgres: `kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database'` -> equal to
-  `$W/pg-dbcount-pre.txt` (10 on 2026-12-12). An empty or freshly initialised data dir prints a smaller number.
+  `$W/pg-dbcount-pre.txt` (10 on 2026-12-20). An empty or freshly initialised data dir prints a smaller number.
 - Elasticsearch: `kubectl get elasticsearch elasticsearch -n monitoring -o jsonpath='{.status.health}'` -> `green`.
-- Zigbee: zigbee2mqtt logs show `Zigbee: started` / MQTT connected after the restart
-  (`kubectl logs deploy/zigbee2mqtt -n home-automation --since-time=$(kubectl get pod -n home-automation -l app.kubernetes.io/name=zigbee2mqtt -o jsonpath='{.items[0].status.startTime}') | grep -i -e 'started' -e 'connected'`;
-  reads from the pod's own start, since tier 3 can be more than 30 min before §4.7. The
-  startTime itself must be later than the §3.3 scale-down, proving the pod was recreated; live
-  2026-12-12 the selector resolves to one pod, startTime 2026-12-03T02:35:46Z, which fails that).
+- Zigbee (ZHA in Home Assistant; do NOT look for a zigbee2mqtt pod), run after §4.9:
+
+```bash
+cat > $W/zha-check.py <<'ZHA'
+import json, sys
+b, n = (json.load(open(p)) for p in sys.argv[1:3])
+ent = [(i, e) for i, e in b["entries"].items() if e["domain"] in ("zha", "homeassistant_connect_zbt2") and e["state"] == "loaded"]
+bad = ["entry %s %s" % (e["domain"], n["entries"].get(i, {}).get("state", "GONE")) for i, e in ent if n["entries"].get(i, {}).get("state") != "loaded"]
+z0 = b["domains"].get("zha", {"e": [], "u": []}); z1 = n["domains"].get("zha", {"e": [], "u": []})
+was_ok = set(z0["e"]) - set(z0["u"]); lost = sorted(was_ok - (set(z1["e"]) - set(z1["u"])))
+print("\n".join(bad + lost))
+ok = ent and was_ok and not bad and not lost
+print("ZHA entries=%d available_before=%d lost=%d %s" % (len(ent), len(was_ok), len(lost), "PASS" if ok else "FAIL"))
+sys.exit(0 if ok else 1)
+ZHA
+for i in $(seq 1 10); do
+  rm -f $W/ha-post.json $W/zha.txt   # a failed read leaves no file = FAIL, never a stale PASS
+  .venv/bin/python3 runbooks/lib/ha-integration-gate.py snapshot --out $W/ha-post.json >/dev/null && python3 -I $W/zha-check.py $W/ha-pre.json $W/ha-post.json > $W/zha.txt && break
+  sleep 60
+done; cat $W/zha.txt; tail -1 $W/zha.txt
+```
+
+  PASS: the last line ends `PASS` (2026-12-20: `entries=2 available_before=255`). FAIL
+  after 10 min = the printed config entry or entities did not come back. If ALL of
+  them are lost, first look at the ESPHome entry that carries the radio (title
+  "Home Assistant Connect AUX-2 ..."). Report to the operator; as in §5.4: no HA
+  restart, no revert, and no radio, pairing or zigbee2mqtt action (outside the GO).
 
 4.8 **Instruments** (Prometheus is back from tier 2):
 
 CONTROL: metric kube_pod_info — `count by (priority_class) (kube_pod_info{namespace="storage"})` must show
 `system-node-critical` >= 27 (3 IM + 3 manager + 3 csi-plugin + 12 csi + 6 engine-image) and `longhorn-critical`
-only for UI/driver-deployer/jobs. On 2026-12-12 the same query printed `longhorn-critical 45` and no
+only for UI/driver-deployer/jobs. On 2026-12-20 the same query printed `longhorn-critical 44` and no
 system-node-critical row, so it fails before the change.
 
-CONTROL: metric talos_kernel_kmsg_lines_total — pipeline liveness, read 15 min after tier 4:
-`sum by (net_peer_ip) (count_over_time(talos_kernel_kmsg_lines_total[15m]))` must return a row > 0 for each of
+CONTROL: metric talos_service_kernel_lines_total — kernel-log liveness, read 15 min after tier 4:
+`sum by (net_peer_ip) (count_over_time(talos_service_kernel_lines_total[15m]))` must return a row > 0 for each of
 192.168.55.11/.12/.13 (scale-up mounts ext4 on every node, which logs kernel lines). Read with the §2.3
-`kubectl get --raw` service-proxy form. Live 2026-12-12: 27 / 2 / 14. A dead pipeline returns no row for the
-node. NOTE: `increase()` is the WRONG reader here: the count connector reports a value of 1 per node that never
-increments (node-hardware-alerts.yaml, TalosKmsgNodeSilent removal note); live 2026-12-12
-`increase(...[15m])` read 0 / 0 / 5.4 on three nodes that were all shipping.
+`kubectl get --raw` service-proxy form. Live 2026-12-20: 44 / 15 / 45. A dead pipeline returns no row for the
+node. This is the Talos service-log channel (port 5173), which re-dials after a collector restart and which the
+kernel error alerts also read. Use `count_over_time`, not `increase()`: the count connector reports a value of 1
+per node that never increments (node-hardware-alerts.yaml, TalosKmsgNodeSilent removal note).
 
-CONTROL: alertname TalosKmsgPipelineDown — not firing (rule loaded, health ok, inactive on 2026-12-12).
+INFORMATIONAL: the kmsg channel (port 5171, `talos_kernel_kmsg_lines_total`) and its alerts TalosKmsgSenderStalled
+and TalosKernelLogsMissingFromNode are NOT gates. Both alerts were already firing for 192.168.55.12 on 2026-12-20,
+and this plan restarts edot-collector, the known cause of that stall on any node
+(`docs/troubleshooting/node-reboot-observability.md`). Record which nodes are silent 40 min after tier 4 and hand them
+to the operator. The repair is a Talos machine-config toggle: not part of this plan and not covered by its GO.
 
-CONTROL: alertname TalosKmsgSenderStalled — not firing (rule loaded, health ok, inactive on 2026-12-12).
+CONTROL: alertname TalosKmsgPipelineDown — not firing (rule loaded, health ok, not firing on 2026-12-20).
 
 CONTROL: alertname NodeKernelFilesystemIOError — not firing 15 min after tier 4. BACKSTOP only: its input
-`talos_kernel_storage_errors_total` exists only after a first error (no series live 2026-12-12), so "not
-firing" means something only together with the three kmsg-liveness controls above. §4.6 and §4.3 are the gates.
+`talos_kernel_storage_errors_total` exists only after a first error (no series live 2026-12-20), so "not
+firing" means something only together with the two liveness controls above. §4.6 and §4.3 are the gates.
 
 CONTROL: metric longhorn_volume_robustness — 30 min after tier 4,
-`sum(longhorn_volume_robustness{state="healthy"})` = 80 and
+`sum(longhorn_volume_robustness{state="healthy"})` = the number of attached volumes in `$W/inv.json` (81 on 2026-12-20) and
 `sum(longhorn_volume_robustness{state=~"degraded|faulted"})` = 0. Read with the same `kubectl get --raw`
 service-proxy form used in §2.3. Negative control: during §3.4 (all detached) the healthy sum reads 0; live
-2026-12-12 it reads 80 (count_values: 82 series at 1, 246 at 0; label is `state`, there is no `robustness`
+2026-12-20 it reads 81 (count_values: 84 series at 1, 252 at 0; label is `state`, there is no `robustness`
 label). A replica rebuild after reattach may run; degraded still > 0 at 30 min = investigate replicas.
 (The repo alerts LonghornVolumeDegraded/LonghornVolumeFaulted match `robustness=` and are inert; not used.)
 
@@ -895,30 +971,45 @@ the `HA-VOICE-LINK: ...` line in the execution record.
 - **Exclusive, full outage.** Every Longhorn-backed service is down from
   §3.3 to §3.8 (about 60-75 min). That includes LAN DNS (adguard-home; clients
   fall back to their secondary resolver if DHCP hands one out, the Mac does:
-  192.168.30.1), SSO (authentik-pg), Home Assistant/Zigbee/Matter/MQTT,
+  192.168.30.1), SSO (authentik-pg), Home Assistant incl. Zigbee (ZHA), Matter, MQTT,
   Vaultwarden web, Nextcloud, OpenClaw/home-operation, the sweep_history
   Postgres, Prometheus/Alertmanager (no alerting at all during the outage) and
   Elasticsearch/Wazuh (no logs). The operator accepted interruption
   (SD-11 spirit). The GO must still name it, because it is household-visible
   for over an hour.
+- **GO scope after the 2026-12-20 re-plan.** The steps need nothing beyond what the GO
+  for sun-attended:2026-12-27 names (full storage outage, LAN DNS outage, `wyoming-ov` +
+  Home Assistant restart, voice-support-data risk, voice-link exit 1 = notify-only). Zigbee
+  now stops because Home Assistant stops, not because zigbee2mqtt does. Outside the GO, so
+  hand over instead of doing it: starting zigbee2mqtt or otbr, any Zigbee radio or pairing
+  action, the Talos kmsg toggle (§4.8), and any PVC/PV/Volume deletion (none belongs here).
+- **edot-collector** was OOM-killed repeatedly during the nuc14-02 outage (69 restarts, last
+  2026-12-19) and its queue volume `edot-collector-queue` has a filling-up alert firing on
+  2026-12-20. If it is not Ready at §2.5, `verify-up` fails: fix that first. If it crash-loops
+  after tier 2, continue with tier 3, then treat it as its own incident.
 - **wyoming-ov and voice.** This plan scales `home-automation/wyoming-ov`
   (STS, volume `data-wyoming-ov-0`) and `voice-support` like any other
   workload, because Longhorn cannot apply the setting while their volumes are
   attached. These belong to the voice/Home scope. The window executor does it
   only with the GO naming it. The Echo Shows are not touched.
-- **`helm-drift-detection` (sat-attended 2026-12-19).** If it lands with drift
+- **`helm-drift-detection`** (deferred on 2026-12-19, `awaiting-go`). If it lands with drift
   correction enabled before this window, helm-controller would undo `kubectl scale`
   on HR-managed workloads. Suspending the HRs (§3.2) prevents that either way,
   but re-read that plan's final mode before the window. Hence `conflicts_with`.
 - **`flux-oci-chart-sources`** moves the longhorn HelmRepository source (Stage 6)
   and rolls longhorn-manager. If Stage 6 lands first, §1.3's render proof must be
   re-run against the new source (same chart version, so it is expected to be identical).
-- **`longhorn-1.13.0`**: recommended AFTER this plan (§1.5). It should list this
-  plan in its `conflicts_with` (another session owns that file).
+- **`longhorn-1.13.0`**: recommended AFTER this plan (§1.5). Both plans list each
+  other in `conflicts_with`.
 - **kube-prometheus-stack**: §2.3/§4.8 read Prometheus, and §3.3 pauses its
-  CRs, so no KPS bump the same night. (`kube-prometheus-stack-94.5.0` is
-  superseded and no KPS plan is open on 2026-12-12; Auto-update Step 0 below
-  covers a KPS PR.)
+  CRs, so no KPS bump in the same window. `kube-prometheus-stack-94.7.1` is slotted
+  sat-attended:2026-12-26, the day before: after it, re-read
+  `kubectl get prometheus,alertmanager -n monitoring -o custom-columns=N:.metadata.name,P:.spec.paused`.
+  The §3.8 restores assume Prometheus has no `paused` field (or false) and Alertmanager `false`
+  (live 2026-12-20: empty and `false`).
+- **Nightly plans before 12-27** (otel-operator 12-21, pgvector-fleet 12-22,
+  absenty-drop-npm-runtime 12-23, phonon-tts 12-24) touch inventoried workloads. The
+  inventory is taken fresh in §2.5, so no edit is needed here.
 - **Auto-update Step 0** runs first in every window. Here it must not merge a
   Longhorn, kube-prometheus-stack, ECK or Flux bump into this slot, and any
   Step-0 auto-revert must complete BEFORE §3.2 starts. If Step 0 touched any
@@ -944,9 +1035,9 @@ the `HA-VOICE-LINK: ...` line in the execution record.
 
 ## 7) Appendix: `lh-fulldetach.py` (read-only helper; write it to `$W/lh-fulldetach.py`)
 
-Dry-tested live 2026-12-12: `inventory` -> 78 workloads / 4 CronJobs / 72
-owners / 82 volumes; `verify-up` -> `MISMATCHES=0 of 78`; `verify-down` on the
-running cluster -> 77 (negative control). It never mutates: it prints commands
+Dry-tested live 2026-12-20: `inventory` -> 80 workloads / 4 CronJobs / 74
+owners / 84 volumes; `verify-up` -> `MISMATCHES=0 of 80`; `verify-down` on the
+running cluster -> 78 (negative control). It never mutates: it prints commands
 and reads state.
 
 ```python
@@ -965,7 +1056,7 @@ Tiers (scale-UP order; scale-DOWN runs them in reverse):
   0 dns        adguard-home (LAN DNS 192.168.55.5): last down, first up
   1 data       databases, brokers, search/index stores
   2 monitoring Prometheus/Alertmanager/Grafana/Kuma/edot + wazuh-manager
-  3 home-core  zigbee2mqtt, matter, esphome, iobroker, node-red, n8n, frigate, home-assistant
+  3 home-core  zigbee2mqtt (at 0 since 2026-12-20: recorded, never started), matter, esphome, iobroker, node-red, n8n, frigate, home-assistant
   4 rest       everything else (voice-support, wyoming-ov, music-assistant ... after HA)
 """
 import json, subprocess, sys
