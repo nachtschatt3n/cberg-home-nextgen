@@ -24,6 +24,11 @@ spec:
   values:
     controllers:
       zigbee2mqtt:
+        # DEACTIVATED 2026-12-20 (operator): Zigbee was migrated to Home Assistant
+        # on 2026-12-19 and the SLZB coordinator is down on purpose, so z2m only
+        # crash-looped. Scaled to 0, not removed: the zigbee2mqtt-data PVC, config
+        # and route stay. Re-enable by deleting this line; retire = separate decision.
+        replicas: 0
         containers:
           app:
             image:
