@@ -37,7 +37,7 @@ depends_on: [kube-prometheus-stack-94.7.1]   # vetted for sat-attended:2026-12-2
 conflicts_with: [kube-prometheus-stack-94.7.1]
 security_ref: null
 capability_change: true               # new out-of-cluster alarm path + AM HA
-rollback_class: config-revert
+rollback_class: git-revert
 restore_proof: "git revert of the plan commits restores replicas 1 / 4h route / old §41 / stock rule; launchctl bootout gui/$UID/com.cberg.alert-deadman removes the checker. AM-0 keeps its static PV; sts persistentVolumeClaimRetentionPolicy is {whenDeleted: Retain, whenScaled: Retain} (measured 2026-12-19), so scale-in keeps PVCs -1/-2, deleted by hand afterwards (dynamic longhorn, not CIFS)."
 backup_gate: "§2.6: active silences exported to $W/silences.json and counted; firing groups per receiver recorded to $W/groups.txt; operator ack when any silence is active (new replicas start with an empty silence/nflog state until gossip merges)"
 finding_refs: [F-8a477d41]   # the 2026-12-18 nuc14-02 hard hang this plan answers

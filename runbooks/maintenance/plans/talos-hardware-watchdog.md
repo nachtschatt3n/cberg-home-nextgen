@@ -30,7 +30,8 @@ depends_on: []
 conflicts_with: [talos-linux-1.14.6, talos-power-tuning-ab, etcd-timeouts-5000-500]   # all three render + apply the same machine config; never in the same slot
 security_ref: null
 capability_change: true               # nodes gain self-reset on a hard hang
-rollback_class: config-revert
+rollback_class: git-revert            # remove the patch line + hot apply (§5); no data state to restore
+post_apply_gates: [ha-voice-link]     # §3.3/§3.4 reboot nuc14-03, which evicts Home Assistant if it runs there (§3.6, §5)
 restore_proof: "§5: removing the WatchdogTimerConfig document is hot; Talos closes the device with the magic close 'V' (watchdog_timer.go wdClose) and the driver advertises WDIOF_MAGICCLOSE with nowayout=0, so the timer stops. Proof = /sys/class/watchdog/watchdog0/state back to 'inactive' and watchdogtimerstatus empty."
 backup_gate: "before the first apply on each node: talosctl get machineconfig v1alpha1 -o yaml saved to $W/live-<ip>.yaml (non-empty) and the dry-run diff contains ONLY the WatchdogTimerConfig document and says 'Applied configuration without a reboot'"
 finding_refs: [F-8a477d41]   # the 2026-12-18 nuc14-02 hard hang this plan answers
@@ -254,7 +255,7 @@ unproven".
    - The pod must print `10` and then `0` before the crash. If it prints anything else, or a write is
      refused, STOP: do not improvise another hang method.
    - `/proc/sysrq-trigger` works whatever `kernel.sysrq` is set to.
-   - Note the time T0.
+   - Note the time T0 and save it for the voice-link gate (§3.4b): `date -u +%Y-%m-%dT%H:%M:%SZ > $W/t0-utc` (run the moment the crash is triggered).
 4. Expected (PASS window, from ping/ustreamer timestamps to the first POST frame):
    - ping stops at T0;
    - the reset comes **no earlier than T0 + 200 s and no later than T0 + 300 s** (+ a few s). The last pet was 0-100 s
@@ -290,6 +291,20 @@ Start this check at least 15 min after the §3.3 Ready, otherwise it reads 2 (fa
 cannot see that. Skip this if §3.3 ran in the same hour and
 the operator wants a shorter window. §3.3's reboot already covers the boot side, but not the
 controlled-shutdown side. Recommended: do not skip.
+
+### 3.4b Voice link (mandatory after the §3.3/§3.4 reboots, `docs/sops/home-assistant-updates.md` voice-link step)
+
+The two nuc14-03 reboots evict the Home Assistant pod if it runs there (and can reschedule it even if not).
+Run the gate once, after the §3.4 soak, with `--not-before` = the §3.3 T0:
+
+```bash
+W=/private/tmp/claude-501/talos-watchdog-2027   # same W as the rest of the run; set literally at the top of each bash call
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before "$(cat $W/t0-utc)" --record "$W/voice.json"; echo "rc=$?"
+```
+
+exit 0 (PASS/REPAIRED) -> §3.5. exit 1 (a satellite still without link) -> stop, §5, then the after-rollback gate there.
+exit 2 (UNKNOWN) -> the owner is already notified; no rollback on an unknown. Never restart HA core as a repair.
+Record the gate's last line (`HA-VOICE-LINK: ...`) in the execution record.
 
 ### 3.5 Arm nuc14-01, then nuc14-02 (hot, no reboot)
 
@@ -334,6 +349,13 @@ Per node, hot:
    The diff must remove only the WatchdogTimerConfig document.
 2. Apply.
 3. Verify `state` is `inactive` and `watchdogtimerstatus` is empty.
+
+If a rollback follows a reboot in this window (§3.3/§3.4), run the voice-link gate in its rollback form once the
+node is back:
+
+```bash
+python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback --not-before "$(cat $W/t0-utc)" --record "$W/voice-rollback.json"; echo "rc=$?"
+```
 
 If talhelper or the repo is unavailable, use break-glass: `talosctl apply-config -f $W/live-1N.yaml`
 (the §2.4 copy).
