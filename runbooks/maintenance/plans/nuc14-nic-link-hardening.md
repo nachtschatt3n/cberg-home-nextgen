@@ -45,7 +45,7 @@ backup_gate: "before the first Talos apply on each node: the .spec of talosctl g
 finding_refs: [F-8a477d41, F-43f0266f]   # 12-18 nuc14-02 outage (re-diagnosed: link loss, not a hard hang) + the 10-02 nuc14-02 igc link flap
 review: ready-for-go@2026-12-20   # plan-reviewer-agent: round 1 needs-fix (4 blockers fixed in baa510f4b), round 2 ready-for-go; rung-2 bounce guard added by coordinator
 status: vetted   # HUMAN-GATED: operator GO in chat; OQ-1 default = mode bounce, "watchdog active" only on explicit GO
-window: null                          # sun-attended preferred (operator present for the mode flip); scheduler slots it
+window: "now:2026-12-20"   # ON-DEMAND NOW run 2026-12-20 (run-now.py stamp; was None)
 premises:
   - id: aspm-l1-on-11
     why: "§3.3 disables L1; a 0 here means someone already changed ASPM - re-plan."
