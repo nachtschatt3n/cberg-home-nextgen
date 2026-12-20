@@ -30,7 +30,7 @@ touches:
     - file/kubernetes/apps/monitoring/kube-prometheus-stack/app/kustomization.yaml   # one resources line
     - file/docs/troubleshooting/node-reboot-observability.md   # §3.6 docs
     - file/docs/sops/unifi-device-firmware.md                  # §3.6 docs (pause before switch work)
-  shared: [node-uplink, control-plane-vip, etcd, monitoring]
+  shared: [node-uplink, control-plane-vip, etcd, monitoring, logging]   # logging: §4.4 reads ES pod logs; order after any edot-collector bump (edot-collector-0.167.0)
 depends_on: []
 conflicts_with:
   - talos-hardware-watchdog     # why: both render + hot-apply the same Talos machine config, and its §3.3 forced hang reboots nuc14-03 mid our per-node soak (§4 gate 2 cannot be judged)
@@ -41,7 +41,7 @@ security_ref: null
 capability_change: true               # nodes gain an autonomous link bounce and a guarded self-reboot
 rollback_class: git-revert            # mode -> observe is a one-line kill switch; DS/alert removal = git revert; ASPM removal is hot (§5)
 restore_proof: "§5: removing the patch makes Talos write each key's recorded DEFAULT back (kernel_param_spec.go resetKernelParam). §4 records that DEFAULT=1 for all four keys before we rely on it; proof = talosctl read of the four files back to 1 and no pci/devices row in kernelparamstatus."
-backup_gate: "before the first Talos apply on each node: talosctl get machineconfig v1alpha1 -o yaml saved to $W/live-1N.yaml (non-empty), and the dry-run diff adds ONLY the 4 bus/pci/devices/0000:56:00.0/link/* params and says 'without a reboot'"
+backup_gate: "before the first Talos apply on each node: the .spec of talosctl get machineconfig v1alpha1 -o yaml saved to $W/live-1N.yaml (non-empty, python yaml extract, §2.4) AND talosctl validate --mode metal -c $W/live-1N.yaml prints valid, and the dry-run diff adds ONLY the 4 bus/pci/devices/0000:56:00.0/link/* params and says 'without a reboot'"
 finding_refs: [F-8a477d41, F-43f0266f]   # 12-18 nuc14-02 outage (re-diagnosed: link loss, not a hard hang) + the 10-02 nuc14-02 igc link flap
 review: null
 status: draft
@@ -191,9 +191,10 @@ generated: "2026-12-20"
 - The files exist, and the kernel creates them only when the OS owns ASPM for the link (`aspm_ctrl_attrs_are_visible`
   needs a link state, and none is built when the firmware denies control).
 - Writability is still proven on ONE node first (§3.4).
-- A rejected write shows in two ways:
-  - the file reads back 1;
-  - the four params are missing from `kernelparamstatus` (there is no status without a successful write).
+- A rejected write shows ONLY in the read-back: the file still reads 1. `kernelparamstatus` is no signal here.
+  `aspm_attr_store_common` returns `len` (success) for any boolean input, and `pcie_config_aspm_link()` returns
+  void. So Talos's `WriteParam` succeeds and writes the status rows (CURRENT 0) even when the hardware state did not
+  change. The read-back reports `link->aspm_enabled`, which `pcie_config_aspm_link()` sets.
 - In that case: §5 on that node, do not touch the others, and report "BIOS keeps ASPM control". The fallback is a
   boot-time `pcie_aspm=off`, which needs a reboot and is a separate plan.
 
@@ -217,16 +218,23 @@ timeout each):
 | Rung | Condition | Action |
 |---|---|---|
 | arm | first successful probe since pod start | none (never acts before it has seen a healthy link) |
-| 1 | lost >= 180 s, once per outage | `ip link set dev enp86s0 down`, 3 s, `up` |
-| 2 | lost >= 1800 s + (ORD-1) x 1800 s **and** `carrier`==0 continuously >= 600 s **and** no watchdog reboot in the last 24 h (stamp on hostPath) | write the stamp, sync, sysrq `s`, `u`, `b` |
+| 1 | lost >= 180 s + (ORD-1) x 60 s (3 / 4 / 5 min), once per outage | `ip link set dev enp86s0 down`, 3 s, `up` |
+| 2 | lost >= 1800 s + (ORD-1) x 1800 s **and** `carrier`==0 continuously >= 600 s **and** no watchdog reboot in the last 24 h (stamp on hostPath) | write the stamp, `sync &` + 10 s (a sync blocked on a dead CIFS/Longhorn mount must not stall the reboot), sysrq `s`, `u`, `b` |
 
 How the rungs are guarded:
-- **ORD stagger.** nuc14-03 = 1, nuc14-02 = 2, nuc14-01 = 3. Rung 2 therefore comes at 30 / 60 / 90 min. nuc14-01
-  hosts Home Assistant (hostNetwork), so it goes last.
+- **ORD stagger.** nuc14-03 = 1, nuc14-02 = 2, nuc14-01 = 3. Rung 1 comes at 3 / 4 / 5 min, so a shared outage
+  never bounces all three uplinks in the same second. Rung 2 comes at 30 / 60 / 90 min. nuc14-01 hosts Home
+  Assistant (hostNetwork), so it goes last.
 - **Why sysrq.** Today's remedy is a Shelly power cut. sysrq `s`+`u`+`b` is strictly gentler: it syncs and
   remounts read-only first.
-- **Why not `talosctl reboot`.** Its graceful path cordons and drains through the API, and the API is unreachable
-  from a node whose link is dead.
+- **Why not `talosctl reboot`.** The local apid would be reachable over loopback even with the uplink dead, so
+  reachability is not the reason. The real reasons:
+  - Talos's graceful reboot cordons and drains through the kube API. From an isolated node, the API (VIP, etcd
+    quorum) is unreachable, so the drain only waits out its timeout.
+  - The pod would need Talos API credentials with the `os:operator` role (`kubernetesTalosAPIAccess` plus a Talos
+    ServiceAccount) to call apid at all. That is a standing credential for a single-purpose pod.
+- **Journal size.** Heartbeats go to stdout only. The journal holds events, and is trimmed to 500 lines at start
+  and whenever it passes 1000 lines (checked every heartbeat).
 - **No reboot loop.** After a reboot with the link still dead, the kubelet cannot fetch pod specs, so no new
   watchdog pod starts. The 24 h stamp covers the case where the link comes back briefly.
 
@@ -237,8 +245,8 @@ outage):
 |---|---|---|
 | UDM gateway reboot / firmware | 1 | Peers still answer, so not "lost". No action. |
 | Basement-SW-48 reboot (NAS, gateway uplink) | 1 | Peers answer through SW-24. No action. |
-| UniFi mis-provisioning / SW-24 software hang with ports up | 1 | Rung 1 bounce on all 3 at ~3 min. That is harmless: the links already carry nothing. Rung 2 is **blocked** (carrier 1). |
-| SW-24 reboot / firmware upgrade (~2-10 min) | 0 | Rung 1 on all 3 at 3 min, harmless. Rung 2 needs 30 min. No reboot. |
+| UniFi mis-provisioning / SW-24 software hang with ports up | 1 | Rung 1 bounce at 3 / 4 / 5 min. That is harmless: the links already carry nothing. Rung 2 is **blocked** (carrier 1). |
+| SW-24 reboot / firmware upgrade (~2-10 min) | 0 | Rung 1 at 3 / 4 / 5 min, harmless. Rung 2 needs 30 min. No reboot. |
 | Planned SW-24 work | - | Set the mode to `paused` first (§3.6 adds this to `unifi-device-firmware.md`). |
 | **SW-24 dead / unpowered > 30 min** | 0 | **Residual.** nuc14-03 reboots at 30 min. nuc14-02 reboots at 60 min only if the switch is STILL dark after 60 min; nuc14-01 at 90 min. Each node reboots at most once in 24 h. The cluster is already fully partitioned in this case, so the reboots change nothing, but they break the letter of "never two". Open question OQ-1. |
 
@@ -281,6 +289,7 @@ the kmsg-heartbeat pod).
   - active with carrier 0 -> bounce, then `action=reboot`, sysrq `b` written, stamp created;
   - stamp present -> `reboot-blocked reason=cooldown`;
   - recovery after a bounce -> `recovered after 6s bounced=1`;
+  - re-run 2026-12-20 after the review fixes: ORD-staggered rung 1 (`bounce_after=62s` on nuc14-02), `sync &` path, and heartbeats no longer in the journal (0 `ok` lines in it);
   - `NODE_IP` empty -> `FATAL`, rc 1.
 - The rendered kustomization passes kubeconform, and `kubectl apply --dry-run=server -n kube-system` was accepted
   (PSA privileged).
@@ -324,9 +333,17 @@ T=/Volumes/MacOffload/code/cberg-home-nextgen/kubernetes/bootstrap/talos
    - `flux get kustomizations -A | awk 'NR==1 || $5 != "True"'`: header only;
    - `kubectl -n storage get volumes.longhorn.io`: no `faulted`.
    - Any failure: STOP.
-4. Back up the machine config on each node:
-   `talosctl -n 192.168.55.1N get machineconfig v1alpha1 -o yaml > $W/live-1N.yaml` for N = 1, 2, 3, then
-   `wc -c $W/live-1*.yaml`. All three must be > 0.
+4. Back up the machine config on each node. Save only the `.spec`: the raw `-o yaml` output is a COSI resource
+   wrapper that `apply-config` and `validate` do not accept.
+   ```bash
+   for n in 1 2 3; do talosctl -n 192.168.55.1$n get machineconfig v1alpha1 -o yaml | python3 -c "import sys,yaml;d=next(yaml.safe_load_all(sys.stdin));sys.stdout.write(d['spec'])" > $W/live-1$n.yaml
+     wc -c < $W/live-1$n.yaml; talosctl validate --mode metal -c $W/live-1$n.yaml || echo BACKUP_INVALID_1$n; done
+   ```
+   **GATE:** three non-zero byte counts and three `is valid for metal mode` lines, and no `BACKUP_INVALID`.
+   - A `.machine.files is deprecated` WARNING is expected and fine. It was measured on nuc14-02 on 2026-12-20:
+     16559 B, valid.
+   - These files hold cluster secrets. `$W` lives under `/private/tmp`; delete it after the window
+     (`rm -rf $W`), and never copy it into the repo.
 5. Make sure nothing else is in flight:
    - `git -C /Volumes/MacOffload/code/cberg-home-nextgen log origin/main -1`;
    - no other Talos plan active (see `conflicts_with`);
@@ -502,7 +519,7 @@ Flux postBuild substitution, so `$VAR` stays as written; do NOT escape it as `$$
 # kept running (k8s-nuc14-02, 2026-12-18 and 2026-12-20).
 #
 # Ladder, per outage ("lost" = EVERY target silent; one answer resets all):
-#   rung 1  lost >= BOUNCE_AFTER                 -> ip link down/up, once
+#   rung 1  lost >= BOUNCE_AFTER + (ORD-1)*60    -> ip link down/up, once
 #   rung 2  lost >= REBOOT_AFTER + (ORD-1)*STAGGER
 #           AND carrier==0 for >= CARRIER_DOWN_MIN
 #           AND no watchdog reboot in REBOOT_COOLDOWN -> sysrq s,u,b
@@ -553,8 +570,10 @@ log() {
   ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   msg="cberg-nic-link-watchdog node=$NODE_NAME $*"
   echo "$ts $msg"
+  # Heartbeats (pri "") go to stdout only; the journal keeps events.
+  [ -n "$pri" ] || return 0
   echo "$ts $msg" >> "$STATE_DIR/events.log"
-  [ -n "$pri" ] && echo "<$pri>$msg" > "$KMSG" 2>/dev/null
+  echo "<$pri>$msg" > "$KMSG" 2>/dev/null
   return 0
 }
 
@@ -583,7 +602,8 @@ if [ -f "$STATE_DIR/events.log" ]; then
 fi
 
 NEED=$((REBOOT_AFTER + (ORD - 1) * STAGGER))
-log 14 "start mode=$(mode) ord=$ORD iface=$IFACE targets=[$TARGETS] bounce_after=${BOUNCE_AFTER}s reboot_after=${NEED}s carrier_down_min=${CARRIER_DOWN_MIN}s"
+BNEED=$((BOUNCE_AFTER + (ORD - 1) * 60))
+log 14 "start mode=$(mode) ord=$ORD iface=$IFACE targets=[$TARGETS] bounce_after=${BNEED}s reboot_after=${NEED}s carrier_down_min=${CARRIER_DOWN_MIN}s"
 
 armed="${START_ARMED:-0}"; lost_since=0; bounced=0; cdown_since=0; last_hb=0; last_block=""; last_block_t=0; loops=0
 while :; do
@@ -600,7 +620,7 @@ while :; do
     [ "$lost_since" = 0 ] && { lost_since=$now; log 12 "loss-start carrier=$c mode=$m"; }
     if [ "$c" = 0 ]; then [ "$cdown_since" = 0 ] && cdown_since=$now; else cdown_since=0; fi
     lost=$((now - lost_since))
-    if [ "$bounced" = 0 ] && [ "$lost" -ge "$BOUNCE_AFTER" ]; then
+    if [ "$bounced" = 0 ] && [ "$lost" -ge "$BNEED" ]; then
       bounced=1
       if [ "$m" = active ] || [ "$m" = bounce ]; then
         log 12 "action=bounce lost=${lost}s carrier=$c"
@@ -627,7 +647,9 @@ while :; do
       elif [ "$m" = active ]; then
         echo "$now" > "$STATE_DIR/last-reboot"
         log 12 "action=reboot lost=${lost}s carrier_down=${cd_s}s bounced=$bounced"
-        sync
+        # sync can block on a dead CIFS/iSCSI mount: never let it stall the reboot
+        sync &
+        sleep 10
         echo s > "$SYSRQ"; sleep 5
         echo u > "$SYSRQ"; sleep 2
         echo b > "$SYSRQ"
@@ -643,6 +665,10 @@ while :; do
   if [ $((now - last_hb)) -ge "$HEARTBEAT" ]; then
     log "" "ok mode=$m armed=$armed lost_since=$lost_since carrier=$(carrier)"
     last_hb=$now
+    # keep the journal bounded while running, not only at start
+    if [ "$(wc -l < "$STATE_DIR/events.log" 2>/dev/null || echo 0)" -gt 1000 ]; then
+      tail -n 500 "$STATE_DIR/events.log" > "$STATE_DIR/events.tmp" && mv "$STATE_DIR/events.tmp" "$STATE_DIR/events.log"
+    fi
   fi
   loops=$((loops + 1))
   [ "$MAX_LOOPS" != 0 ] && [ "$loops" -ge "$MAX_LOOPS" ] && exit 0
@@ -690,7 +716,7 @@ spec:
             description: >-
               enp86s0 on {{ $labels.instance }} changed carrier state {{ $value }} times in 30 min
               (a real link drop, or a nic-link-watchdog bounce). Read the watchdog journal:
-              kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix | grep -i -e loss-start -e action= -e recovered
+              kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 | grep -i -e loss-start -e action= -e recovered
         - alert: NicLinkWatchdogNotReady
           expr: |
             (kube_daemonset_status_desired_number_scheduled{namespace="kube-system",daemonset="nic-link-watchdog"}
@@ -737,16 +763,20 @@ The `kube-system/kustomization.yaml` edit puts the new ks line under `resources:
 `patches:` (see `feedback_kustomization_append_wrong_key`): `git diff` must show the `+` line directly after
 `./crash-ghost-reaper/ks.yaml`.
 
-Commit and push. Never use `git add -A`:
+Commit and push. Never use `git add -A`. `git commit --only` refuses untracked paths, so `git add` every NEW
+file first:
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
-git add kubernetes/apps/kube-system/nic-link-watchdog   # new, untracked dir: --only needs it known to git
+printf '%s\n' 'feat(kube-system): nic-link-watchdog DaemonSet (observe) + node-network-alerts' '' \
+  'Plan nuc14-nic-link-hardening: per-node uplink self-heal for nuc14-02 link loss' '(12-18, 12-20). Ships in mode observe.' '' \
+  'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $W/msg-ds.txt
+git add kubernetes/apps/kube-system/nic-link-watchdog kubernetes/apps/monitoring/kube-prometheus-stack/app/node-network-alerts.yaml   # the NEW paths
 git commit --only kubernetes/apps/kube-system/nic-link-watchdog kubernetes/apps/kube-system/kustomization.yaml \
   kubernetes/apps/monitoring/kube-prometheus-stack/app/node-network-alerts.yaml \
   kubernetes/apps/monitoring/kube-prometheus-stack/app/kustomization.yaml -F $W/msg-ds.txt
 git log -1 --format=%s     # must be YOUR subject; amend before push if not
-git show --stat HEAD       # exactly these 7 files
+git show --stat HEAD       # exactly these 8 files: 5 under nic-link-watchdog/, 2 kustomization.yaml, node-network-alerts.yaml
 git push
 ```
 
@@ -762,7 +792,7 @@ kubectl get pods -n kube-system -l app.kubernetes.io/name=nic-link-watchdog -o w
 For EACH pod, run the four checks below.
 
 ```bash
-for P in $(kubectl get pods -n kube-system -l app.kubernetes.io/name=nic-link-watchdog -o name); do echo "== $P"; kubectl logs -n kube-system $P | grep -i -e start -e armed; done
+for P in $(kubectl get pods -n kube-system -l app.kubernetes.io/name=nic-link-watchdog -o name); do echo "== $P"; kubectl logs -n kube-system $P --tail=-1 | grep -i -e "start mode=" -e armed; done
 ```
 
 **GATE A (can fail).** For each pod:
@@ -774,13 +804,14 @@ Cilium host policy or the gateway dropping ICMP. Do not activate.
 
 ```bash
 for P in $(kubectl get pods -n kube-system -l app.kubernetes.io/name=nic-link-watchdog -o name); do echo "== $P";
-  kubectl exec -n kube-system $P -- sh -c 'for t in 192.168.55.1 192.168.55.240 192.168.55.11 192.168.55.12 192.168.55.13; do ping -c 1 -W 2 $t >/dev/null 2>&1 && echo "OK $t" || echo "NO $t"; done; test -w /proc/sysrq-trigger && echo SYSRQ_W; ip -o link show dev enp86s0 | grep -o "state [A-Z]*"; cat /sys/class/net/enp86s0/carrier'; done
+  kubectl exec -n kube-system $P -- sh -c 'for t in 192.168.55.1 192.168.55.240 192.168.55.11 192.168.55.12 192.168.55.13; do ping -c 1 -W 2 $t >/dev/null 2>&1 && echo "OK $t" || echo "NO $t"; done; test -w /proc/sysrq-trigger && echo SYSRQ_W; echo "operstate=$(cat /sys/class/net/enp86s0/operstate)"; ip link show dev enp86s0 | grep -c LOWER_UP; cat /sys/class/net/enp86s0/carrier'; done
 ```
 
 **GATE B (can fail).** For each pod:
 - `OK` for at least 4 of the 5 targets (its own IP always answers locally);
 - `SYSRQ_W`;
-- `state UP`;
+- `operstate=up`, and the `LOWER_UP` count is `1`. busybox 1.38 `ip -o link` prints no `state` field, so do not
+  grep for it;
 - carrier `1`.
 
 Each failure blocks a specific path:
@@ -793,8 +824,9 @@ Ladder dry run in observe mode. It uses unreachable TEST-NET targets, a fake car
 
 ```bash
 P=$(kubectl get pods -n kube-system -l app.kubernetes.io/name=nic-link-watchdog -o name | head -1)
-kubectl exec -n kube-system $P -- sh -c 'mkdir -p /tmp/fake/enp86s0 && echo 0 > /tmp/fake/enp86s0/carrier && env MODE_OVERRIDE=observe START_ARMED=1 TARGETS="192.0.2.1 192.0.2.2" STATE_DIR=/tmp/st KMSG=/dev/null SYSRQ=/dev/null SYSNET=/tmp/fake INTERVAL=1 BOUNCE_AFTER=3 REBOOT_AFTER=6 STAGGER=0 CARRIER_DOWN_MIN=3 HEARTBEAT=999 MAX_LOOPS=6 /bin/sh /scripts/nic-link-watchdog.sh' | tee $W/selftest-1.txt
-kubectl exec -n kube-system $P -- sh -c 'env MODE_OVERRIDE=observe START_ARMED=1 TARGETS="192.0.2.1 192.0.2.2" STATE_DIR=/tmp/st2 KMSG=/dev/null SYSRQ=/dev/null INTERVAL=1 BOUNCE_AFTER=3 REBOOT_AFTER=6 STAGGER=0 CARRIER_DOWN_MIN=3 HEARTBEAT=999 MAX_LOOPS=6 /bin/sh /scripts/nic-link-watchdog.sh' | tee $W/selftest-2.txt
+# NODE_NAME=selftest-03 forces ORD=1 (rung 1 at BOUNCE_AFTER+0) whichever node the pod runs on
+kubectl exec -n kube-system $P -- sh -c 'mkdir -p /tmp/fake/enp86s0 && echo 0 > /tmp/fake/enp86s0/carrier && env NODE_NAME=selftest-03 MODE_OVERRIDE=observe START_ARMED=1 TARGETS="192.0.2.1 192.0.2.2" STATE_DIR=/tmp/st KMSG=/dev/null SYSRQ=/dev/null SYSNET=/tmp/fake INTERVAL=1 BOUNCE_AFTER=3 REBOOT_AFTER=6 STAGGER=0 CARRIER_DOWN_MIN=3 HEARTBEAT=999 MAX_LOOPS=12 /bin/sh /scripts/nic-link-watchdog.sh' | tee $W/selftest-1.txt
+kubectl exec -n kube-system $P -- sh -c 'env NODE_NAME=selftest-03 MODE_OVERRIDE=observe START_ARMED=1 TARGETS="192.0.2.1 192.0.2.2" STATE_DIR=/tmp/st2 KMSG=/dev/null SYSRQ=/dev/null INTERVAL=1 BOUNCE_AFTER=3 REBOOT_AFTER=6 STAGGER=0 CARRIER_DOWN_MIN=3 HEARTBEAT=999 MAX_LOOPS=12 /bin/sh /scripts/nic-link-watchdog.sh' | tee $W/selftest-2.txt
 grep -c -i -e "WOULD action=bounce" -e "WOULD action=reboot" $W/selftest-1.txt     # 2
 grep -c -i "reboot-blocked reason=carrier-not-down" $W/selftest-2.txt                # 1 (real carrier is 1 -> guard holds)
 grep -h -i "action=" $W/selftest-1.txt $W/selftest-2.txt | grep -v -c -i would                                # 0 (every action line is a WOULD)
@@ -861,7 +893,7 @@ not a failure. `VALIDATE_FAIL` is.
 ### 3.4 Apply on nuc14-02 first (hot), then prove the write took
 
 ```bash
-talosctl -n 192.168.55.12 apply-config --dry-run -f $T/clusterconfig/kubernetes-k8s-nuc14-02.yaml | tee $W/dry-12.txt
+talosctl -n 192.168.55.12 apply-config --mode=no-reboot --dry-run -f $T/clusterconfig/kubernetes-k8s-nuc14-02.yaml | tee $W/dry-12.txt
 ```
 
 **GATE (can fail).**
@@ -869,7 +901,8 @@ talosctl -n 192.168.55.12 apply-config --dry-run -f $T/clusterconfig/kubernetes-
 - The output says "Applied configuration without a reboot".
 - Anything else (drift from another patch, or "reboot"): STOP.
 
-Then apply. Run the same command without `--dry-run`, then read back:
+Then apply. Run the same command without `--dry-run`, and keep `--mode=no-reboot`: if Talos ever decided this
+change needs a reboot, it refuses instead of rebooting. Then read back:
 
 ```bash
 for f in l1_aspm l1_1_aspm l1_2_aspm l1_1_pcipm l1_2_pcipm; do printf "%s=" $f; talosctl -n 192.168.55.12 read /sys/bus/pci/devices/0000:56:00.0/link/$f; done
@@ -879,28 +912,36 @@ talosctl -n 192.168.55.12 read /sys/class/net/enp86s0/carrier_changes
 
 **GATE (can fail).**
 - All five files read `0`.
-- `kernelparamstatus` shows 4 rows with CURRENT 0 and DEFAULT 1.
+- `kernelparamstatus` shows 4 rows with CURRENT 0 and DEFAULT 1. The rows are written even when the hardware
+  ignores the write (§1.3), so only the read-back proves the write took; the DEFAULT column is what the rollback
+  relies on.
 - `carrier_changes` equals the §2.2 baseline. An ASPM control write does not retrain the link, so a changed value
   means the link dropped during the apply.
 
 Failure modes:
-- **A file still reads 1, or rows are missing:** the write was rejected (BIOS keeps control). Run §5 on nuc14-02, do
+- **A file still reads 1:** the write was rejected (BIOS keeps control). Run §5 on nuc14-02, do
   not touch 01/03, and report.
 - **A DEFAULT reads 0:** the hot rollback could not restore that key. Record it, and tell the operator that a §5 on
   this node would need a reboot to restore it. That is not a stop: the forward change is still correct.
 
 Soak 10 min. During the soak:
-- `kubectl logs -n kube-system <watchdog pod on nuc14-02> --since=11m | grep -c -i loss-start` must print 0;
+- `kubectl logs -n kube-system <watchdog pod on nuc14-02> --tail=-1 --since=11m | grep -c -i loss-start` must
+  print 0;
+- positive control, the identical command with `grep -c -i "ok mode="` must print >= 1 (a heartbeat every 10 min).
+  A 0 there means the log query sees nothing, so the 0 above proves nothing;
 - §2.3 must stay green.
 
 ### 3.5 Apply on nuc14-01, then nuc14-03
 
-Same dry-run gate, apply, read-back gate and `carrier_changes` gate, each followed by a 5-min soak. Then commit the
-patch:
+Same dry-run gate, `--mode=no-reboot` apply, read-back gate and `carrier_changes` gate, each followed by a 5-min
+soak. Then commit the patch:
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
-git add kubernetes/bootstrap/talos/patches/global/machine-sysfs-nic-aspm.yaml
+printf '%s\n' 'feat(talos): PCIe ASPM L1/L1.1 off on the I226-V uplink (SysfsConfig, hot)' '' \
+  'Plan nuc14-nic-link-hardening. Applied with talosctl --mode=no-reboot on 02, 01, 03; read back 0.' '' \
+  'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $W/msg-aspm.txt
+git add kubernetes/bootstrap/talos/patches/global/machine-sysfs-nic-aspm.yaml   # NEW file
 git commit --only kubernetes/bootstrap/talos/patches/global/machine-sysfs-nic-aspm.yaml kubernetes/bootstrap/talos/talconfig.yaml -F $W/msg-aspm.txt
 git log -1 --format=%s; git show --stat HEAD   # 2 files, your subject
 git push
@@ -910,14 +951,18 @@ git push
 
 **Before activating, check (can fail):**
 - the observe journal from deploy until now shows no `loss-start` and no `WOULD` line on any node:
-  `kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --since=2h | grep -c -i -e loss-start -e WOULD`
+  `kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 --since=2h | grep -c -i -e loss-start -e WOULD`
   must print 0. Gate C ran in separate exec processes, which do not reach the pod log.
+- positive control, the identical command with `grep -c -i -e "start mode=" -e armed` must print >= 6 (a `start`
+  and an `armed` line per pod). A lower count means the query does not see the logs, so the 0 above proves nothing.
 
 If a line shows up, a false positive happened on a healthy link (or a real flap). Stay in `observe` and report.
 
-Then set the mode to the operator's choice from the GO:
-- `active` (recommended);
-- `bounce`, if the operator declines the OQ-1 residual.
+Then set the mode. **The default is `bounce`**: link bounce only, no autonomous reboot. OQ-1 is undecided as of
+2026-12-20, so the plan never turns rung 2 on by itself.
+- Set `active` ONLY if the operator's GO line explicitly says "watchdog active" (accepting the OQ-1 residual).
+  Record that line in the execution record.
+- Without it, use `bounce`. Turning rung 2 on later is a one-line commit (`mode: active`) once the operator decides.
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
@@ -925,25 +970,38 @@ python3 - <<'EOF'
 from pathlib import Path
 p = Path("kubernetes/apps/kube-system/nic-link-watchdog/app/mode-configmap.yaml"); s = p.read_text()
 assert s.count("  mode: observe\n") == 1
-p.write_text(s.replace("  mode: observe\n", "  mode: active\n"))   # or bounce
+p.write_text(s.replace("  mode: observe\n", "  mode: bounce\n"))   # "active" ONLY with the operator's explicit GO for OQ-1
 EOF
 ```
 
 In the same commit, add the docs:
 - `docs/troubleshooting/node-reboot-observability.md` gets a "Uplink loss with a live kernel" section. It covers:
   - the symptom: switch port down, console "no route to host";
-  - the watchdog journal: `/var/lib/nic-link-watchdog/events.log`, `kubectl logs ... | grep -i -e loss-start -e action=`;
+  - the watchdog journal: `/var/lib/nic-link-watchdog/events.log`, `kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 | grep -i -e loss-start -e action= -e recovered`;
   - that a watchdog reboot shows `action=reboot` in the replayed journal, plus `NodeUnexpectedReboot`;
   - how to pause it.
 - `docs/sops/unifi-device-firmware.md`: before any Basement-SW-24-PoE firmware or reboot work, commit
   `mode: paused`, wait about 2 min (kubelet ConfigMap sync), check one pod's next heartbeat shows `mode=paused`, and
   restore the previous mode afterwards.
 
-Commit with `git commit --only` (3 files), check `git log -1 --format=%s` and push.
+Commit and push:
+
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+printf '%s\n' 'feat(kube-system): nic-link-watchdog mode bounce + uplink-loss docs' '' \
+  'Plan nuc14-nic-link-hardening. Mode bounce (rung 2 off until the operator decides OQ-1).' '' \
+  'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $W/msg-mode.txt   # say "active" instead if the GO said so
+git commit --only kubernetes/apps/kube-system/nic-link-watchdog/app/mode-configmap.yaml \
+  docs/troubleshooting/node-reboot-observability.md docs/sops/unifi-device-firmware.md -F $W/msg-mode.txt
+git log -1 --format=%s; git show --stat HEAD   # 3 files, your subject
+git push
+```
 
 Wait about 2 min, then check that every pod picked up the new mode:
-`kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --since=15m | grep -i "ok mode="`.
-The heartbeat comes every 10 min, so wait for the next one. Each node must show `mode=active` (or `bounce`).
+`kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 --since=15m | grep -i "ok mode="`.
+The heartbeat comes every 10 min, so wait for the next one. Each of the 3 pods must show at least one line with the
+new mode (`mode=bounce`, or `mode=active`). A pod with no `ok mode=` line at all is a failed query, not a pass:
+re-run it after the next heartbeat.
 
 ## 4. Verification
 
@@ -951,7 +1009,7 @@ The heartbeat comes every 10 min, so wait for the next one. Each node must show 
    - CONTENTS ASSERTION: the link's ASPM L1 state is OFF on the I226-V. Measured with `talosctl read` of the five
      `link/*` files: all `0`, compared with the §2.2 baseline `1 1 0 1 1`. `kernelparamstatus` shows 4
      `sys.bus/pci/devices/0000:56:00.0/link/*` rows with CURRENT `0` and DEFAULT `1`.
-   - This fails if the BIOS rejects the write (a file stays 1, rows are missing). It also fails if a later Talos
+   - This fails if the BIOS rejects the write (a file stays 1; the status rows appear either way, §1.3). It also fails if a later Talos
      render drops the patch.
 2. No link disturbance from the change. `carrier_changes` per node is unchanged against `$W/aspm-before.txt`, and etcd
    stays 3/3 with no leader change during the applies:
@@ -977,8 +1035,10 @@ The heartbeat comes every 10 min, so wait for the next one. Each node must show 
 6. 24 h later:
    - `boot_id` unchanged on all 3 nodes (`talosctl read /proc/sys/kernel/random/boot_id`, compared with a value taken
      at §3.6);
-   - `kubectl logs ... --since=24h | grep -c -i -e "action=" -e loss-start` = 0, unless a real event happened. If one
+   - `kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 --since=24h | grep -c -i -e "action=" -e loss-start` = 0, unless a real event happened. If one
      did, record its journal lines; they are the evidence §7 needs.
+   - positive control, the identical command with `grep -c -i "ok mode="` must print >= 360 (one heartbeat
+     every 10 min per pod is 3 x 144; slack for a pod restart). A lower count means the pods restarted or the query is blind.
 
 ## 5. Rollback
 
@@ -1004,14 +1064,15 @@ The heartbeat comes every 10 min, so wait for the next one. Each node must show 
    runs on the node, so it must then carry the `ha-voice-link` gate (`docs/sops/home-assistant-updates.md` Step 9).
    It is not part of this plan.
 
-Break-glass if talhelper or the repo is unavailable: `talosctl -n 192.168.55.1N apply-config -f $W/live-1N.yaml`.
+Break-glass if talhelper or the repo is unavailable: `talosctl -n 192.168.55.1N apply-config --mode=no-reboot -f $W/live-1N.yaml`. This uses the §2.4 `.spec` copy, which was validated there.
 
 ## 6. Interference notes
 
 - **Not exclusive.** Both changes are hot, and only the uplink of one node is touched at a time.
 - **conflicts_with:** the four Talos plans that render or apply the same machine config, or reboot nodes mid-soak.
-  `talos-hardware-watchdog` should list this plan back. Reciprocity is not machine-checked; the coordinator needs to
-  add it.
+  `talos-hardware-watchdog` lists this plan back (3efa76f0a).
+- **Logging.** §4.4 reads pod logs in ES. Run this plan after any edot-collector bump in the same slot
+  (`edot-collector-0.167.0`), not before it: a collector roll mid-window would read as "logs not shipped".
 - **The two plans are complementary.** `talos-hardware-watchdog` covers "kernel dead". This plan covers "kernel
   alive, link dead". If both run, a WDAT reset and a sysrq reboot never compete: a dead kernel runs no watchdog pod.
 - **Home Assistant.** No step restarts HA. nuc14-01 runs HA with `hostNetwork`.
@@ -1033,8 +1094,9 @@ Break-glass if talhelper or the repo is unavailable: `talosctl -n 192.168.55.1N 
    ssh root@192.168.30.154 "curl -s --unix-socket /run/kvmd/ustreamer.sock http://localhost/snapshot -o /tmp/nuc-snap.jpg"
    scp root@192.168.30.154:/tmp/nuc-snap.jpg $W/
    ```
-   - The KVM switch input for nuc14-02 is NOT verified. `IN4` = nuc14-03 was observed on 2026-12-19. Confirm the
-     input on the first frame.
+   - Verified 2026-12-20: the PiKVM showed the k8s-nuc14-02 Talos dashboard at 16:04Z (uptime 1d7h, link dead) and
+     at 17:47Z (uptime 36m34s, matching the 17:10Z Shelly power cycle). The KVM switch input can still be changed by
+     hand, so confirm the hostname in the dashboard header on the first frame.
    - With the watchdog in place, first wait for rung 1 (3 min) or rung 2 (60 min on nuc14-02). After recovery, read
      the replayed journal for `loss-start carrier=X`. This answers whether the NIC still reports carrier: carrier 0
      means a physical layer or PHY problem; carrier 1 means the driver or MAC is wedged.
@@ -1062,9 +1124,10 @@ Break-glass if talhelper or the repo is unavailable: `talosctl -n 192.168.55.1N 
 
 - **OQ-1.** If Basement-SW-24-PoE is dead or unpowered for more than 60 min, rung 2 reboots nuc14-03 (at 30 min) and
   nuc14-02 (at 60 min), each once. The cluster is already fully partitioned then, so this changes nothing, but it is
-  "two nodes for one shared outage". Choose one:
-  - accept this residual (mode `active`);
-  - keep rung 2 off (mode `bounce`), so a dead link that the bounce does not fix still needs the Shelly;
+  "two nodes for one shared outage". **Undecided as of 2026-12-20, so the plan ends in mode `bounce` (no autonomous
+  reboots).** Options for the operator's GO:
+  - accept this residual: the GO line says "watchdog active", and §3.6 sets `active`;
+  - keep rung 2 off (mode `bounce`, the default), so a dead link that the bounce does not fix still needs the Shelly;
   - lengthen `STAGGER`.
 - **OQ-2.** Rung 2 requires carrier 0. If the real failure keeps carrier 1, rung 2 never fires. Today's evidence (the
   switch port is DOWN) suggests carrier 0, but it is unproven. The journal will tell after the next drop.
