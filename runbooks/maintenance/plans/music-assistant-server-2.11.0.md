@@ -96,7 +96,7 @@ finding_refs: [F-c79cddb8, F-2342d86d]   # policy-cli finding list --grep music-
                                       # addressed in 1.4, not owned.
 status: vetted   # 2026-12-20 re-review of the 2.11.1 re-plan: ready-for-go, 0 blocking, 14/14 premises PASS. Operator 2026-12-20 in chat: "yes do music assistant now" (2.11.1, on-demand now run). HUMAN-GATED weekend_attended
 review: ready-for-go@2026-12-20   # plan-reviewer, 2.11.1 re-plan: 0 blocking; close Renovate PR #754 as superseded after the bump; wait for clean flux before 3.0
-window: "sat-attended:2027-01-16"   # 2026-12-17 slot: HUMAN-GATED (capability change, longhorn) -> attended, operator GO. First attended slot with room for 100 min and no exclusive/conflicting plan: 12-19 145/160, 12-20 + 12-26 + 12-27 hold plans that run alone, 01-02 142/160, 01-03 180/220, 01-09 app-template-5.4.0 (conflict), 01-10 165/220. With nextcloud-mcp-0.263.0: 155/160. Run order: this plan FIRST (household outage early in the slot).
+window: "now:2026-12-20"   # ON-DEMAND NOW run 2026-12-20 (run-now.py stamp; was 'sat-attended:2027-01-16')
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/music-assistant.md
