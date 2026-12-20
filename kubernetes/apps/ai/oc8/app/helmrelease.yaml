@@ -318,11 +318,11 @@ spec:
         pullPolicy: IfNotPresent
       redis:
         repository: redis
-        tag: 7-alpine
+        tag: 7.4.7-alpine@sha256:ee64a64eaab618d88051c3ade8f6352d11531fcf79d9a4818b9b183d8c1d18ba
         pullPolicy: IfNotPresent
       caddy:
         repository: caddy
-        tag: "2"
+        tag: 2.11.4@sha256:13ba145cba2f3e28fa801994876e4c086d1b95d5aa2a520a734765ffb6b12017
         pullPolicy: IfNotPresent
       # wait-for-postgres init container. Chart default is the floating `pg15`
       # tag; pin to the digest running on 2026-10-23 (F-aa4d1184), tag text kept.
