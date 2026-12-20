@@ -6,14 +6,9 @@ metadata:
   namespace: office
 spec:
   interval: 30m
-  chart:
-    spec:
-      chart: paperless-ngx
-      version: 0.24.1
-      sourceRef:
-        kind: HelmRepository
-        name: gabe565
-        namespace: flux-system
+  chartRef:
+    kind: OCIRepository
+    name: paperless-ngx
   maxHistory: 1
   install:
     remediation:

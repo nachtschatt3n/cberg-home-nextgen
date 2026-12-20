@@ -11,6 +11,7 @@ resources:
   - db-pv.yaml
   - db-pvc.yaml
   - db-deployment.yaml
+  - ocirepository.yaml
   - helmrelease.yaml
   - validator-configmap.yaml
   - validator-deployment.yaml
