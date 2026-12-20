@@ -15,7 +15,6 @@ resources:
   - ./jetstack.yaml
   - ./metrics-server.yaml
   - ./nextcloud.yaml
-  - ./node-feature-discovery.yaml
   - ./open-webui.yaml
   - ./longhorn.yaml
   - ./rm3l.yaml

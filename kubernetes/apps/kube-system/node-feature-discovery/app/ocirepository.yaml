@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/ocirepository-source-v1.json
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: node-feature-discovery
+# Replaces the HTTP HelmRepository for this chart (chart index = one mutable third-party URL inside
+# cluster-meta's wait gate; spec.verify exists only on OCIRepository). Plan:
+# runbooks/maintenance/plans/flux-oci-chart-sources.md. THE DIGEST IS THE TRUST ANCHOR: change tag AND
+# digest together, re-derived from the registry, never one alone.
+spec:
+  interval: 1h
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  ref:
+    tag: "0.20.1"
+    digest: sha256:5c4df0919041454a3a2095965e3ada6bb514095731921f3055aa539669e79e54
+  url: oci://registry.k8s.io/nfd/charts/node-feature-discovery
