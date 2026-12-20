@@ -1,0 +1,60 @@
+---
+# Node uplink alerts (plan nuc14-nic-link-hardening, 2026-12). k8s-nuc14-02
+# lost its enp86s0 link twice (12-18, 12-20) with the kernel alive; the
+# nic-link-watchdog DaemonSet (kube-system) now bounces the link / reboots.
+# These fire AFTER recovery (the node is unscrapeable while its link is dead,
+# and Prometheus itself may live on that node): they make every self-heal
+# visible instead of silent.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack  # required — Prometheus ruleSelector matchLabels
+  name: node-network-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: node.network.rules
+      rules:
+        - alert: NodeUplinkCarrierFlap
+          # Boot guard: the counter restarts at boot and link-up at boot counts
+          # as an increase; only judge nodes up > 35 min (window 30m + slack).
+          expr: |
+            (increase(node_network_carrier_changes_total{device="enp86s0"}[30m]) > 0)
+            and on(instance)
+            (time() - node_boot_time_seconds > 2100)
+          for: 0m
+          labels:
+            severity: warning
+            category: node-hardware
+            component: node
+          annotations:
+            summary: "Uplink enp86s0 lost carrier on {{ $labels.instance }}"
+            description: >-
+              enp86s0 on {{ $labels.instance }} changed carrier state {{ $value }} times in 30 min
+              (a real link drop, or a nic-link-watchdog bounce). Read the watchdog journal:
+              kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 | grep -i -e loss-start -e action= -e recovered
+        - alert: NicLinkWatchdogNotReady
+          expr: |
+            (kube_daemonset_status_desired_number_scheduled{namespace="kube-system",daemonset="nic-link-watchdog"}
+            - kube_daemonset_status_number_ready{namespace="kube-system",daemonset="nic-link-watchdog"}) > 0
+          for: 15m
+          labels:
+            severity: warning
+            category: node-hardware
+            component: node
+          annotations:
+            summary: "nic-link-watchdog not running on every node"
+            description: "{{ $value }} node(s) have no ready nic-link-watchdog pod for 15 min: those nodes have no self-heal for a dead uplink."
+        - alert: NicLinkWatchdogAbsent
+          expr: absent(kube_daemonset_status_number_ready{namespace="kube-system",daemonset="nic-link-watchdog"})
+          for: 30m
+          labels:
+            severity: warning
+            category: node-hardware
+            component: node
+          annotations:
+            summary: "nic-link-watchdog DaemonSet missing"
+            description: "kube-state-metrics reports no nic-link-watchdog DaemonSet for 30 min (deleted, or the series stopped being scraped)."

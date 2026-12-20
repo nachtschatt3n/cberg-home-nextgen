@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/kustomization-kustomize-v1.json
+---
+# nic-link-watchdog (plan nuc14-nic-link-hardening, 2026-12): per-node self-heal
+# for a dead uplink while the kernel keeps running (k8s-nuc14-02, 12-18 + 12-20).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app nic-link-watchdog
+  namespace: &namespace kube-system
+  labels:
+    # The script uses plain shell variables; no envsubst wanted.
+    substitution.flux.home.arpa/disabled: "true"
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  interval: 30m
+  path: ./kubernetes/apps/kube-system/nic-link-watchdog/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: *namespace
+  timeout: 5m
+  wait: false

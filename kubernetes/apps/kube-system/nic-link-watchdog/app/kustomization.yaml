@@ -1,0 +1,12 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./mode-configmap.yaml
+  - ./daemonset.yaml
+configMapGenerator:
+  # Hash-suffixed: a script change rolls the DaemonSet. The mode ConfigMap is
+  # NOT generated, so flipping the mode never restarts the pods.
+  - name: nic-link-watchdog-script
+    files:
+      - ./nic-link-watchdog.sh

@@ -1,0 +1,13 @@
+---
+# Read by the script on every loop (ConfigMap volume, no subPath, so kubelet
+# updates it in place within ~1 min; no pod restart).
+#   active  = rung 1 (link bounce) + rung 2 (reboot, guarded)
+#   bounce  = rung 1 only; rung 2 logged as WOULD
+#   observe = log only (also the fallback for a missing/unknown value)
+#   paused  = no probing; set BEFORE planned Basement-SW-24-PoE work
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nic-link-watchdog-mode
+data:
+  mode: observe

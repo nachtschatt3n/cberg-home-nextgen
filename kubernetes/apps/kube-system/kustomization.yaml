@@ -17,6 +17,7 @@ resources:
   - ./descheduler/ks.yaml
   - ./authentik/ks.yaml
   - ./crash-ghost-reaper/ks.yaml
+  - ./nic-link-watchdog/ks.yaml
 patches:
   # PSA override: privileged required for cilium (eBPF + hostNetwork),
   # csi-driver-smb (mount), and other system-level workloads.
