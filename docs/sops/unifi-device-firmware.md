@@ -1,8 +1,8 @@
 # SOP: UniFi Device Firmware Updates
 
 > Description: How UniFi switch/AP firmware is updated in this homelab — manually, one device at a time, in the Sunday attended window, with an etcd health gate before and after each core switch.
-> Version: `2026.09.28`
-> Last Updated: `2026-09-28`
+> Version: `2026.12.20`
+> Last Updated: `2026-12-20`
 > Owner: `homelab-operator` (executed via `unifi-agent`)
 
 ---
@@ -124,7 +124,17 @@ Wait for the device to come back (~200 s + re-adoption). Then run §4.5 verifica
 
 ### 4.4 Upgrade SW-24 (second, only after SW-48 verified)
 
-Re-run the full §4.2 pre-check. Then:
+Re-run the full §4.2 pre-check. **Pause the node uplink watchdog first** (any
+Basement-SW-24-PoE firmware or reboot work): commit `mode: paused` in
+`kubernetes/apps/kube-system/nic-link-watchdog/app/mode-configmap.yaml`, push, wait
+~2 min (kubelet ConfigMap sync), and check that one pod's next heartbeat shows
+`mode=paused`:
+
+```bash
+kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --since=15m | grep "ok mode="
+```
+
+Restore the previous mode (`bounce` or `active`) by commit after §4.5 passes. Then:
 
 ```bash
 mise exec -- unifictl local device upgrade <SW-24-MAC>
@@ -325,6 +335,8 @@ done, it applies to both core switches at the same hour, which recreates this in
 
 ## Version History
 
+- `2026.12.20`: §4.4 pauses `kube-system/nic-link-watchdog` (`mode: paused`) before
+  SW-24 work and restores it afterwards (plan `nuc14-nic-link-hardening`).
 - `2026.09.28`: Rule 3 example no longer names the retired plan `talos-1.14.1` (executed
   and deleted in `40ca20d6`); it now says "a Talos node roll" generically. Linked from
   AGENTS.md and `docs/network.md` (F-10e01ab3).

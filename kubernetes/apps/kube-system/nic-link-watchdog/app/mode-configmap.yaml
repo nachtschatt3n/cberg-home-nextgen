@@ -10,4 +10,4 @@ kind: ConfigMap
 metadata:
   name: nic-link-watchdog-mode
 data:
-  mode: observe
+  mode: bounce

@@ -23,6 +23,52 @@ confirming the metric in Prometheus, then restoring. NOTE: the metric is
 distroless-collector — verify via Prometheus, not `kubectl exec` (no shell/wget
 in the image).
 
+### Uplink loss with a live kernel (nic-link-watchdog, 2026-12)
+
+**Symptom.** A node drops out (NotReady, etcd 2/3) but is NOT hung: the PiKVM
+console shows Talos Running at low CPU, logging "no route to host" to the VIP
+192.168.55.10 and NTP timeouts, and the node's Basement-SW-24-PoE port shows the
+physical link DOWN. Seen on k8s-nuc14-02 on 2026-12-18 and 2026-12-20 (F-8a477d41,
+F-43f0266f). A hardware watchdog does not fire here (the kernel is alive).
+
+**What is in place** (plan `nuc14-nic-link-hardening`, executed 2026-12-20):
+- PCIe ASPM L1/L1.1 off on the I226-V (`patches/global/machine-sysfs-nic-aspm.yaml`,
+  SysfsConfig, hot). A hypothesis test, not an upstream fix.
+- DaemonSet `kube-system/nic-link-watchdog` (hostNetwork, privileged). Every 10 s it
+  pings the gateway, the NAS and the two other nodes; "lost" = all silent. Rung 1
+  (`bounce`/`active`): `ip link set enp86s0 down/up` once per outage after
+  3/4/5 min (nuc14-03/02/01). Rung 2 (`active` only): sysrq reboot after
+  30/60/90 min with carrier 0 for >= 10 min and no watchdog reboot in 24 h.
+  Mode is in ConfigMap `nic-link-watchdog-mode` (`active|bounce|observe|paused`),
+  re-read every loop. Shipped mode: `bounce` (rung 2 off until the operator
+  decides OQ-1 of the plan).
+- Alerts `NodeUplinkCarrierFlap`, `NicLinkWatchdogNotReady`, `NicLinkWatchdogAbsent`
+  (`node-network-alerts.yaml`). They fire AFTER recovery: the node is unscrapeable
+  while its link is dead.
+
+**Read the watchdog journal** (survives reboots, replayed to stdout at pod start so
+outage-time events reach ES once the link is back):
+
+```bash
+kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 \
+  | grep -i -e loss-start -e action= -e recovered
+# on-node copy: /var/lib/nic-link-watchdog/events.log
+```
+
+`loss-start carrier=X` answers whether the NIC still reported carrier (0 = PHY /
+physical layer, 1 = driver/MAC wedged). A watchdog reboot shows as `action=reboot`
+in the replayed journal, together with `NodeUnexpectedReboot`. Before any reboot of
+a node that dropped, read `talosctl dmesg --nodes <ip> | grep -i -e igc -e "link is" -e pcie`
+(the ring buffer is lost on reboot).
+
+**After a watchdog reboot of the node running Home Assistant** (an incident, not a
+window): `python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --not-before <reboot time>`.
+
+**Pause it** (planned switch work, cable/port swap tests): commit `mode: paused` in
+`kubernetes/apps/kube-system/nic-link-watchdog/app/mode-configmap.yaml`, wait ~2 min
+(kubelet ConfigMap sync), confirm a heartbeat `ok mode=paused`, and restore the
+previous mode afterwards. Kill switch for the actions: `mode: observe`.
+
 ### kmsg-sender stall on collector restart (operational gotcha)
 
 A Talos node's UDP kmsg sender can **stall after the collector pod restarts**
