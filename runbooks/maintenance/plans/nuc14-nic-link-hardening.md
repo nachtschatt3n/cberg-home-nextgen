@@ -43,8 +43,8 @@ rollback_class: git-revert            # mode -> observe is a one-line kill switc
 restore_proof: "§5: removing the patch makes Talos write each key's recorded DEFAULT back (kernel_param_spec.go resetKernelParam). §4 records that DEFAULT=1 for all four keys before we rely on it; proof = talosctl read of the four files back to 1 and no pci/devices row in kernelparamstatus."
 backup_gate: "before the first Talos apply on each node: the .spec of talosctl get machineconfig v1alpha1 -o yaml saved to $W/live-1N.yaml (non-empty, python yaml extract, §2.4) AND talosctl validate --mode metal -c $W/live-1N.yaml prints valid, and the dry-run diff adds ONLY the 4 bus/pci/devices/0000:56:00.0/link/* params and says 'without a reboot'"
 finding_refs: [F-8a477d41, F-43f0266f]   # 12-18 nuc14-02 outage (re-diagnosed: link loss, not a hard hang) + the 10-02 nuc14-02 igc link flap
-review: null
-status: draft
+review: ready-for-go@2026-12-20   # plan-reviewer-agent: round 1 needs-fix (4 blockers fixed in baa510f4b), round 2 ready-for-go; rung-2 bounce guard added by coordinator
+status: vetted   # HUMAN-GATED: operator GO in chat; OQ-1 default = mode bounce, "watchdog active" only on explicit GO
 window: null                          # sun-attended preferred (operator present for the mode flip); scheduler slots it
 premises:
   - id: aspm-l1-on-11
@@ -636,7 +636,8 @@ while :; do
       cd_s=0; [ "$cdown_since" != 0 ] && cd_s=$((now - cdown_since))
       lastr=$(cat "$STATE_DIR/last-reboot" 2>/dev/null); lastr="${lastr:-0}"
       reason=""
-      if [ "$cd_s" -lt "$CARRIER_DOWN_MIN" ]; then reason="carrier-not-down-long-enough(${cd_s}s,carrier=$c)"
+      if [ "$bounced" != 1 ]; then reason="no-bounce-yet"
+      elif [ "$cd_s" -lt "$CARRIER_DOWN_MIN" ]; then reason="carrier-not-down-long-enough(${cd_s}s,carrier=$c)"
       elif [ $((now - lastr)) -lt "$REBOOT_COOLDOWN" ]; then reason="cooldown(last=$lastr)"
       fi
       if [ -n "$reason" ]; then
