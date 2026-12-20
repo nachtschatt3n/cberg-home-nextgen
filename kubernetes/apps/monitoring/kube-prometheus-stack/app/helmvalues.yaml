@@ -385,10 +385,13 @@ data:
             matchNames: ["home-automation"]
           selector:
             matchLabels:
-              app: frigate
+              app.kubernetes.io/name: frigate
           endpoints:
+            # The service carries app.kubernetes.io/name, not `app`, and 0.18 serves
+            # metrics on /api/metrics (/api/prometheus is a 404): the previous
+            # selector and path yielded no target and no frigate_* series.
             - port: http
-              path: /api/prometheus
+              path: /api/metrics
               interval: 30s
     prometheusOperator:
       resources:

@@ -1,0 +1,52 @@
+---
+# Camera stream health for home-automation/frigate, from its own /api/metrics
+# (ServiceMonitor `frigate` in helmvalues.yaml). The pod stays Ready when a single
+# camera stream is dead, so pod-level alerts cannot see this.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack  # required - Prometheus ruleSelector matchLabels
+  name: frigate-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: frigate.camera.rules
+      interval: 60s
+      rules:
+        - alert: FrigateCameraNoFrames
+          # `for` carries the tolerance, not the range: after the scheduled restart
+          # the series are new and start at 0, so a long range alone would match
+          # at once. 6m covers the slowest start seen (about 4m) and short stream
+          # reconnects (about 1m). Aggregating by camera keeps the pending timer
+          # across pod changes. Cameras disabled in the config are not listed.
+          expr: |
+            max by (camera_name) (
+              max_over_time(frigate_camera_fps{camera_name=~"kids|entry|heater|living_room|kitchen"}[2m])
+            ) == 0
+          for: 6m
+          labels:
+            severity: critical
+            category: availability
+            component: frigate
+          annotations:
+            summary: "Frigate receives no frames from camera {{ $labels.camera_name }}"
+            description: >-
+              Frigate has received no frames from {{ $labels.camera_name }} for more than 6 minutes.
+              It neither records nor detects on this camera. Check the ffmpeg messages in the
+              frigate pod log, then the camera and its network path.
+
+        - alert: FrigateMetricsMissing
+          expr: absent(frigate_camera_fps{camera_name="entry"})
+          for: 10m
+          labels:
+            severity: critical
+            category: availability
+            component: frigate
+          annotations:
+            summary: "No Frigate camera metrics for more than 10 minutes"
+            description: >-
+              Prometheus has no frigate_camera_fps series. Either Frigate is down or its metrics
+              endpoint is no longer scraped; in both cases FrigateCameraNoFrames cannot fire.

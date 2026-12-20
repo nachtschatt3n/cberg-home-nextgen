@@ -56,6 +56,7 @@ resources:
   - ./ninth-banner-5-alerts.yaml
   - ./ci-runner-alerts.yaml
   - ./gha-runner-scale-set-alerts.yaml
+  - ./frigate-alerts.yaml
   - ./mosquitto-alerts.yaml
   - ./dashcast-alerts.yaml
   - ./prometheus-httproute.yaml
