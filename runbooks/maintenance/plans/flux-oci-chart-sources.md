@@ -148,8 +148,15 @@ premises:
     why: "Stage 10 exists because both emptyDir volumes have no sizeLimit; once a limit is set this stage is done and must not be re-run."
     run: kubectl get deploy source-controller -n flux-system -o jsonpath='{.spec.template.spec.volumes[*].emptyDir}'
     expect_exact: "{} {}"
-review: ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; denycheck.py replaces the unfailable grep (known-bad cases shown); HUMAN-GATED weekend_attended
-status: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (ready-for-go). Still needs a fresh operator GO for
+# review lapsed 2026-12-20 (partial execution changed the premises); was ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; denycheck.py replaces the unfailable grep (known-bad cases shown); HUMAN-GATED weekend_attended
+status: draft    # 2026-12-20 sun-attended (cron, unattended, operator GO of 2026-12-12, etcd gate PASS 84 -> 56): Stage 3 PARTIAL,
+                  # 5/6 moved and verified: operator 37df1c2d8, gpu 9925a20d2, npu 5898814cd, node-feature-discovery bba027b5c
+                  # (worker + master rolled once, as predicted), paperless-ngx c43ffde8b. FALCO NOT MOVED: its pre-commit sink
+                  # gate printed FALCO-SINK-FAIL (5 alerts from one node in 10 min; nuc14-01/-03 only alert in bursts, 6-8 per 2 h),
+                  # so the plan's ABORT applied. Re-plan: a sink gate that works at the real alert rate, before AND after the roll
+                  # (the 10-minute post-roll poll has the same flaw), new baselines/premises (25 HTTP + 9 oci HelmRepositories,
+                  # 9 OCIRepositories, 1 Stage 3 release left), fresh review, fresh GO, new window.
+                  # PRIOR: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (ready-for-go). Still needs a fresh operator GO for
                   # sun-attended:2026-12-20 (section 1.00 text) AND the hard etcd gate (section 2(0)) must PASS at window start
                   # (it FAILED on 2026-12-12: lease5xx_6h=1066.57, alert firing -> the slice would defer). Before the window:
                   # confirm no new kps/flux-fleet plan took 12-20; take the baseline after helm-drift-detection (sat 12-19).
@@ -162,7 +169,7 @@ status: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (rea
                   # RE-PLANNED 2026-12-12 (operator decision): back to draft for a fresh plan-reviewer pass. The 2026-11-03
                   # ready-for-go review (2419784a) no longer covers this text: new window, new hard etcd gate (section 2(0)),
                   # helm CLI now v4.3.2, conflicts_with re-derived. HUMAN-GATED: needs a fresh operator GO for 12-20 (§1.00).
-window: "sun-attended:2026-12-20"   # MOVED 2026-12-12 from sun-attended:2026-12-13 on operator decision (etcd). 2026-12-14 post-verify fix: ALONE in the slot again (§6); nextcloud-mcp moved to sat-attended:2027-01-16.
+window: null   # released 2026-12-20 after the partial run; was sun-attended:2026-12-20   # MOVED 2026-12-12 from sun-attended:2026-12-13 on operator decision (etcd). 2026-12-14 post-verify fix: ALONE in the slot again (§6); nextcloud-mcp moved to sat-attended:2027-01-16.
                                        # too unstable; run on 12-20 only if etcd has calmed"). History: scheduled 2026-10-05; moved 2026-11-02 from
                                        # sun-attended:2026-11-22 (talos-linux-1.14.5); moved 2026-12-12 to 12-20. Slot checked 2026-12-12 with
                                        # maintenance-plan.py --open: no other plan holds sun-attended:2026-12-20; helm-drift-detection holds sat 12-19.
@@ -184,6 +191,8 @@ sops_refs:
   - docs/sops/authentik.md
   - docs/sops/flux-upgrade.md
   - docs/sops/flux-dependency-revision-gate.md
+needs_replan: "partial execution 2026-12-20: only falco of Stage 3 is left; premise-fail http-helmrepos-28, ocirepository-exact-set, stage3-releases-still-http, nfd-worker-checksum-config-prefix; falco sink gate cannot pass at the real alert rate"
+needs_replan_since: "2026-12-20"
 generated: "2026-09-11"
 replanned: "2026-12-12"   # history: re-planned 2026-12-12 on operator decision (moved 12-13 -> 12-20, hard etcd gate added,
                           # every premise re-verified live; record in §1.000). Previous re-plan 2026-11-03 (§1.0).

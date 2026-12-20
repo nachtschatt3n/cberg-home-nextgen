@@ -110,6 +110,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/auto-update.md
 generated: "2026-12-04"
+needs_replan: "premise-fail: operator/gpu/npu-chart-is-0.37.1 and gpu-hr-source-is-helmrepo-intel -- flux-oci Stage 3 (2026-12-20) moved all three to chartRef + OCIRepository; retarget the steps to ref.tag + ref.digest"
+needs_replan_since: "2026-12-20"
 ---
 
 # intel-fleet-0.37.3 — Intel device plugins operator / gpu / npu 0.37.1 -> 0.37.3
