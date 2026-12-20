@@ -44,3 +44,31 @@ data:
             f"sitecustomize: failed to install requests timeout patch: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
+
+    # Since ~2026-12-11 Apple answers POST idmsa .../signin/init with 503 unless
+    # X-Apple-Frame-Id (= the OAuth state / client_id) is sent. icloudpy 0.12.0
+    # (icloud-drive 2.5.0) omits it, so every FRESH sign-in fails before 2FA and
+    # icloud-docker reports it as "re-auth required" (mandarons/icloudpy#235,
+    # fix PR #232 unmerged; same fix shipped in icloudpd 1.36.2). Saved sessions
+    # keep working, which is why it showed up after a restart/token expiry.
+    # DROP once the pinned image ships an icloudpy that sends the header.
+    try:
+        import icloudpy.base as _icb
+
+        _orig_auth_headers = _icb.ICloudPyService._get_auth_headers
+        if not getattr(_orig_auth_headers, "_cberg_frame_id", False):
+
+            @functools.wraps(_orig_auth_headers)
+            def _auth_headers_with_frame_id(self, overrides=None):
+                headers = _orig_auth_headers(self, overrides)
+                headers.setdefault("X-Apple-Frame-Id", self.client_id)
+                return headers
+
+            _auth_headers_with_frame_id._cberg_frame_id = True
+            _icb.ICloudPyService._get_auth_headers = _auth_headers_with_frame_id
+            print("sitecustomize: icloudpy X-Apple-Frame-Id patch active", file=sys.stderr)
+    except Exception as exc:
+        print(
+            f"sitecustomize: failed to install X-Apple-Frame-Id patch: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
