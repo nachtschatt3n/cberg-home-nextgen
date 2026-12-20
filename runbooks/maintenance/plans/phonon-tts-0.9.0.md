@@ -60,9 +60,10 @@ rollback_class: git-revert
 finding_refs: [F-f915f6cc, F-c20da7c9, F-2407abb7]  # F-f915f6cc = version drift 0.8.0 -> 0.9.0 (first seen 2026-12-16);
                                       # F-c20da7c9 = the older 0.8.0 -> 0.8.5 drift row; F-2407abb7 = security driver. The last two
                                       # are carried from phonon-tts-0.8.2 (superseded), so the plan-or-page join keeps finding them.
-status: vetted   # 2026-12-16 re-plan + review (operator: "rerun all the plans that need to")
+status: superseded   # 2026-12-20 sweep 6e80737b: Renovate moved PR #742 to 0.10.0, so this plan's own pre-check 2.1 would stop it; superseded by phonon-tts-0.10.0 (draft, HUMAN-GATED: per-request language + full catalog per container)
+superseded_by: phonon-tts-0.10.0
 review: ready-for-go@2026-12-16   # re-plan (supersedes 0.8.2); reviewer r2 needs-fix (1 blocking: RTF gate indentation) fixed by coordinator + dry-tested PASS/FAIL/empty; flux dropped from touches.shared per r2; premises 12/12 PASS
-window: "nightly:2026-12-24"   # 2026-12-16 re-slot: SD-11 AUTO-NIGHT, no GO; ALONE (nightly is strict: shares monitoring with makemkv 12-20)
+window: null   # 2026-12-20 superseded (was slotted; freed)
 replanned: "2026-12-16"               # in place after plan-refine premise-fail: was staged 0.8.5 -> 0.9.0 behind phonon-tts-0.8.2;
                                       # now one direct 0.8.0 -> 0.9.0 plan that supersedes it (section 1 "Why one plan").
 premises:

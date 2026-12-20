@@ -58,8 +58,9 @@ finding_refs:
   - F-3cdb3585                        # version: open-webui chart 18.5.0 -> 19.0.0 (major)
   - F-e8a41b1b                        # version: open-webui redis 8.12.0-alpine -> 8.12.2-alpine
 review: needs-fix@2026-12-14   # plan-reviewer 2026-12-14: needs-fix (see status note)
-status: draft   # 2026-12-14 final scheduler: NEEDS-FIX: rollback 5.3 needs chart 18.5.0 from helm.openwebui.com, which served it 0-byte on 2026-12-14; add a pre-check gating the 18.5.0 artifact (or a cached copy) before the window
-window: null   # 2026-12-14: needs-fix, not slotted
+status: superseded   # 2026-12-20 sweep 6e80737b: superseded by open-webui-0.14.3 (fixes this draft's needs-fix rollback blocker, 15 migrations)
+superseded_by: open-webui-0.14.3
+window: null   # 2026-12-20 superseded (was slotted; freed)
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/backup.md
