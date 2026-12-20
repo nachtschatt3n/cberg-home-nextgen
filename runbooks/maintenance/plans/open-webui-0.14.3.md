@@ -34,7 +34,6 @@ conflicts_with:
   # Window-level conflicts only (narrowed rule 2026-12-14). Read-only overlaps are in touches.shared.
   - flux-oci-chart-sources              # (a) re-sources helmrelease/open-webui (same object) and rolls statefulset/open-webui
   - redis-fleet-8.12.2                  # (a) its leg 9 edits the redis tag line of the same helmrelease/open-webui and rolls open-webui-redis
-  - phonon-tts-0.9.0                    # (c) operator check step 5 (Read Aloud through phonon-tts) cannot be judged mid-phonon change
   - flux-reconciler-impersonation       # (b) swaps the Flux apply identity this forward-only upgrade and its 5.3 rollback rely on
   - longhorn-1.13.0                     # (b) engine upgrade under open-webui-20g, sole copy of webui.db that 3.2-5.2 migrate/restore
   - longhorn-priority-class-critical    # (b) full storage downtime detaches open-webui-20g during the forward-only migration

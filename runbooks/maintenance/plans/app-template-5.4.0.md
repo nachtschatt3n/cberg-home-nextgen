@@ -53,7 +53,7 @@ conflicts_with:
   - otbr-thread-rcp-recovery          # (a) same HR: home-automation/otbr (replicas/image; B3 re-versions it)
   - paperclip-26.04                   # (a) same file/HR: ai/paperclip helmrelease.yaml (B2)
   - pgvector-fleet-1.0.0              # (a) same HRs: office/affine-pg, office/sure-pg (B2)
-  - phonon-tts-0.9.0                  # (a) same file/HR: ai/phonon-tts helmrelease.yaml (B2)
+  - phonon-tts-0.10.0                 # (a) same file/HR (was phonon-tts-0.9.0, superseded 2026-12-20): ai/phonon-tts helmrelease.yaml (B2)
   - redis-fleet-8.12.2                # (a) same HRs: redis, affine/sure/immich/tube-archivist-redis (B1/B2)
   - trmnl-ha-0.15.10                  # (a) same file/HR: home-automation/trmnl-ha helmrelease.yaml (B3)
   - helm-drift-detection              # (a) edits all 77 app-template HRs; (d) its >=7d warn-mode soak

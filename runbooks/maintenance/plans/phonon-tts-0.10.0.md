@@ -39,9 +39,7 @@ touches:
 depends_on: []
 conflicts_with:
   # window-level conflicts only (2026-12-14 rule); ordering-only overlaps are in touches.shared
-  - phonon-tts-0.9.0                  # (a) same object AND same PR #742 (now 0.10.0): never both; recommended superseded_by this plan
   - app-template-5.4.0                # (a) same file + HelmRelease: ai/phonon-tts helmrelease.yaml chart version line
-  - open-webui-0.14.0                 # (c) its Read Aloud gate (phonon TTS backend) cannot be judged mid-phonon-upgrade
   - longhorn-1.13.0                   # (b) engine upgrade swaps storage under the RWO phonon-tts-model volume mid-Recreate
   - longhorn-priority-class-critical  # (b) storage downtime: detaches/re-attaches phonon-tts-model
   - talos-linux-1.14.6                # (b) node reboots reschedule the pod, invalidate T0 for V4/V9, re-attach the model volume
@@ -61,7 +59,8 @@ capability_change: true               # 0.10.0 CHANGES WHAT THE SERVICE OFFERS, 
 rollback_class: git-revert
 finding_refs: [F-f915f6cc, F-c20da7c9, F-2407abb7]  # F-f915f6cc = version drift row (last seen 2026-12-20); F-c20da7c9 = older
                                       # 0.8.0 -> 0.8.5 drift row; F-2407abb7 = security driver. Carried from phonon-tts-0.9.0.
-status: draft
+status: vetted   # 2026-12-20 plan-reviewer: ready-for-go, 0 blocking, 14/14 premises PASS. HUMAN-GATED (capability_change: 103 voices in 5 languages in HA/Open WebUI pickers; tts.phonon_en default language flips to "de" on the next HA restart -> tell ha-agent). GO must acknowledge both.
+review: ready-for-go@2026-12-20   # nonblocking: F-acd3ce05 (sweep 6e80737b "Phonon TTS unreachable") was an OpenClaw-side transient during its 12:02Z rollout -- out of scope, not a STOP
 window: null
 premises:
   - id: phonon-live-image-is-0-8-0
