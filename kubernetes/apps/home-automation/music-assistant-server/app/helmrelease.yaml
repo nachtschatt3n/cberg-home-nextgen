@@ -21,7 +21,7 @@ spec:
     cleanupOnFail: true
     remediation:
       strategy: rollback
-      retries: 3
+      retries: 0
   values:
     controllers:
       music-assistant-server:
@@ -32,7 +32,7 @@ spec:
           app:
             image:
               repository: ghcr.io/music-assistant/server
-              tag: 2.10.16
+              tag: 2.11.1
             env:
               - name: TZ
                 value: "Europe/Berlin"
