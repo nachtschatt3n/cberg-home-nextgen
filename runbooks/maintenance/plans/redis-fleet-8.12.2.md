@@ -84,9 +84,9 @@ finding_refs: [F-d2bb762b, F-8c50c463, F-d40c9c12, F-625d3a3f, F-c637a09a, F-3a7
                                         # 8.12.2") is answered by this plan and is stale (8.12.1 executed + retired 5977fefab): close it on
                                         # execution, or now as answered (section 6).
 security_ref: F-e3f8b7d8                # detail lives in the DB only (docs/sops/vulnerability-disclosure.md); nothing about it is written here
-status: awaiting-go   # 2026-12-19 sat-attended (cron, unattended): HUMAN-GATED, no GO on record + k8s-nuc14-02 down -> deferred, go_no_go ingested. Was: vetted 2026-12-14 after full review (ready-for-go)
+status: vetted   # 2026-12-20 operator GO recorded in home-operation for sat-attended:2027-01-16. Was: awaiting-go (12-19 slot lost to the nuc14-02 outage)
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-window: "sat-attended:2026-12-19"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, autonomy_override). Run order 12-19: redis-fleet FIRST, then helm-drift-detection LAST (its §7: last/only HelmRelease change of the window); 145/160 min, risk 4/10; no conflict, no interference.
+window: "sat-attended:2027-01-16"   # 2026-12-20 operator GO in chat ("yes and pick a window"); slotted by the ops session: first attended slot with 85 min free (12-26 kps exclusive, 12-27 longhorn alone, 01-02 142/180, 01-03 180/240, 01-09 150/180, 01-10 165/240); 01-16 with nextcloud-mcp-0.263.0 = 140/180 after music-assistant ran on-demand 2026-12-20. Run order: redis-fleet FIRST.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/verification-contents-not-shape.md

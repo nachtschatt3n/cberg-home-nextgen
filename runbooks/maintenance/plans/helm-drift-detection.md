@@ -103,7 +103,7 @@ autonomy_override: human-gated        # RESTRICTS only. P0 executed. P1 is a ded
                                       # must not treat it as one.
 finding_refs: [F-d1809123]   # the 2026-12-12 abort finding this rewrite answers (P1 text stale)
 review: ready-for-go@2026-12-12   # plan-reviewer round 2 (2026-12-12 P1 rewrite): ready-for-go, 0 blocking, premises 11/11; scope P1 (warn) ONLY -- P2/P3 need a planner pass + review after the soak
-status: awaiting-go  # 2026-12-19 sat-attended (cron, unattended): HUMAN-GATED, no GO on record + k8s-nuc14-02 down -> deferred, go_no_go ingested. Was: vetted 2026-12-12 final scheduler: vetted for P1 only, slot sat-attended:2026-12-19 (operator-fixed).
+status: vetted   # 2026-12-20 operator GO recorded in home-operation for sun-attended:2027-01-10. Was: awaiting-go (12-19 slot lost to the nuc14-02 outage)
                 # HUMAN-GATED: operator must RE-CONFIRM the GO (2026-11-30 GO predates the gate-text change).
                 # 2026-12-12 REWRITE of the P1 section against the live cluster (F-d1809123,
                 # window_runs 221): went back through plan-reviewer (round 2 above).
@@ -116,7 +116,7 @@ status: awaiting-go  # 2026-12-19 sat-attended (cron, unattended): HUMAN-GATED, 
                 # upgrades (influxdb, homepage, adguard-home); fix = JSON6902 child patch (§1.5).
                 # Lifecycle after review: vetted -> (GO already on record) run P1 -> close-out
                 # sets `awaiting-soak` + window null + generated refresh (§3.0.0 step 10).
-window: "sat-attended:2026-12-19"   # RE-SLOTTED 2026-12-12 by the sat-attended window agent after the stale-text abort (58e0181af); kept by the 2026-12-12 rewrite. P1 only, as the LAST/only HelmRelease-changing plan of that window (§7). Earlier slots: sat-attended:2026-12-12 (aborted at pre-checks, nothing edited), sat-attended:2026-11-28 (deferred, no GO), sat-attended:2026-11-07 (moved for otel-operator-0.26.1). 2026-12-14 reslot: window unchanged (GO); run order 12-19: redis-fleet-8.12.2 FIRST, helm-drift-detection P1 LAST; plex-1.43.6.11212 moved to nightly:2026-12-16; 145/160 min.
+window: "sun-attended:2027-01-10"   # 2026-12-20 operator: "you pick one" (GO of 2026-12-12 stands, re-scoped); slotted by the ops session: 12-26 kps exclusive (and kps is a HelmRelease change), 12-27 longhorn alone, 01-02/01-09 full; sun-attended 2027-01-10 = 165+60 = 225/240. Run LAST (§7: last HelmRelease-changing plan of the window).
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/flux-upgrade.md
