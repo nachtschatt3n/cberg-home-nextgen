@@ -38,6 +38,7 @@ touches:
                                       # No HTTPRoute/Gateway, no Authentik, no Longhorn Volume/PV change, no DNS/CNI.
 depends_on: []
 conflicts_with:
+  - open-webui-0.14.3                 # (c) its Read Aloud gate runs through this service
   # window-level conflicts only (2026-12-14 rule); ordering-only overlaps are in touches.shared
   - app-template-5.4.0                # (a) same file + HelmRelease: ai/phonon-tts helmrelease.yaml chart version line
   - longhorn-1.13.0                   # (b) engine upgrade swaps storage under the RWO phonon-tts-model volume mid-Recreate

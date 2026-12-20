@@ -31,6 +31,8 @@ touches:
                                                # 4.6 reads the app through the public Gateway (no gateway object changed).
 depends_on: []
 conflicts_with:
+  - phonon-tts-0.10.0                 # (c) 4.7 Read Aloud goes through phonon-tts; cannot be judged mid-phonon-upgrade (was phonon-tts-0.9.0, superseded)
+  - helm-drift-detection              # (a) same helmrelease/open-webui gains spec.driftDetection; (c) its no-upgrade gate cannot be judged during this upgrade
   # Window-level conflicts only (narrowed rule 2026-12-14). Read-only overlaps are in touches.shared.
   - flux-oci-chart-sources              # (a) re-sources helmrelease/open-webui (same object) and rolls statefulset/open-webui
   - redis-fleet-8.12.2                  # (a) its leg 9 edits the redis tag line of the same helmrelease/open-webui and rolls open-webui-redis
@@ -58,7 +60,8 @@ finding_refs:
   - F-3cdb3585                        # version: open-webui chart 18.5.0 -> 19.3.0 (major)
   # NOT claimed here: F-e8a41b1b (open-webui bundled redis 8.12.0 -> 8.12.2) and F-e3f8b7d8 (redis image row) are owned by
   # redis-fleet-8.12.2 (vetted, sat-attended:2027-01-16), whose leg 9 takes the open-webui redis line (section 1.6).
-status: draft
+status: vetted   # 2026-12-20 plan-reviewer: needs-fix, 3 mechanical blockers applied by the orchestrator (4.2 NEW_TABLES sort order; conflict phonon-tts-0.10.0; conflict helm-drift-detection). Premises 12/12 PASS. HUMAN-GATED; recommended sun-attended:2027-01-03 (not 01-10)
+review: ready-for-go@2026-12-20   # after the 3 mechanical fixes; nonblocking: 5.3 wait for image.tag v0.13.5 before flux resume once helm-drift reaches enabled; touches.shared add ollama + phonon-tts
 window: null
 sops_refs:
   - docs/sops/application-update.md
@@ -585,7 +588,7 @@ diff <(grep -e '^COUNT' -e '^USERS_NO_AUTH' -e '^AUTH_DIGEST' -e '^ADMINS' -e '^
 - PASS needs all of: `ALEMBIC a8c3e5f2d917`; the `diff` empty, or differing only by chat / chat_message / file GROWTH during the window
   (`user`, `auth`, `model`, `model_history`, `function`, `group` identical, nothing shrinks); `AUTH_DIGEST` identical; `ADMINS 1`;
   `USERS_NO_AUTH 0`; `AUTH_HAS_ACTIVE 0`; `USER_ARCHIVED 0`; `CHAT_COLS ['task_id', 'todos']`;
-  `NEW_TABLES ['artifact', 'artifact_history', 'canvas', 'nonce', 'note_link', 'note_history', 'resource_pin', 'task', 'task_history', 'team', 'team_member']`;
+  `NEW_TABLES ['artifact', 'artifact_history', 'canvas', 'nonce', 'note_history', 'note_link', 'resource_pin', 'task', 'task_history', 'team', 'team_member']`;
   `PINNED_NOTE ABSENT`; `MEMORY_FOLDER 1`; `API_KEY_PLAINTEXT 0`; `TTS_CFG "openai" phonon-tts` (PersistentConfig TTS survived);
   `INTEGRITY ok`.
 - FAIL looks like this. `ALEMBIC 5e7a2c9d4b13`: no migration ran. Any intermediate head from the 1.2 table: the chain stopped part-way.
