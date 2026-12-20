@@ -1,15 +1,18 @@
 ---
 plan_id: music-assistant-server-2.11.0
 component: music-assistant-server
-pr: 754                               # Renovate "feat(container): update ghcr.io/music-assistant/server ( 2.10.16 → 2.11.0 )",
-                                      # OPEN, MERGEABLE; diff is exactly the one `tag:` line (gh pr diff 754, 2026-12-17).
+pr: 754                               # Renovate "feat(container): update ghcr.io/music-assistant/server ( 2.10.16 → 2.11.1 )"
+                                      # (Renovate retargeted it from 2.11.0), OPEN, MERGEABLE; diff is exactly the one `tag:`
+                                      # line (gh pr diff 754, 2026-12-20).
 kind: image
-current: "2.10.16"                    # MEASURED 2026-12-17: deploy/music-assistant-server container app
+current: "2.10.16"                    # MEASURED 2026-12-17, same 2026-12-20: deploy/music-assistant-server container app
                                       # ghcr.io/music-assistant/server:2.10.16 (digest sha256:438e425a...), pod 3/3, 0 restarts,
                                       # on k8s-nuc14-01; GET :8095/info -> server_version 2.10.16, schema_version 65.
-target: "2.11.0"                      # stable release, published 2026-12-16T21:49Z (gh release view 2.11.0, isPrerelease false).
-                                      # Index digest sha256:2cb55dec1724650df3c265bae5a5d9af259a32122b749ec39adbd2a6fb2d43fb
-                                      # (ghcr.io, amd64 + arm64, read 2026-12-17).
+target: "2.11.1"                      # RETARGETED 2026-12-20 from 2.11.0 (section 1.0). Stable release, published
+                                      # 2026-12-18T23:35:42Z (prerelease false; GitHub releases/latest = 2.11.1). Index digest
+                                      # sha256:bc5fc89e943cd4821ee8af1c810a426c95121d9021cc4d8c7fd1105463bf84cc (ghcr.io, amd64 +
+                                      # arm64); the tags stable, latest, 2 and 2.11 carry the same digest, beta does not.
+                                      # plan_id, file name and the pre-2.11.0 / pre-2-11-0 object names keep the old number.
 update_type: minor                    # semver minor, but the app's own notes carry a "Breaking Changes" section and three
                                       # forward-only on-disk migrations (section 1.3).
 risk: medium                          # data: forward-only migrations of settings.json, library.db, auth.db (all backed up COLD
@@ -71,10 +74,8 @@ conflicts_with:
                                       #     (Longhorn snapshot + Backup) or a Rung 1/2 restore that is a window-level conflict.
                                       #     It is blocked today; it lists this plan reciprocally (committed with this plan).
 exclusive: false
-security_ref: null                    # no security driver. Section 1.6 cites the two accepted 2.10.16 image rows (no detail).
-                                      # RE-CHECK after the next sweep (cron 2026-12-18 04:00): F-bf6dd963 is accepted under
-                                      # AR-029 because no newer tag existed; with 2.11.0 out the sweep may re-rate it actionable.
-                                      # If it does, set `security_ref: F-bf6dd963` (id only, never CVE detail in this file).
+security_ref: F-2342d86d             # 2026-12-20: the row the sweep opened once a newer tag existed (it replaced F-bf6dd963,
+                                      # now resolved). Detail only in the DB. Whether 2.11.1 clears it is UNVERIFIED (section 1.6).
 capability_change: true               # NOT a same-behaviour bump. MA side: a builtin MCP server endpoint /mcp is added; the
                                       # enabled fastmcp_server provider is downloaded at runtime from a third-party GitHub repo
                                       # (community catalog, 1.3(c)); three enabled provider configs are retired; guest role loses
@@ -83,20 +84,17 @@ capability_change: true               # NOT a same-behaviour bump. MA side: a bu
                                       # queue_crossfade + queue_autoplay switch entities per MA player (switch.py
                                       # PLAYER_SETTINGS_SCHEMA_VERSION), and at >= 107 HA play_media routes to the picked
                                       # player_id instead of its active (group) queue (media_player.py
-                                      # PLAY_MEDIA_ROUTING_SCHEMA_VERSION). 2.11.0 serves 133. Operator GO 2026-12-17 for an
+                                      # PLAY_MEDIA_ROUTING_SCHEMA_VERSION). 2.11.1 serves 133. Operator GO 2026-12-17 for an
                                       # attended weekend window, accepting this change set incl. keeping fastmcp_server.
 rollback_class: backup-restore        # 2.10.16 cannot read the split settings.json and does NOT guard against a NEWER library
                                       # schema (source, section 1.3): a pin revert alone runs old code on migrated data.
 backup_gate: "Step 3.0, COLD, before the tag edit is pushed. The HR is suspended and the Deployment scaled to 0 (pod count 0), because MA holds library.db/auth.db with PRAGMA locking_mode=exclusive and no second reader can open them while it runs. A one-off pod ma-backup-pre-2-11-0 (server:2.10.16, `sleep 7200`, PVC at /data) then (a) prints LIBRARY_WAL, BASE/BASE_EXTRA, ROLES, BASE_NONGUEST (sha256 prefixes of the non-guest user_ids), BASE_FAV (sum of favorite=1 over the media tables), BASE_FAV_BY_TYPE (the same per media type, with 2.11's apple_music 'ra.*' playlist->radio move folded in), BASE_PLAYLOG, BASE_PLAYLOG_USERS (sha256 prefixes of the users owning play progress), FILTERS (users with a provider filter) and BASE_PAIR (non-guest pairing records, unpaired approvals, staged PSKs; counts only) from the quiesced DBs, (b) refuses with BACKUP_UNKNOWN_ENTRY on any /data or /data/.cache entry outside the known inventory, then writes /data/pre-2.11.0.tmp under `timeout 240` with the sqlite backup API (library.db, auth.db, .cache/cache.db, WAL folded in), settings.json, sendspin/ (identity.key + pairing_store.json), .cache/collage_images and the small runtime state 2.11 may rewrite (audible_auth_*.json, .alexa/, playlists/, playlist_metadata_images/, webrtc_*.pem; about 7 MB together), then os.rename to /data/pre-2.11.0 as the last step. It prints BACKUP_WRITTEN (group names and counts, never file names) and refuses with BACKUP_DIR_EXISTS when pre-2.11.0 or pre-2.11.0.tmp already exists. (c) After `sync`, a Longhorn Snapshot music-assistant-pre-2-11-0 (readyToUse=true) plus a Backup CR of the same name (labels backup-target=default and backup-volume=music-assistant-config, as on every Completed precedent; spec.snapshotName music-assistant-pre-2-11-0, state Completed, backupCreatedAt < 6 h) are taken while the backup pod holds the attachment and nothing writes, so the snapshot is application-consistent. The gate prints BACKUP_OK. Any failure = 3.0 ABORT branch, nothing pushed."
 restore_proof: "Step 3.0f, in the same cold pod before the push: compares /data/pre-2.11.0 against the quiesced source. PRAGMA integrity_check = ok on the library, auth and cache copies; library schema 58, auth schema_version 5; the SAME table set and row count(*) for EVERY table in sqlite_master of library.db (62 tables), auth.db (6) and cache.db (4); the SAME row CONTENTS (sha256 over `select * ... order by rowid`) of the 10 user-data tables (8 media tables with their favorite flags, playlog, users); tracks/albums/artists/playlists/playlog, users and cache rows non-zero; settings.json byte-identical (sha256) and not split; sendspin identity.key and pairing_store.json present, non-empty and byte-identical; every collage_images file sha256-identical; every file of the runtime-state set (audible_auth_*.json, .alexa/, playlists/, playlist_metadata_images/, webrtc_*.pem; 18 files today) sha256-identical. Mismatches print by group, never by file name (the .alexa pickle names carry an account id). Result line RESTORE_PROOF_OK (exit 0) and an IDKEY line (sha256 prefix of identity.key, used by 4.2 and 5). HONEST PROVENANCE: the cold flow could not be run live while planning (it stops MA). Every script was instead run against a copy of today's live /data streamed to the Mac (-wal before the main file), with python3 -I; round 2 re-ran the rewritten scripts on a fresh stream at 08:18Z 2026-12-17. Good copy: LIBRARY_WAL 4408432, BASE 2575 267 21 3 / BASE_EXTRA 248 3 198 / ROLES admin=1 guest=1 user=1 / two BASE_NONGUEST hashes, BACKUP_WRITTEN, RESTORE_PROOF_OK (library 62 / auth 6 / cache 4 tables, no mismatch, extras 18 files). Deliberately broken backup copies each FAILED: provider_mappings emptied (library rows provider_mappings:0!=3748), an auth table dropped (auth table set), audible file changed (extras audible_*), playlist file removed (extras playlists), .alexa removed (extras .alexa), identity.key emptied (sendspin identity.key), settings split (settings bytes; settings already split); round 1 also showed playlists emptied, library.db truncated, schema stamped 76, one cache row deleted, existing pre-2.11.0 or pre-2.11.0.tmp (BACKUP_DIR_EXISTS). A source held with an exclusive-WAL lock made the backup HANG (killed at 20 s, leaving pre-2.11.0.tmp), which is why `timeout 240` and the pod-count-0 gate exist. The Rung 1 restore script was rehearsed under /bin/dash (with /data rewritten to the fixture path) on a copy dressed with 2.11 artefacts (migrated settings/DBs from the REAL 2.11.0 player split run offline, settings.json.pre-player-split, audio_analysis.db, community_providers/, .cache/community_deps/, a new and a changed audible file, changed playlist/webrtc/.alexa files, one metadata image deleted): RESTORE_DONE, after which the proof read RESTORE_PROOF_OK with extras 18 files mismatched none. With an empty backup file it exited 1 before creating the forensic dir; with an unreadable backup file it exited 1 at the copy. The real in-pod run and the Longhorn BACKUP_OK path are NOT rehearsed. The BACKUP_MISSING and BACKUP_WRONG_SNAPSHOT fail paths were shown live. ROUND 3 (fresh stream 07:47Z 2026-12-17, the 3.0d/3.0e/3.0f blocks extracted from this file and run with only the kubectl-exec prefix swapped for a local python3 -I): 3.0d printed BASE 2575 267 21 3, BASE_FAV 1775, BASE_PLAYLOG 198, FILTERS 0, BASE_PAIR 10,1,0 and exits 1 with BASE_PAIR empty when pairing_store.json is missing; 3.0e wrote BACKUP_WRITTEN as groups/counts, then refused BACKUP_DIR_EXISTS on a re-run, BACKUP_UNKNOWN_ENTRY on an added custom_images/ and .cache/community_deps, and on a hex-named file (printed masked), leaving no pre-2.11.0.tmp; 3.0f read RESTORE_PROOF_OK (62/6/4 tables, collage 12 files content identical, extras 18) and RESTORE_PROOF_FAIL collage_images with one collage file truncated in the copy. ROUND 4 (fresh stream 08:28Z 2026-12-17, same method): 3.0d printed BASE_FAV_BY_TYPE artist:162,album:188,track:1395,playlist:1,radio:2,audiobook:27 (FAV_RA_MOVED 0) and two BASE_PLAYLOG_USERS hashes; 3.0f printed content sha 10 tables mismatched none / RESTORE_PROOF_OK, and RESTORE_PROOF_FAIL content library.tracks with every tracks.favorite cleared in the copy (counts unchanged) and content library.playlog with one timestamp changed. The Rung 1 pod script now cmp's the six restored files and diff -r's collage_images under set -eu before RESTORE_DONE (round 4 dash rehearsal: correct restore OK; a one-byte change to the restored library.db or one collage file ended it rc 1 without RESTORE_DONE)."
-finding_refs: []                      # VERIFIED 2026-12-17 with policy-cli finding list --grep music-assistant (SWEEP_PG_DSN up):
-                                      # no version finding for server 2.11.0. F-2eb36da8 is the chart 5.4.0 row (owned by
-                                      # app-template-5.4.0); F-f9225a81 (lockstep monitor, Oct) is addressed in 1.4, not owned.
-                                      # OPEN BOOKKEEPING: the music-assistant findings were last seen 2026-12-16, BEFORE the
-                                      # 2.11.0 release, so no 2.11.0 version finding exists yet. The next sweep will emit one:
-                                      # add its F-id here then (plan-or-page joins on this field), before the window runs.
-review: ready-for-go@2026-12-17   # 4 review rounds (3 lenses + 2x2 re-review, every blocking claim adversarially verified); round-4 last blocker (zsh `path` loop var in 4.3) fixed by coordinator and re-measured live; operator GO 2026-12-17 (chat: "music-assistant-server-2.11.0 ... GO")
-status: vetted   # 2026-12-17 vetted after review; HUMAN-GATED weekend_attended, operator GO recorded in home-operation for its window
+finding_refs: [F-c79cddb8, F-2342d86d]   # policy-cli finding list --grep music-assistant, 2026-12-20: F-c79cddb8 = the version row
+                                      # for image 2.10.16 -> 2.11.1; F-2342d86d = the security row (security_ref). F-2eb36da8 is
+                                      # the chart 5.4.0 row (owned by app-template-5.4.0); F-f9225a81 (lockstep monitor, Oct) is
+                                      # addressed in 1.4, not owned.
+status: draft   # 2026-12-20 re-planned in place: target 2.11.0 -> 2.11.1 (needs_replan channel-unresolved; what changed: section 1.0). Needs a fresh review. HUMAN-GATED weekend_attended; operator GO of 2026-12-17 is on record for its window
 window: "sat-attended:2027-01-16"   # 2026-12-17 slot: HUMAN-GATED (capability change, longhorn) -> attended, operator GO. First attended slot with room for 100 min and no exclusive/conflicting plan: 12-19 145/160, 12-20 + 12-26 + 12-27 hold plans that run alone, 01-02 142/160, 01-03 180/220, 01-09 app-template-5.4.0 (conflict), 01-10 165/220. With nextcloud-mcp-0.263.0: 155/160. Run order: this plan FIRST (household outage early in the slot).
 sops_refs:
   - docs/sops/application-update.md
@@ -106,14 +104,14 @@ sops_refs:
   - docs/sops/backup.md
   - docs/sops/storage-safety.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-17"
+generated: "2026-12-17"               # re-planned 2026-12-20
 premises:
   - id: live-image-is-2.10.16
     why: "current: claims 2.10.16. If Step 0 or a hand merge of PR 754 already moved it, the migrations have run and the backup in 3.0 would capture MIGRATED data - STOP and re-plan."
     run: kubectl get deploy music-assistant-server -n home-automation -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].image}'
     expect_exact: "ghcr.io/music-assistant/server:2.10.16"
   - id: repo-pin-is-2.10.16
-    why: "Step 3.1 edits exactly this line; if it already reads 2.11.0 the plan is stale."
+    why: "Step 3.1 edits exactly this line; if it already reads 2.11.x the plan is stale."
     run: "grep -c 'tag: 2.10.16$' kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml"
     expect_exact: "1"
   - id: repo-retries-are-3
@@ -164,11 +162,9 @@ premises:
     why: "3.0c creates pod ma-backup-pre-2-11-0 and Rung 1 ma-restore-pre-2-11-0; a leftover one may still hold the RWO attachment. Positive anchor: the running MA pod must be in the list."
     run: kubectl get pod -n home-automation -o name
     expect_matches: '^(?![\s\S]*ma-backup-pre-2-11-0)(?![\s\S]*ma-restore-pre-2-11-0)[\s\S]*pod/music-assistant-server-'
-needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 2.11.1 is the stable-channel head"
-needs_replan_since: "2026-12-19"
 ---
 
-# music-assistant-server: 2.10.16 -> 2.11.0 (forward-only config/library migration, cold backup first)
+# music-assistant-server: 2.10.16 -> 2.11.1 (forward-only config/library migration, cold backup first)
 
 ## 1) Summary & why held
 
@@ -176,6 +172,52 @@ needs_replan_since: "2026-12-19"
 **four**, and the source diff shows the larger impact is in items the notes do not mark as breaking (1.3). **Operator GO
 2026-12-17** for an attended weekend window, accepting the capability change as described in the frontmatter, including keeping
 `fastmcp_server` (community-catalog auto-install, 1.3(c)).
+
+### 1.0 Re-plan 2026-12-20: target 2.11.0 -> 2.11.1
+
+**Why 2.11.1.** It is the stable head by upstream's own records: the GitHub release is not a prerelease, `releases/latest`
+returns 2.11.1, its notes are headed "Stable Release", and the ghcr.io tags `stable`, `latest`, `2` and `2.11` all carry the
+2.11.1 index digest. The next line (2.12.0b1, 2.12.0.dev*) is prerelease. Renovate PR #754 already carries 2.11.1. Staying on
+2.11.0 would skip 36 listed bugfixes and buy nothing: the migrations are the same.
+
+**What changes against 2.11.0** (git diff of the two tags; 2.11.0 is an ancestor of 2.11.1):
+- **No further migration.** Blob-identical in both tags: `controllers/config/` (incl. `player_split.py`,
+  `provider_access_migration.py`), `controllers/music/migrations.py`, `database.py` and `constants.py` (library schema 76),
+  `controllers/webserver/` (auth schema 6), `controllers/cache/`, `helpers/database.py`, `constants.py` (API schema 133,
+  minimum 28) and `mass.py`.
+- **No further capability found.** Also identical: the `alexa`, `mcp_server`, `hass`, `hass_players`, `chromecast`,
+  `ytmusic`, `jellyfin`, `audible` and `party` providers, sendspin `security.py` and `manifest.json` (aiosendspin 14.0.0), and
+  the community catalog's `constants.py`, `index.py`, `installer.py`, `dependencies.py`. The one server requirement that moves
+  is the bundled frontend (2.17.405 -> 2.17.405.post1). Image entrypoint, user, volume and Python (3.14.10) are the same.
+- **So every source reading below that names 2.11.0 also holds for 2.11.1.** Two cited places did change, neither in the part
+  this plan relies on: `controllers/music/favorites.py` (only the read query `with_user_favorites`; `settle_pending` and
+  `release_user` are untouched) and the community catalog `controller.py` (at start it now removes an installed community
+  provider whose domain the server ships itself; `fastmcp_server` is not shipped, and the moved-provider install is as before).
+- **Changes in providers enabled here**, all listed as bugfixes: sendspin (undecodable artwork; screen-only devices
+  no longer listed as audio outputs), sync_group (a member that reconnects quickly rejoins), dlna, plex login, apple_music
+  live radio pacing, ambient_sounds (a sound now plays until stopped instead of ending after one 30 s pass; nothing in
+  HA's automations, scripts or packages uses them). airplay_receiver only gains a setup form for adding it.
+- **Shared playback code also changed** (`controllers/players/grouping_plan.py`: which members move when a group switches
+  protocol; `controllers/streams/`: radio reconnect, PCM pass-through; `controllers/music/media/tracks.py`: live and other
+  versions are kept apart when duplicates merge). This was read, not run. The section 4.8 listening and group checks cover it;
+  the 5% merge tolerance of 4.2 stands, because this change merges less, not more.
+- The release's one data step, SiriusXM favourites, runs only in that provider, which is not configured here.
+
+**Operator GO (2026-12-17).** Planner's reading: what it accepted is unchanged (the one-way migration, keeping
+`fastmcp_server`, removing `upe5ce1aa6`, the 1.4 behaviour changes), and 2.11.1 adds no migration, capability or higher risk
+class. The GO named 2.11.0, so the window agent states the new target in its go/no-go line.
+
+**Re-measured 2026-12-20:** premises 14/14 PASS; 2-A values as recorded (2.10.16, schema 65, 3/3, 0 restarts, k8s-nuc14-01;
+same WRAPPERS / EXPECT_REMOVED, CUSTOMISED_NOCHILD empty; no leftovers; BASE_INTENTS 27; /mcp 404/404; po-token not exposed),
+except **53 player configs instead of 52**. No gate uses that count. The offline split of 1.3(a) was NOT re-run on the
+53-player file. The catalog still lists `fastmcp_server` 2.4.0.
+
+**Edits to the steps:** the target strings (tag, image, commit subjects, gates, verdict tokens) now read 2.11.1. The NR gate now
+matches any `:2.11.<n>` image, since any 2.11 server migrates the data, and its token is `STOP_2_11_RAN`. Re-run 2026-12-20
+with the exact blocks of this file: 3.1-3.2, ABORT-push-a, 3.4b and R1-c against a scratch origin (no hooks, stub `flux`), and
+NR, 3.3b and 3.3s with stub `kubectl`/`flux` under zsh and bash; all gave the verdicts written beside them. ABORT-a was not
+re-run (its inline NR gate is the same code). The concurrent-push and hook-refusal cases and the 4.2 fixtures were not
+repeated: that code is unchanged, and the fixtures were built with the real 2.11.0 migration code, identical in 2.11.1.
 
 ### 1.1 Live state (measured 2026-12-17, read-only)
 
@@ -194,7 +236,7 @@ needs_replan_since: "2026-12-19"
   this plan is either cold (3.0, MA scaled to 0) or on a copy streamed to the Mac (2.4, 4, 5).
 - PVC `music-assistant-config` -> Longhorn volume of the same name (5Gi, 2 replicas, attached/healthy, 593M used). The newest
   daily Backup is `backup-f2bd842707124e49` (2026-12-16T23:04Z). The incremental dailies of this volume complete in 4-10 s.
-  The 2.10.16 image is cached ONLY on k8s-nuc14-01; 2.11.0 is cached nowhere (~760 MB pull).
+  The 2.10.16 image is cached ONLY on k8s-nuc14-01; 2.11.1 is cached nowhere (~760 MB pull).
 - `/data` (from a streamed copy) holds:
   - `settings.json`: 38 provider configs, 52 player configs. It carries a top-level `encryption_key` and encrypted
     provider secrets, so copies are kept chmod 700 and deleted after use.
@@ -356,8 +398,9 @@ is UNVERIFIED, which is why Rung 1 puts the pre-2.11.0 copy back rather than rel
 
 ### 1.6 Related findings (citation only)
 
-`F-bf6dd963` and `F-790246f7` (security, AR-029 accepted) are about the 2.10.16 image. Once 2.11.0 runs, the sweep should
-re-rate them; this plan does not own them. Detail stays in the DB.
+`F-2342d86d` (security, see `security_ref`) and `F-790246f7` (AR-029 accepted) are about the 2.10.16 image. `F-bf6dd963`, cited
+here before, is resolved and replaced by `F-2342d86d`. Once 2.11.1 runs, the next sweep re-rates them; check there that
+`F-2342d86d` closes. Detail stays in the DB.
 
 ### 1.7 Longhorn attachment quirk (read from Longhorn v1.12.2 source, not exercised)
 
@@ -391,11 +434,11 @@ P=$(kubectl get pod -n $NS -l app.kubernetes.io/name=music-assistant-server --fi
 # 2.1 Premises (all must PASS)
 .venv/bin/python3 runbooks/plan-premises.py music-assistant-server-2.11.0 --require-premises
 
-# 2.2 Target still the stable 2.11.0 and the PR unchanged.
-gh release view 2.11.0 -R music-assistant/server --json isPrerelease,publishedAt -q '"\(.isPrerelease) \(.publishedAt)"'
-#   expect: false 2026-12-16T21:49:15Z
+# 2.2 Target still the stable 2.11.1 and the PR unchanged.
+gh release view 2.11.1 -R music-assistant/server --json isPrerelease,publishedAt -q '"\(.isPrerelease) \(.publishedAt)"'
+#   expect: false 2026-12-18T23:35:42Z
 gh pr diff 754 | grep -E '^[-+] +tag:'
-#   expect exactly: "-              tag: 2.10.16" / "+              tag: 2.11.0". A retargeted PR (2.11.1 ...) = refresh the plan first.
+#   expect exactly: "-              tag: 2.10.16" / "+              tag: 2.11.1". A retargeted PR (2.11.2 ...) = refresh the plan first.
 
 # 2.3 Release Ready, pod 3/3, 0 restarts, server answers 2.10.16; record the node (its image cache holds server:2.10.16).
 kubectl get pod -n $NS -l app.kubernetes.io/name=music-assistant-server \
@@ -426,7 +469,7 @@ print("EXPECT_REMOVED", *[k for k in up if not kids(k) and plain(k)])
 print("CUSTOMISED_NOCHILD", *[k for k in up if not kids(k) and not plain(k)])
 PY
 #   2026-12-17 (run in-pod exactly like this, rc 0):
-#     split False providers 38 players 52 / fastmcp True
+#     split False providers 38 players 52 / fastmcp True   (2026-12-20: players 53, all else the same; not a STOP)
 #     WRAPPERS up1882a21f up2075a2c1 up33533710 up764fc4f3 up7af9f333 up7dd301e8
 #     EXPECT_REMOVED upe5ce1aa6 / CUSTOMISED_NOCHILD (empty)
 #   STOP if split is True (a 2.11 already ran on this volume - re-plan).
@@ -551,7 +594,7 @@ NOT measured. The normal path, excluding the agent's own turn latency between th
 - scale-down + reattach ~2
 - cold backup + proof + Longhorn snapshot/Backup ~4 (the dailies of this volume take 4-10 s)
 - commit/push/Flux ~3
-- 2.11.0 pull (~760 MB, uncached) + first-boot migrations ~4-8
+- 2.11.1 pull (~760 MB, uncached) + first-boot migrations ~4-8
 
 The tail to ~45:
 - the agent's turn latency;
@@ -937,14 +980,14 @@ resume succeeded.
 cd /Volumes/MacOffload/code/cberg-home-nextgen; NS=home-automation
 F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
 kubectl delete pod ma-backup-pre-2-11-0 -n "${NS:?}" --ignore-not-found --wait=true
-# --- NR gate (identical to block NR): did a 2.11.0 ReplicaSet or pod ever exist, and is the HR suspended? ---
+# --- NR gate (identical to block NR): did a 2.11.1 ReplicaSet or pod ever exist, and is the HR suspended? ---
 L=app.kubernetes.io/name=music-assistant-server
 RS=$(kubectl get rs -n "${NS:?}" -l $L -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.containers[?(@.name=="app")].image}{"\n"}{end}'); RRC=$?
 PODS=$(kubectl get pod -n "${NS:?}" -l $L -o jsonpath='{range .items[*]}{.metadata.name} {.spec.containers[?(@.name=="app")].image}{"\n"}{end}'); PRC=$?
 SUS=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='suspend={.spec.suspend}'); SRC=$?
 printf 'RS:\n%s\nPODS:\n%s\nHR %s\n' "${RS:-<none>}" "${PODS:-<none>}" "${SUS:-<read failed>}"
 if [ "$RRC" != 0 ] || [ "$PRC" != 0 ] || [ "$SRC" != 0 ] || [ -z "$RS" ] || [ -z "$SUS" ]; then G=STOP_RS_READ_FAILED
-elif printf '%s\n%s\n' "$RS" "$PODS" | grep -Eq ':2\.11\.0($|@)'; then G=STOP_2_11_0_RAN
+elif printf '%s\n%s\n' "$RS" "$PODS" | grep -Eq ':2\.11\.[0-9]+($|@)'; then G=STOP_2_11_RAN
 elif [ "$SUS" != suspend=true ]; then G=STOP_HR_NOT_SUSPENDED
 else G=NEVER_RAN_PASS
 fi
@@ -971,17 +1014,17 @@ fi
 - PASS = NEVER_RAN_PASS, then ABORT_SCALED. With the spec unchanged, helm is in sync and the resume does not touch
   replicas.
 - Gate tokens (nothing resumed or scaled on any of them):
-  - STOP_2_11_0_RAN = a 2.11.0 ReplicaSet or pod exists, so 2.11.0 may have migrated the data: **section 5 Rung 1**,
+  - STOP_2_11_RAN = a 2.11.1 ReplicaSet or pod exists, so 2.11.1 may have migrated the data: **section 5 Rung 1**,
     never this ABORT branch.
   - STOP_RS_READ_FAILED = re-run the block; never resume on a failed read.
   - STOP_HR_NOT_SUSPENDED = run block 3.3s (suspend + settle), then this block again.
 - STOP_FETCH_FAILED = re-run the block (network); never resume on a stale origin/main.
 - Shown with stub `kubectl`/`flux`/`git` (round 4, 2026-12-17), with no resume and no scale on any STOP path:
   - all 2.10.x RS, suspend=true, main and HR 2.10.16 -> NEVER_RAN_PASS, resume + scale + ABORT_SCALED;
-  - a 2.11.0 RS -> STOP_2_11_0_RAN; a 2.11.0 pod only -> STOP_2_11_0_RAN;
+  - a 2.11.1 RS -> STOP_2_11_RAN; a 2.11.1 pod only -> STOP_2_11_RAN;
   - an empty RS read -> STOP_RS_READ_FAILED; suspend= (not suspended) -> STOP_HR_NOT_SUSPENDED;
   - `git fetch` rc 1 -> STOP_FETCH_FAILED;
-  - HR 2.11.0 -> STOP_BUMP_ON_MAIN; resume rc 1 -> STOP_RESUME_FAILED; an empty HR read -> STOP_HR_READ_FAILED.
+  - HR 2.11.1 -> STOP_BUMP_ON_MAIN; resume rc 1 -> STOP_RESUME_FAILED; an empty HR read -> STOP_HR_READ_FAILED.
 - STOP_HR_READ_FAILED = re-run the block.
 - STOP_RESUME_FAILED = do NOT scale by hand. MA stays down at replicas 0; read `kubectl get hr ... -o yaml` status and
   call the operator.
@@ -1021,7 +1064,7 @@ subshell: every refusal `exit`s the subshell only, and the source reconcile afte
 cd /private/tmp   # never the shared checkout
 ( REPO=/Volumes/MacOffload/code/cberg-home-nextgen
   F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
-  SUBJ='feat(music-assistant): server 2.10.16 -> 2.11.0 (plan music-assistant-server-2.11.0)'
+  SUBJ='feat(music-assistant): server 2.10.16 -> 2.11.1 (plan music-assistant-server-2.11.0)'
   if [ -z "$W" ] || [ ! -e "$W/.git" ]; then
     git -C "$REPO" fetch -q origin && W=$(mktemp -d /private/tmp/ma211-wt.XXXXXX) && \
       git -C "$REPO" worktree add -q --detach "$W" origin/main || { echo STOP_NO_W; exit 1; }
@@ -1032,8 +1075,8 @@ cd /private/tmp   # never the shared checkout
     [ -z "$(git -C "$W" status --porcelain)" ] || { echo STOP_W_NOT_CLEAN; exit 1; }
   # 3.1 two lines: the app image tag (the line PR #754 changes) AND upgrade.remediation.retries 3 -> 0 (D3: a failed first
   #     boot must never be rolled back by helm onto migrated data; restored in 3.4)
-  sed -i '' -e 's/^\(              tag: \)2\.10\.16$/\12.11.0/' -e '/^      strategy: rollback$/{n;s/^\(      retries: \)3$/\10/;}' "$W/$F"
-  [ "$(git -C "$W" diff --numstat -- "$F")" = "$(printf '2\t2\t%s' "$F")" ] && [ "$(grep -c 'tag: 2.11.0$' "$W/$F")" = 1 ] && \
+  sed -i '' -e 's/^\(              tag: \)2\.10\.16$/\12.11.1/' -e '/^      strategy: rollback$/{n;s/^\(      retries: \)3$/\10/;}' "$W/$F"
+  [ "$(git -C "$W" diff --numstat -- "$F")" = "$(printf '2\t2\t%s' "$F")" ] && [ "$(grep -c 'tag: 2.11.1$' "$W/$F")" = 1 ] && \
     [ "$(grep -A1 '^      strategy: rollback$' "$W/$F" | tail -1)" = '      retries: 0' ] || \
     { echo STOP_EDIT_NOT_AS_TESTED; git -C "$W" checkout -q -- "$F"; exit 1; }
   # 3.2 commit in the private index (nothing foreign can ride along), gate, push with a bounded rejected-push route
@@ -1056,7 +1099,7 @@ not rolled back onto migrated data (restored in a follow-up commit)." -- "$F" ||
 ```
 - The sed was dry-tested on a scratch copy with BSD sed; diff:
   - `24c24 <       retries: 3   >       retries: 0` (the line after `strategy: rollback`; install.remediation untouched);
-  - `35c35 <               tag: 2.10.16   >               tag: 2.11.0`.
+  - `35c35 <               tag: 2.10.16   >               tag: 2.11.1`.
 - PASS = `PUSHED=1 BUMP_SHA=<sha> PUSHED_AT=<ts>`. Record all three (after a rebase, BUMP_SHA is the rebased commit).
 - Every refusal prints one token and nothing reached main: STOP_NO_W, STOP_W_NOT_CLEAN, STOP_EDIT_NOT_AS_TESTED,
   STOP_COMMIT_FAILED (e.g. a hook refusal), STOP_COMMIT_NOT_OURS, PUSHED=NO (3 rejections), REBASE_CONFLICT. Take
@@ -1077,11 +1120,11 @@ not rolled back onto migrated data (restored in a follow-up commit)." -- "$F" ||
 - The source reconcile pulls the new commit now instead of waiting for the webhook. 3.3a's HR_TAG read is the gate
   either way.
 
-**ABORT after push** (3.3a never reaches 2.11.0, 3.3b ends with `NEXT=ABORT_AFTER_PUSH`, or ABORT-a printed
-STOP_BUMP_ON_MAIN). This branch is only for the case where 2.11.0 NEVER ran, and it does not assume that: its first block
+**ABORT after push** (3.3a never reaches 2.11.1, 3.3b ends with `NEXT=ABORT_AFTER_PUSH`, or ABORT-a printed
+STOP_BUMP_ON_MAIN). This branch is only for the case where 2.11.1 NEVER ran, and it does not assume that: its first block
 (NR) reads and prints it. Only on NEVER_RAN_PASS: do NOT resume on the pushed spec; revert in the worktree, wait until the
 HR carries the reverted spec, then run the 3.0 ABORT branch (whose ABORT-a re-runs the same gate before any resume or
-scale). This is not section 5, unless NR says 2.11.0 ran.
+scale). This is not section 5, unless NR says 2.11.1 ran.
 
 **NR** NEVER_RAN gate (read-only; first step of this branch, inline in ABORT-a, so it runs again after ABORT-push-b).
 ```bash
@@ -1092,26 +1135,26 @@ PODS=$(kubectl get pod -n "${NS:?}" -l $L -o jsonpath='{range .items[*]}{.metada
 SUS=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='suspend={.spec.suspend}'); SRC=$?
 printf 'RS:\n%s\nPODS:\n%s\nHR %s\n' "${RS:-<none>}" "${PODS:-<none>}" "${SUS:-<read failed>}"
 if [ "$RRC" != 0 ] || [ "$PRC" != 0 ] || [ "$SRC" != 0 ] || [ -z "$RS" ] || [ -z "$SUS" ]; then G=STOP_RS_READ_FAILED
-elif printf '%s\n%s\n' "$RS" "$PODS" | grep -Eq ':2\.11\.0($|@)'; then G=STOP_2_11_0_RAN
+elif printf '%s\n%s\n' "$RS" "$PODS" | grep -Eq ':2\.11\.[0-9]+($|@)'; then G=STOP_2_11_RAN
 elif [ "$SUS" != suspend=true ]; then G=STOP_HR_NOT_SUSPENDED
 else G=NEVER_RAN_PASS
 fi
 echo "$G"
 ```
-- **NEVER_RAN_PASS** = the RS list is non-empty, no RS and no pod carries `:2.11.0` (also as `:2.11.0@sha256:...`),
+- **NEVER_RAN_PASS** = the RS list is non-empty, no RS and no pod carries a `:2.11.<n>` tag (also as `:2.11.1@sha256:...`),
   and `suspend=true`. Go on with ABORT-push-a.
-- **STOP_2_11_0_RAN** = a 2.11.0 ReplicaSet or pod exists: 2.11.0 may have started and migrated. Go to **section 5
+- **STOP_2_11_RAN** = a 2.11.1 ReplicaSet or pod exists: 2.11.1 may have started and migrated. Go to **section 5
   Rung 1**, never to an ABORT block (a pin revert alone would run 2.10.16 on migrated data, 1.3(d)).
 - **STOP_RS_READ_FAILED** = the read was empty or failed. Re-run NR; never resume or scale on it.
 - **STOP_HR_NOT_SUSPENDED** = run block 3.3s (suspend + settle), then NR again.
 - The Deployment keeps `revisionHistoryLimit: 3` old ReplicaSets (live 2026-12-17: 2.10.16 at 1 replica, 2.10.15 x2 and
-  2.10.14 at 0), so a 2.11.0 RS created by helm survives a later rollback of the template and stays visible here, even
+  2.10.14 at 0), so a 2.11.1 RS created by helm survives a later rollback of the template and stays visible here, even
   if its pod never started (the gate then routes to Rung 1, which is safe on unmigrated data: it restores a byte copy
-  of the same files). On a LATER re-attempt of this plan after a Rung 1, that old RS makes NR read STOP_2_11_0_RAN
+  of the same files). On a LATER re-attempt of this plan after a Rung 1, that old RS makes NR read STOP_2_11_RAN
   forever: re-plan the gate first (compare pod-template-hash and creation time against DOWN_AT).
 - Shown with stub `kubectl` (round 4, 2026-12-17; live shapes): today's four RS + suspend=true -> NEVER_RAN_PASS; plus a
-  `music-assistant-server-<hash> ghcr.io/music-assistant/server:2.11.0` RS at 0 replicas -> STOP_2_11_0_RAN; a 2.11.0
-  pod only -> STOP_2_11_0_RAN; an empty RS list -> STOP_RS_READ_FAILED; an RS read rc 1 -> STOP_RS_READ_FAILED;
+  `music-assistant-server-<hash> ghcr.io/music-assistant/server:2.11.1` RS at 0 replicas -> STOP_2_11_RAN; a 2.11.1
+  pod only -> STOP_2_11_RAN; an empty RS list -> STOP_RS_READ_FAILED; an RS read rc 1 -> STOP_RS_READ_FAILED;
   `suspend=` -> STOP_HR_NOT_SUSPENDED. Live read-only run against today's cluster: the four RS, one 2.10.16 pod,
   `HR suspend=` -> STOP_HR_NOT_SUSPENDED (correct: nothing is suspended today).
 
@@ -1120,8 +1163,8 @@ echo "$G"
 cd /private/tmp   # never the shared checkout
 ( REPO=/Volumes/MacOffload/code/cberg-home-nextgen
   F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
-  BSUBJ='feat(music-assistant): server 2.10.16 -> 2.11.0 (plan music-assistant-server-2.11.0)'
-  SUBJ='revert(music-assistant): server 2.11.0 -> 2.10.16 before any migration (plan music-assistant-server-2.11.0 ABORT)'
+  BSUBJ='feat(music-assistant): server 2.10.16 -> 2.11.1 (plan music-assistant-server-2.11.0)'
+  SUBJ='revert(music-assistant): server 2.11.1 -> 2.10.16 before any migration (plan music-assistant-server-2.11.0 ABORT)'
   if [ -z "$W" ] || [ ! -e "$W/.git" ]; then
     git -C "$REPO" fetch -q origin && W=$(mktemp -d /private/tmp/ma211-wt.XXXXXX) && \
       git -C "$REPO" worktree add -q --detach "$W" origin/main || { echo STOP_NO_W; exit 1; }
@@ -1130,7 +1173,7 @@ cd /private/tmp   # never the shared checkout
   : "${W:?STOP_NO_W}"; echo "W=$W"
   git -C "$W" fetch -q origin && git -C "$W" checkout -q --detach origin/main && \
     [ -z "$(git -C "$W" status --porcelain)" ] || { echo STOP_W_NOT_CLEAN; exit 1; }
-  B=$(git -C "$W" log -1 --format=%H --grep '^feat(music-assistant): server 2\.10\.16 -> 2\.11\.0' origin/main -- "$F")
+  B=$(git -C "$W" log -1 --format=%H --grep '^feat(music-assistant): server 2\.10\.16 -> 2\.11\.1' origin/main -- "$F")
   [ -n "$B" ] && [ "$(git -C "$W" log -1 --format=%s "$B")" = "$BSUBJ" ] && \
     [ "$(git -C "$W" show --name-only --format= "$B")" = "$F" ] || { echo STOP_BUMP_NOT_FOUND; exit 1; }
   echo "BUMP_SHA=$B (window log: ${BUMP_SHA:-not set})"
@@ -1170,7 +1213,7 @@ T=""; for i in $(seq 1 40); do T=$(kubectl get hr music-assistant-server -n "${N
 X=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.upgrade.remediation.retries}'); echo "HR_TAG=$T HR_RETRIES=${X:-unset}"
 ```
 - PASS = `HR_TAG=2.10.16 HR_RETRIES=3`. Then the 3.0 ABORT branch: ABORT-a runs the NR gate AGAIN before its resume +
-  scale 1 (a 2.11.0 RS that appeared meanwhile routes to Rung 1 there), then ABORT-b, then the worktree removal.
+  scale 1 (a 2.11.1 RS that appeared meanwhile routes to Rung 1 there), then ABORT-b, then the worktree removal.
 - Worst case 40 x (10 s + one kubectl read) + the 90 s fallback reconcile = about 530 s, under the 600 s tool cap.
 - Anything else = re-run this block once. If it is still wrong, keep replicas 0 and the HR suspended, and call the
   operator.
@@ -1180,7 +1223,7 @@ X=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.upgra
 **3.3a** Gate: the Kustomization must have applied the NEW HR spec while the HR is still suspended.
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen; NS=home-automation
-T=""; for i in $(seq 1 40); do T=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.values.controllers.music-assistant-server.containers.app.image.tag}'); [ "$T" = 2.11.0 ] && break; [ "$i" = 15 ] && flux reconcile kustomization music-assistant-server -n "${NS:?}" --with-source --timeout=90s; sleep 10; done
+T=""; for i in $(seq 1 40); do T=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.values.controllers.music-assistant-server.containers.app.image.tag}'); [ "$T" = 2.11.1 ] && break; [ "$i" = 15 ] && flux reconcile kustomization music-assistant-server -n "${NS:?}" --with-source --timeout=90s; sleep 10; done
 X=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.upgrade.remediation.retries}'); echo "HR_TAG=$T HR_RETRIES=${X:-unset}"
 ```
 - How the spec gets there:
@@ -1190,33 +1233,33 @@ X=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.upgra
   - The Kustomization may show not-Ready meanwhile (wait: true, 5m health timeout, and the HR it health-checks is
     suspended). That is not a failure signal. It is also why the fallback reconcile carries --timeout=90s and its exit
     code is ignored: without it the call can block ~5 min waiting for Ready. The HR_TAG read is the gate.
-- PASS = `HR_TAG=2.11.0` with `HR_RETRIES=0` or `HR_RETRIES=unset`. `retries` is `omitempty`, so an omitted field
+- PASS = `HR_TAG=2.11.1` with `HR_RETRIES=0` or `HR_RETRIES=unset`. `retries` is `omitempty`, so an omitted field
   means the same as 0 (no remediation).
 - HR_TAG still 2.10.16 after the loop (40 x 10 s, ~7 min; worst case ~530 s with the 90 s fallback, under the 600 s
   tool cap) = STOP, ABORT after push (its NR gate confirms nothing ran).
-- HR_TAG=2.11.0 with any other retries value = STOP: the commit is not the tested one. Do not resume.
+- HR_TAG=2.11.1 with any other retries value = STOP: the commit is not the tested one. Do not resume.
 
 **3.3b** Resume (blocks until helm's upgrade has finished or failed, at most 4 min), then check the rendered image BEFORE
 any scale. T and X are re-read here, so this block does not depend on 3.3a's shell. **Any outcome other than DEPLOY_OK
 re-suspends the HR at once and waits until no reconcile is in flight**, because a resume that timed out does NOT cancel
-helm's running upgrade: without that, STOP_TEMPLATE_NOT_2_11_0 could be printed while helm-controller is still about to
-apply 2.11.0 (verifier round 4, B1).
+helm's running upgrade: without that, STOP_TEMPLATE_NOT_2_11_1 could be printed while helm-controller is still about to
+apply 2.11.1 (verifier round 4, B1).
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen; NS=home-automation
 T=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.values.controllers.music-assistant-server.containers.app.image.tag}')
 X=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.upgrade.remediation.retries}')
 echo "HR_TAG=${T:-<read failed>} HR_RETRIES=${X:-unset}"
-if [ "$T" = 2.11.0 ] && [ "${X:-0}" = 0 ]; then
+if [ "$T" = 2.11.1 ] && [ "${X:-0}" = 0 ]; then
   flux resume helmrelease music-assistant-server -n "${NS:?}" --timeout=4m; echo "resume rc=$?"
   D=$(kubectl get deploy music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].image}')
   R=$(kubectl get deploy music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.replicas}')
   echo "DEPLOY_APP=${D:-<empty>} REPLICAS=${R:-<empty>}"
-  if [ -n "$D" ] && [ -n "$R" ] && [ "$D" = ghcr.io/music-assistant/server:2.11.0 ]; then
+  if [ -n "$D" ] && [ -n "$R" ] && [ "$D" = ghcr.io/music-assistant/server:2.11.1 ]; then
     { [ "$R" != 0 ] || kubectl scale deployment/music-assistant-server -n "${NS:?}" --replicas=1; } && V=DEPLOY_OK || V=STOP_SCALE_FAILED
   elif [ -z "$D" ] || [ -z "$R" ]; then
     V=STOP_DEPLOY_READ_EMPTY         # never scale on an empty read
   else
-    V=STOP_TEMPLATE_NOT_2_11_0       # never scale up while the template is not 2.11.0
+    V=STOP_TEMPLATE_NOT_2_11_1       # never scale up while the template is not 2.11.1
   fi
   echo "$V"
   if [ "$V" != DEPLOY_OK ]; then
@@ -1239,7 +1282,7 @@ if [ "$T" = 2.11.0 ] && [ "${X:-0}" = 0 ]; then
     kubectl get rs -n "${NS:?}" -l app.kubernetes.io/name=music-assistant-server -o jsonpath='{range .items[*]}RS {.metadata.name} {.spec.replicas} {.spec.template.spec.containers[?(@.name=="app")].image}{"\n"}{end}'
     if [ "$SURC" != 0 ]; then echo NEXT=STOP_SUSPEND_FAILED
     elif [ -z "$S" ] || [ -z "$D2" ] || [ -z "$R2" ]; then echo NEXT=RUN_3_3S
-    elif [ "$D2" = ghcr.io/music-assistant/server:2.11.0 ]; then echo NEXT=RERUN_3_3B
+    elif [ "$D2" = ghcr.io/music-assistant/server:2.11.1 ]; then echo NEXT=RERUN_3_3B
     else echo NEXT=ABORT_AFTER_PUSH
     fi
   fi
@@ -1247,7 +1290,7 @@ else
   echo STOP_3_3B_PRECONDITION          # 3.3a has not passed: never resume on another spec
 fi
 ```
-- PASS = `DEPLOY_APP=ghcr.io/music-assistant/server:2.11.0` and DEPLOY_OK. Helm's 3-way merge normally restores
+- PASS = `DEPLOY_APP=ghcr.io/music-assistant/server:2.11.1` and DEPLOY_OK. Helm's 3-way merge normally restores
   replicas 1 itself; the guarded scale covers the case where it does not, and a failed scale prints STOP_SCALE_FAILED,
   never DEPLOY_OK.
 - **"Settled" means no reconcile is in flight any more**, read from two independent records:
@@ -1264,9 +1307,9 @@ fi
     so an upgrade that failed with `Reconciling=True` (atomic_release.go 236-300 mark it on the error/retry paths) keeps
     it True while suspended, and a poll on it alone could never end.
 - Routing after a non-DEPLOY_OK verdict (the last line, `NEXT=`):
-  - `NEXT=ABORT_AFTER_PUSH` = settled and the template is still not 2.11.0: run "ABORT after push" (its NR gate
+  - `NEXT=ABORT_AFTER_PUSH` = settled and the template is still not 2.11.1: run "ABORT after push" (its NR gate
     first).
-  - `NEXT=RERUN_3_3B` = settled and the template IS 2.11.0 (helm applied it late, or STOP_SCALE_FAILED): the change
+  - `NEXT=RERUN_3_3B` = settled and the template IS 2.11.1 (helm applied it late, or STOP_SCALE_FAILED): the change
     landed as intended. Re-run 3.3b: its resume is idempotent, and it then reads DEPLOY_OK.
   - `NEXT=RUN_3_3S` = not settled within 24 polls (e.g. helm still waits its 5 min on a slow pull), or an empty read:
     run block 3.3s, which polls 36 more times. Never take an ABORT block on an unsettled HR.
@@ -1276,15 +1319,15 @@ fi
 - Shown with stub `kubectl`/`flux`/`sleep` (round 4, 2026-12-17), this exact block under zsh and bash; `scale` is called
   only where it says so:
   - tag 2.10.16 -> STOP_3_3B_PRECONDITION (no resume, no suspend);
-  - 2.11.0 template, replicas 0 -> scale + DEPLOY_OK (no suspend); replicas 1 -> DEPLOY_OK, no scale;
+  - 2.11.1 template, replicas 0 -> scale + DEPLOY_OK (no suspend); replicas 1 -> DEPLOY_OK, no scale;
   - replicas 0 and the scale fails -> STOP_SCALE_FAILED, suspend, settled, NEXT=RERUN_3_3B;
-  - template 2.10.16 -> STOP_TEMPLATE_NOT_2_11_0, suspend, settled on poll 3, NEXT=ABORT_AFTER_PUSH;
-  - template 2.10.16 at first and 2.11.0 after the settle (helm late) -> NEXT=RERUN_3_3B;
+  - template 2.10.16 -> STOP_TEMPLATE_NOT_2_11_1, suspend, settled on poll 3, NEXT=ABORT_AFTER_PUSH;
+  - template 2.10.16 at first and 2.11.1 after the settle (helm late) -> NEXT=RERUN_3_3B;
   - empty template read with resume rc 1 -> STOP_DEPLOY_READ_EMPTY, suspend, settled, re-read 2.10.16 ->
     NEXT=ABORT_AFTER_PUSH;
   - observedGeneration never catching up, or the newest helm record `pending-upgrade` -> SETTLE=timeout, NEXT=RUN_3_3S;
   - suspend rc 1 -> NEXT=STOP_SUSPEND_FAILED, no settle polls.
-  - 3.3s, same harness: settled + 2.10.16 -> NEXT=ABORT_AFTER_PUSH; settled + 2.11.0 -> NEXT=RERUN_3_3B; never
+  - 3.3s, same harness: settled + 2.10.16 -> NEXT=ABORT_AFTER_PUSH; settled + 2.11.1 -> NEXT=RERUN_3_3B; never
     settling -> NEXT=CALL_OPERATOR; suspend rc 1 -> NEXT=STOP_SUSPEND_FAILED.
 
 **3.3s** Suspend + settle, standalone (from 3.3b `NEXT=RUN_3_3S`, or a STOP_HR_NOT_SUSPENDED of the NR gate). Same code
@@ -1309,7 +1352,7 @@ echo "AFTER_SETTLE DEPLOY_APP=${D2:-<empty>} REPLICAS=${R2:-<empty>}"
 kubectl get rs -n "${NS:?}" -l app.kubernetes.io/name=music-assistant-server -o jsonpath='{range .items[*]}RS {.metadata.name} {.spec.replicas} {.spec.template.spec.containers[?(@.name=="app")].image}{"\n"}{end}'
 if [ "$SURC" != 0 ]; then echo NEXT=STOP_SUSPEND_FAILED
 elif [ -z "$S" ] || [ -z "$D2" ] || [ -z "$R2" ]; then echo NEXT=CALL_OPERATOR
-elif [ "$D2" = ghcr.io/music-assistant/server:2.11.0 ]; then echo NEXT=RERUN_3_3B
+elif [ "$D2" = ghcr.io/music-assistant/server:2.11.1 ]; then echo NEXT=RERUN_3_3B
 else echo NEXT=ABORT_AFTER_PUSH
 fi
 ```
@@ -1331,7 +1374,7 @@ kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{range .status.c
 kubectl get pod -n "${NS:?}" -l app.kubernetes.io/name=music-assistant-server -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase} {.spec.containers[?(@.name=="app")].image}{"\n"}{end}'
 echo "ROLLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ```
-- PASS = "True|UpgradeSucceeded hist0=deployed", and exactly one pod, Running, ghcr.io/music-assistant/server:2.11.0.
+- PASS = "True|UpgradeSucceeded hist0=deployed", and exactly one pod, Running, ghcr.io/music-assistant/server:2.11.1.
   Record ROLLED_AT.
 - HR Ready means helm applied the manifests and the containers STARTED. The app container has no readiness/liveness/
   startup probe (live Deployment spec), so it does not mean the migrations finished or the data is intact. Section 4 is
@@ -1340,12 +1383,12 @@ echo "ROLLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   RetriesExhausted && !MustRemediateLastFailure -> ErrExceededMaxRetries, Stalled RetriesExceeded).
 - On "False|...Failed":
   - the app container crash-loops -> section 5;
-  - the pod is Running on 2.11.0 with 0 restarts (e.g. a slow pull hit helm's 5 min wait) -> run section 4. 3.4 then
+  - the pod is Running on 2.11.1 with 0 restarts (e.g. a slow pull hit helm's 5 min wait) -> run section 4. 3.4 then
     repairs the release record.
 - First boot runs the three migrations and the community-catalog install of fastmcp_server (in the background). Allow
   3 min after ROLLED_AT before section 4.
 
-Renovate closes PR #754 by itself once main carries 2.11.0. Do not merge the PR as well.
+Renovate closes PR #754 by itself once main carries 2.11.1. Do not merge the PR as well.
 
 ### 3.4 Restore the helm remediation - ONLY after section 4 PASSES
 
@@ -1376,8 +1419,8 @@ cd /private/tmp   # never the shared checkout
   git -C "$W" fetch -q origin && git -C "$W" checkout -q --detach origin/main && \
     [ -z "$(git -C "$W" status --porcelain)" ] || { echo STOP_W_NOT_CLEAN; exit 1; }
   # the subject says which path this is, read from the pinned tag on main (forward path or section 5 Rung 1)
-  case "$(grep -c 'tag: 2.11.0$' "$W/$F"),$(grep -c 'tag: 2.10.16$' "$W/$F")" in
-    1,0) CTX='after verified 2.11.0' ;;
+  case "$(grep -c 'tag: 2.11.1$' "$W/$F"),$(grep -c 'tag: 2.10.16$' "$W/$F")" in
+    1,0) CTX='after verified 2.11.1' ;;
     0,1) CTX='after rollback to 2.10.16' ;;
     *) echo STOP_TAG_UNKNOWN; exit 1 ;;
   esac
@@ -1402,13 +1445,13 @@ cd /private/tmp   # never the shared checkout
 ) && { flux reconcile source git flux-system -n flux-system --timeout=60s; echo "source reconcile rc=$? (informational)"; }
 ```
 - Dry-tested on a scratch copy: exactly `24c24 <       retries: 0  >       retries: 3`. Rehearsed with the 3.2 rehearsal
-  (this exact block): pushed `retries: 3` under `strategy: rollback` with the tag still 2.11.0; a second run, with
+  (this exact block): pushed `retries: 3` under `strategy: rollback` with the tag still 2.11.1; a second run, with
   nothing to change, gave STOP_EDIT_NOT_AS_TESTED and nothing pushed.
 - After a Rung 1 rollback the same sed reads `retries: 0` in the reverted file as well, and the subject reads "... after
-  rollback to 2.10.16 ...", derived from the tag on main, so the history never claims a verified 2.11.0 that was rolled
+  rollback to 2.10.16 ...", derived from the tag on main, so the history never claims a verified 2.11.1 that was rolled
   back. A tag that is neither (or both) = STOP_TAG_UNKNOWN, nothing edited.
-- Round 4 rehearsal (scratch origin, this exact block): main at 2.11.0 + retries 0 -> pushed with subject "after
-  verified 2.11.0"; main at 2.10.16 + retries 0 -> pushed with "after rollback to 2.10.16"; a file with no tag line ->
+- Round 4 rehearsal (scratch origin, this exact block): main at 2.11.1 + retries 0 -> pushed with subject "after
+  verified 2.11.1"; main at 2.10.16 + retries 0 -> pushed with "after rollback to 2.10.16"; a file with no tag line ->
   STOP_TAG_UNKNOWN, nothing pushed.
 - Any STOP_* / PUSHED=NO / REBASE_CONFLICT does no harm: MA is verified and running, and retries 0 only means no
   auto-remediation. Resolve with the operator, then retry 3.4b. Never leave the plan done with retries 0 unreported.
@@ -1423,7 +1466,7 @@ for i in $(seq 1 40); do X=$(kubectl get hr music-assistant-server -n "${NS:?}" 
 sleep 60; echo "GEN_NOW=$(kubectl get deploy music-assistant-server -n "${NS:?}" -o jsonpath='{.metadata.generation}') (was $GEN) POD_NOW=$(kubectl get pod -n "${NS:?}" -l app.kubernetes.io/name=music-assistant-server -o name) (was $POD)"
 ```
 - PASS = HR_RETRIES=3, GEN_NOW = GEN, POD_NOW = POD.
-- A changed generation or pod = record it and re-run 4.1 + 4.2. The template would still be 2.11.0, so there is nothing
+- A changed generation or pod = record it and re-run 4.1 + 4.2. The template would still be 2.11.1, so there is nothing
   to roll back. Report it as a contradiction of the source reading.
 
 **3.4d** Remove the worktree (last step of the plan; W from the window log):
@@ -1447,7 +1490,7 @@ pre-change state, so they stay **for 7 days of green operation**.
 
 ## 4) Verification
 
-Run all of it, and only after 3.3 printed HR_TAG=2.11.0, DEPLOY_APP=...:2.11.0 and one Running 2.11.0 pod. Any FAIL that
+Run all of it, and only after 3.3 printed HR_TAG=2.11.1, DEPLOY_APP=...:2.11.1 and one Running 2.11.1 pod. Any FAIL that
 persists after one 3-minute settle means section 5.
 
 **Exception:** a reading of 2.10.16 / schema 65 while the Deployment template still shows 2.10.16 means the change never
@@ -1458,29 +1501,29 @@ of the block that reads them:
 - the 3.0d last line (`BASE_TRACKS ... BASE_PLAYLOG_USERS`);
 - `IDKEY`, `BASE_INTENTS`, `DOWN_AT`, `ROLLED_AT`.
 
-**4.1** Pod shape: 3/3, the three containers, 0 restarts after 5 min, new generation running 2.11.0.
+**4.1** Pod shape: 3/3, the three containers, 0 restarts after 5 min, new generation running 2.11.1.
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen; NS=home-automation
 P=$(kubectl get pod -n "${NS:?}" -l app.kubernetes.io/name=music-assistant-server --field-selector=status.phase=Running -o name | head -1); echo "P=$P"
 kubectl get "${P:?no running MA pod}" -n "${NS:?}" -o jsonpath='{range .status.containerStatuses[*]}{.name} {.ready} {.restartCount} {.image}{"\n"}{end}'
 curl -s -m 5 http://192.168.55.29:8095/info | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['server_version'],d['schema_version'],str(d['status']).lower())"
 ```
-- PASS = alexa-skill/app/po-token all true, restarts 0, app image ghcr.io/music-assistant/server:2.11.0. This
+- PASS = alexa-skill/app/po-token all true, restarts 0, app image ghcr.io/music-assistant/server:2.11.1. This
   restartCount is the authoritative restart gate.
-- PASS = "2.11.0 133 running". 2.11.0 sets CoreState.RUNNING at mass.py:485; its string value in models 1.1.264 was not
+- PASS = "2.11.1 133 running". 2.11.1 sets CoreState.RUNNING at mass.py:485; its string value in models 1.1.264 was not
   read, hence `.lower()`.
 - FAIL shape: connection refused, or status not running. 2.10.16 here AFTER 3.3 passed = FAIL.
 
 **4.2 CONTENTS ASSERTION (core).** This checks that the migrated data is still there, including favourites, play progress
 and Sendspin pairings, and that the wrappers HA depends on converted. The measure is the script below. It runs on the Mac
-against a copy of `/data` streamed out (`-wal` BEFORE the main file), because MA 2.11.0 holds the same exclusive lock, so no
+against a copy of `/data` streamed out (`-wal` BEFORE the main file), because MA 2.11.1 holds the same exclusive lock, so no
 in-pod reader can open the DBs. It is compared against the 3.0d baselines and the 3.0f IDKEY.
 
 It FAILS on:
 - an emptied library: the "migration failed -> fresh library.db" path in 1.3(d) leaves tracks near 0;
 - schema not 76/6, or settings not split;
 - fewer users than BASE_USERS, or any non-guest user from the 3.0d baseline missing (matched by the BASE_NONGUEST hashes
-  of user_id). Extra users with role `guest` are informational: 2.10.16 and 2.11.0 both create guest users on demand
+  of user_id). Extra users with role `guest` are informational: 2.10.16 and 2.11.1 both create guest users on demand
   (`get_or_create_guest_user` for dashboard_viewer, music_quiz_guest, party), e.g. when a dashboard is re-cast. The auth
   5 -> 6 step only deletes `user_auth_providers` rows of those built-in guests (`webserver/auth.py`, `from_version < 6`), so
   user_ids are untouched;
@@ -1550,7 +1593,7 @@ tear. That says nothing about the live data, and must not roll back a healthy up
   section 5.** Rolling back a possibly healthy upgrade (~25-35 min, the household's 2.11 changes lost) on an instrument
   failure is the worse default. The operator chooses:
   - (a) wait and re-run 4.2 (first-boot checkpointing is over after some minutes);
-  - (b) a cold read: 3.3s (suspend), scale to 0, a one-off `server:2.11.0` pod with `sleep` on the PVC (the 3.0c shape),
+  - (b) a cold read: 3.3s (suspend), scale to 0, a one-off `server:2.11.1` pod with `sleep` on the PVC (the 3.0c shape),
     the same python run in-pod against /data with the baselines, delete the pod, scale to 1, resume. Not rehearsed,
     and it is a second short outage;
   - (c) section 5, when other evidence (4.1 restarts, 4.5, the listening tests) already says the upgrade is broken.
@@ -2083,14 +2126,14 @@ fi
 - After PASS: `kubectl delete pod ma-restore-pre-2-11-0 -n home-automation --wait=true`.
 
 **R1-c** Revert the tag but KEEP retries 0 until the confirm passes. A failed 2.10.16 upgrade under retries 3 would be
-"remediated" by rolling back to the last deployed revision, which may be 2.11.0. Subshell; same W guard and ownership gate
+"remediated" by rolling back to the last deployed revision, which may be 2.11.1. Subshell; same W guard and ownership gate
 as 3.2.
 ```bash
 cd /private/tmp   # never the shared checkout
 ( REPO=/Volumes/MacOffload/code/cberg-home-nextgen
   F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
-  BSUBJ='feat(music-assistant): server 2.10.16 -> 2.11.0 (plan music-assistant-server-2.11.0)'
-  SUBJ='revert(music-assistant): server 2.11.0 -> 2.10.16, keep upgrade retries 0 (plan music-assistant-server-2.11.0 Rung 1)'
+  BSUBJ='feat(music-assistant): server 2.10.16 -> 2.11.1 (plan music-assistant-server-2.11.0)'
+  SUBJ='revert(music-assistant): server 2.11.1 -> 2.10.16, keep upgrade retries 0 (plan music-assistant-server-2.11.0 Rung 1)'
   if [ -z "$W" ] || [ ! -e "$W/.git" ]; then
     git -C "$REPO" fetch -q origin && W=$(mktemp -d /private/tmp/ma211-wt.XXXXXX) && \
       git -C "$REPO" worktree add -q --detach "$W" origin/main || { echo STOP_NO_W; exit 1; }
@@ -2099,7 +2142,7 @@ cd /private/tmp   # never the shared checkout
   : "${W:?STOP_NO_W}"; echo "W=$W"
   git -C "$W" fetch -q origin && git -C "$W" checkout -q --detach origin/main && \
     [ -z "$(git -C "$W" status --porcelain)" ] || { echo STOP_W_NOT_CLEAN; exit 1; }
-  B=$(git -C "$W" log -1 --format=%H --grep '^feat(music-assistant): server 2\.10\.16 -> 2\.11\.0' origin/main -- "$F")
+  B=$(git -C "$W" log -1 --format=%H --grep '^feat(music-assistant): server 2\.10\.16 -> 2\.11\.1' origin/main -- "$F")
   [ -n "$B" ] && [ "$(git -C "$W" log -1 --format=%s "$B")" = "$BSUBJ" ] && \
     [ "$(git -C "$W" show --name-only --format= "$B")" = "$F" ] || { echo STOP_BUMP_NOT_FOUND; exit 1; }
   echo "BUMP_SHA=$B (window log: ${BUMP_SHA:-not set})"
@@ -2137,7 +2180,7 @@ T=""; for i in $(seq 1 40); do T=$(kubectl get hr music-assistant-server -n "${N
 ```
 - PASS = HR_TAG=2.10.16. The fallback reconcile carries --timeout=90s and its exit code is ignored (see 3.3a). Worst
   case ~530 s, under the 600 s tool cap.
-- HR_TAG=2.11.0 = STOP: replicas stay 0; re-run this block. Never continue on 2.11.0.
+- HR_TAG=2.11.1 = STOP: replicas stay 0; re-run this block. Never continue on 2.11.1.
 
 **R1-e** Resume (blocks until helm has upgraded with the reverted values), then verify the rendered image before scaling.
 T is re-read here.
@@ -2156,7 +2199,7 @@ T=$(kubectl get hr music-assistant-server -n "${NS:?}" -o jsonpath='{.spec.value
   pod starting. Read the state before deciding:
   `kubectl get deploy music-assistant-server -n home-automation -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].image} replicas={.spec.replicas}{"\n"}'`.
   - 2.10.16 with replicas 1 = go on to R1-f.
-  - 2.11.0 with replicas 1 = scale to 0 at once, then call the operator.
+  - 2.11.1 with replicas 1 = scale to 0 at once, then call the operator.
   - Anything else = investigate the HR with the operator.
 
 **R1-f** Rollout.
