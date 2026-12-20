@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/ocirepository-source-v1.json
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: intel-device-plugins-npu
+# Replaces the HTTP HelmRepository for this chart (chart index = one mutable third-party URL inside
+# cluster-meta's wait gate; spec.verify exists only on OCIRepository). Plan:
+# runbooks/maintenance/plans/flux-oci-chart-sources.md. THE DIGEST IS THE TRUST ANCHOR: change tag AND
+# digest together, re-derived from the registry, never one alone.
+spec:
+  interval: 1h
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  ref:
+    tag: "0.37.1"
+    digest: sha256:dbf5a01674bcd9f914bb5db2e9d5a6aa15329869c476e1acf935f964eb0200a8
+  url: oci://ghcr.io/intel/helm-charts/intel-device-plugins-npu

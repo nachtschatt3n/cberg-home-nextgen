@@ -10,7 +10,6 @@ resources:
   - ./gabe565.yaml
   - ./grafana.yaml
   - ./headlamp.yaml
-  - ./intel.yaml
   - ./influxdata.yaml
   - ./jellyfin.yaml
   - ./jetstack.yaml
