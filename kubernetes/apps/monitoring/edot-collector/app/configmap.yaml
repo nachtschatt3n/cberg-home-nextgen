@@ -33,6 +33,11 @@ data:
           on_start: true
           on_rebound: true
           directory: /var/lib/otelcol/sending-queue
+          # cleanup_on_start (F-910546c1, 2026-12-20): an OOMKill mid-compaction leaves the
+          # temp compaction db in this directory; ~6 GB of them filled the 10Gi queue PVC, every
+          # later compaction failed on a full disk, and the queue rejected ~8% of log records.
+          # Removing leftover temp files at start lets on_start compaction succeed again.
+          cleanup_on_start: true
           rebound_needed_threshold_mib: 100
           rebound_trigger_threshold_mib: 10
 

@@ -75,7 +75,10 @@ spec:
             cpu: 50m
             memory: 256Mi
           limits:
-            memory: 512Mi
+            # 512Mi -> 768Mi (2026-12-20, F-b80a881c): daemon pod working set grew
+            # ~18 MiB/day (363 -> 491 MiB in 7d) and was ~1 day from the limit.
+            # memory_limiter percentages below scale with it (hard ~614Mi, soft ~460Mi).
+            memory: 768Mi
         presets:
           logsCollection:
             enabled: true

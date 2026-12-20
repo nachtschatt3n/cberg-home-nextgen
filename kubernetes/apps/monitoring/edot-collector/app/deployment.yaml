@@ -76,7 +76,9 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              memory: 512Mi
+              # 512Mi -> 1Gi (2026-12-20, F-42f6a590 / F-910546c1): OOMKilled during on_start
+              # compaction of the 10Gi queue, which is what left the orphaned temp files.
+              memory: 1Gi
           volumeMounts:
             - name: config
               mountPath: /config
