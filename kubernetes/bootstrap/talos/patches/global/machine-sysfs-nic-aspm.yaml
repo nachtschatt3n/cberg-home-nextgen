@@ -1,0 +1,15 @@
+# PCIe ASPM L1 off on the Intel I226-V uplink NIC (plan nuc14-nic-link-hardening, 2026-12).
+# k8s-nuc14-02 lost its uplink twice (12-18, 12-20) with the kernel alive. igc
+# already disables L1.2 on I226 at probe ("to avoid packet loss"); this turns
+# L1 + L1.1 off too (operator decision, a hypothesis test, not an upstream fix).
+# Writing l1_aspm=0 also clears the substates in the kernel; all four keys are
+# listed so Talos records each DEFAULT and a hot rollback restores all of them.
+# l1_2_aspm is driver-owned and left alone. SLASH-separated keys on purpose
+# (see machine-sysfs-power.yaml); PCI 0000:56:00.0 = I226-V on all 3 nodes.
+apiVersion: v1alpha1
+kind: SysfsConfig
+params:
+  bus/pci/devices/0000:56:00.0/link/l1_aspm: "0"
+  bus/pci/devices/0000:56:00.0/link/l1_1_aspm: "0"
+  bus/pci/devices/0000:56:00.0/link/l1_1_pcipm: "0"
+  bus/pci/devices/0000:56:00.0/link/l1_2_pcipm: "0"

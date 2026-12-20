@@ -103,6 +103,7 @@ patches:
   - "@./patches/global/no-filesystem-trim.yaml"
   - "@./patches/global/machine-sysctls.yaml"
   - "@./patches/global/machine-sysfs-power.yaml"
+  - "@./patches/global/machine-sysfs-nic-aspm.yaml"
   - "@./patches/global/machine-time.yaml"
   - "@./patches/global/machine-udev.yaml"
 
