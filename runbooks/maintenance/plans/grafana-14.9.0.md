@@ -95,8 +95,6 @@ premises:
     why: "The backup gate and the section 5 snapshot revert / restore both assume the Longhorn volume is attached and healthy."
     run: kubectl get volume grafana-config -n storage -o jsonpath='{.status.state} {.status.robustness}'
     expect_exact: "attached healthy"
-needs_replan: "premise-fail: container-set-baseline: got 'grafana-sc-dashboard grafana-sc-datasources grafana grafana-sc-dashboard grafana-sc-d; grafana-volume-healthy: got 'attaching unknown', want exactly 'attached healthy'"
-needs_replan_since: "2026-12-19"
 ---
 
 # grafana: chart 14.7.0 -> 14.9.0 (Grafana 13.3.2 -> 13.4.0, application minor)

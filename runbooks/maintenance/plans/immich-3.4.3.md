@@ -142,8 +142,6 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-17"
-needs_replan: "premise-fail: immich-alerts-quiet: command failed (rc=1): Error from server (ServiceUnavailable): no endpoints available for "
-needs_replan_since: "2026-12-19"
 ---
 
 # immich v3.4.2 (server) / v3.4.1-openvino (ML) -> v3.4.3 / v3.4.3-openvino

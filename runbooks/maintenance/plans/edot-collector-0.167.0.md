@@ -110,8 +110,6 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md           # why strategy Recreate is load-bearing
   - docs/troubleshooting/node-reboot-observability.md  # kmsg-sender stall after a collector roll
 generated: "2026-12-14"
-needs_replan: "premise-fail: elasticsearch-is-8.19-green: got '8.19.20 unknown', want match /^8\\.19\\.\\d+ green$/; kmsg-heartbeat-daemonset-ready-on-all-nodes: got '2', want exactly '3'"
-needs_replan_since: "2026-12-19"
 ---
 
 # edot-collector: image 0.166.0 → 0.167.0 (0.x release-line move) — config-compatible, one ES document-shape change

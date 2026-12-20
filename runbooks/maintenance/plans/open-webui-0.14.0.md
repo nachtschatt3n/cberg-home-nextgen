@@ -129,8 +129,6 @@ premises:
       refuses python3.
     run: kubectl get backups.longhorn.io -n storage -o jsonpath='{.items[?(@.status.volumeName=="open-webui-20g")].status.state}'
     expect_contains: Completed
-needs_replan: "premise-fail: volume-healthy: got 'unknown', want exactly 'healthy'"
-needs_replan_since: "2026-12-19"
 ---
 
 # open-webui app v0.13.5 -> v0.14.0 + chart 18.5.0 -> 19.0.0 + bundled redis 8.12.0 -> 8.12.2-alpine (one commit, nine migrations, one roll)

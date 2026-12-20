@@ -146,8 +146,6 @@ sops_refs:
   - docs/sops/storage-safety.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-04"
-needs_replan: "premise-fail: etcd-lease-rule-loaded: command failed (rc=1): Error from server (ServiceUnavailable): no endpoints available for "
-needs_replan_since: "2026-12-19"
 ---
 
 # authentik 2026.8.7 -> 2026.11.0 (chart + both init pins in lockstep, forward migrations, then the 17 outposts)

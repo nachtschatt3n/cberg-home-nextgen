@@ -55,8 +55,6 @@ sops_refs:
   - docs/sops/application-update.md
   - docs/sops/longhorn-rwo-multi-attach.md
 generated: "2026-12-18"
-needs_replan: "premise-fail: esphome-volume-healthy: got 'unknown', want exactly 'healthy'"
-needs_replan_since: "2026-12-19"
 ---
 
 # esphome 2026.11.1 -> 2026.12.1

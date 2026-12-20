@@ -187,8 +187,6 @@ sops_refs:
 generated: "2026-09-11"
 replanned: "2026-12-12"   # history: re-planned 2026-12-12 on operator decision (moved 12-13 -> 12-20, hard etcd gate added,
                           # every premise re-verified live; record in §1.000). Previous re-plan 2026-11-03 (§1.0).
-needs_replan: "premise-fail: etcd-lease-rule-loaded: command failed (rc=1): Error from server (ServiceUnavailable): no endpoints available for "
-needs_replan_since: "2026-12-19"
 ---
 
 # Migrate HTTP chart sources to OCIRepository + HelmRelease.chartRef

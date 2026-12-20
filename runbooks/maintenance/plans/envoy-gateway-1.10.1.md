@@ -145,8 +145,6 @@ premises:
     why: "The DNS restart gate rolls k8s-gateway twice under PDB minAvailable 2; it must start at 3/3."
     run: kubectl get deploy k8s-gateway -n network -o jsonpath='{.status.readyReplicas}'
     expect_exact: "3"
-needs_replan: "premise-fail: nine-eg-pods-ready: got 'envoy-internal=2 envoy-external=2 envoy-gateway=2', want match /^envoy-internal=3 env; k8s-gateway-3-ready: got '2', want exactly '3'"
-needs_replan_since: "2026-12-19"
 ---
 
 # envoy-gateway: chart 1.10.0 -> 1.10.1 (+ re-vendored CRDs, one commit)
