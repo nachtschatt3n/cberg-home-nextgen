@@ -319,20 +319,22 @@ talosctl read /sys/class/net/enp86s0/carrier_changes --nodes $ip            # un
 **3.6 uevent trigger: demonstrate it ONCE before any apply, then use it as the §4.2 fallback.**
 Natural churn measured 2026-12-21: about 24 pod starts/h on nuc14-02, fewer on 01/03. The trigger
 sends a `change` uevent to one existing lxc veth (the recipe from `project_talhelper_apply_recipe`).
-The debug pod uses hostNetwork, so it creates no lxc of its own. Pick an lxc whose earlier add lines
-have already rotated out of the udevd ring buffer (count 0). Then the count after the trigger is
-exactly what the trigger produced:
+The debug pod uses hostNetwork, so it creates no lxc of its own. The udevd ring buffer still holds
+`Failed` lines for every CURRENT lxc (re-review 2026-12-21: 131/50/94 lxc, 0 with a clean full
+log), so the lxc is chosen by RECENCY. It must have 0 matches in the last 40 udevd lines, and the
+count after the trigger reads the same `--tail 40` window. Each event writes 8 lines at most
+(tmp + lxc), so the trigger's 4 lines stay inside 40:
 
 ```bash
 trigger() {   # usage: trigger <ip>; prints the udevd failure-line count the uevent produced
   local ip=$1 node=k8s-nuc14-0${1: -1} LXC="" DBG=""
-  talosctl logs udevd --nodes $ip > $W/udevd-pre-$ip.log
+  talosctl logs udevd --nodes $ip --tail 40 > $W/udevd-pre-$ip.log
   talosctl list /sys/class/net --nodes $ip | awk '{print $NF}' | grep -e '^lxc' > $W/lxc-$ip.txt
   while read -r n; do [ "$(grep -c "$n: Failed" $W/udevd-pre-$ip.log)" = 0 ] && { LXC=$n; break; }; done < $W/lxc-$ip.txt
   [ -n "$LXC" ] || { echo "NO_CLEAN_LXC"; return 1; }
   DBG=$(kubectl debug node/$node -n kube-system --profile=sysadmin --image=busybox:1.37 -- sh -c "echo change > /sys/class/net/$LXC/uevent" 2>&1 | sed -n 's/.*debugging pod \([^ ]*\).*/\1/p')
   kubectl wait pod/$DBG -n kube-system --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s || { echo "DEBUG_POD_NOT_SUCCEEDED $DBG"; return 1; }
-  sleep 5; echo "$LXC trigger_lines=$(talosctl logs udevd --nodes $ip | grep -c "$LXC: Failed")"
+  sleep 5; echo "$LXC trigger_lines=$(talosctl logs udevd --nodes $ip --tail 40 | grep -c "$LXC: Failed")"
   kubectl delete pod/$DBG -n kube-system
 }
 ```
@@ -519,9 +521,10 @@ restores the dead rules exactly as they were.
   `( cd kubernetes/bootstrap/talos && talhelper genconfig >/dev/null )` and
   `talosctl apply-config --mode=no-reboot --nodes 192.168.55.1N -f kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-0N.yaml`
   for N = 3, 1, 2. Reopen the finding. policy-cli has no `reopen`. `finding add` with the IDENTICAL
-  section/subsection/title re-derives the same fingerprint, so it creates a new open row under the same id `F-0bd64736`:
+  section/subsection/title re-derives the same fingerprint. The original row has an EMPTY subsection: do not pass
+  `--subsection` (with `--subsection plan_driver` the id becomes F-023a7798, verified via `_finding_fingerprint`). This so it creates a new open row under the same id `F-0bd64736`:
   ```bash
-  .venv/bin/python3 runbooks/policy-cli.py finding add --section plan --subsection plan_driver --severity deferred --component talos \
+  .venv/bin/python3 runbooks/policy-cli.py finding add --section plan --severity deferred --component talos \
     --plan talos-rps-udev-cleanup \
     --title 'Talos RPS udev rules never run: Talos has no /bin/sh, rps_cpus stays 00000 (docs claim 3ffff)'
   ```
@@ -549,10 +552,10 @@ restores the dead rules exactly as they were.
 - **cilium-1.20.6** is `exclusive: true`, so the two can never share a slot. The entry is kept for
   symmetry with that plan's own Talos-machine-config conflicts. Reciprocity is not written into the
   other plans' files (planner scope: this file only).
-- **Earliest window:** after the 2026-12-21 23:53 CET check reports PASS and a plan-reviewer vets this
-  draft. Low risk, no reboot and git-revert make it eligible for `nightly` under SD-10 once reviewed
-  ready-for-go, so 2026-12-22 03:30 at the earliest. Otherwise the next `sat-attended`
-  (2026-12-26). `sun-attended` is not needed.
+- **Requested window: `sat-attended:2026-12-26`.** It must come after the 2026-12-21 23:53 CET check
+  reports PASS and a plan-reviewer vets this draft. 80 min exceeds the nightly window's ~70 schedulable
+  minutes (90 - 20 Step-0 reserve), so a `nightly` works only as a slot with nothing else in it. The
+  scheduler assigns `window:`; this file keeps `window: null`. `sun-attended` is not needed (no reboot).
 
 ## 7. Not in this plan: turning RPS on (operator decision)
 
