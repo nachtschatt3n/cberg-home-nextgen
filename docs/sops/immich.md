@@ -30,7 +30,7 @@ deletes the originals (`:ro` CIFS mount).
 | Version | `v3.2.2` (server + ML pinned identical) |
 | DB image | `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0` (`DB_VECTOR_EXTENSION=vectorchord`) |
 | Originals | RO CIFS `cifs-immich-icloud-backup` → `/libraries` (`//NAS/backups` subdir `icloud-backup`) |
-| Generated data | **CIFS `cifs-immich-cache` → `immich-data` (/data)** — 500Gi, moved off Longhorn 2026-08-25 (`5707b01a`). Longhorn only for `immich-ml-cache` (/cache) and `immich-pg-data`. There is **no `immich-upload` PVC** |
+| Generated data | **CIFS `cifs-immich-cache` → `immich-data` (/data)** — 500Gi, moved off Longhorn 2026-08-25 (`5707b01a`). Longhorn only for `immich-ml-cache` (/cache) and `immich-pg-data-16` (the PG14 `immich-pg-data` was retired 2026-12-21). There is **no `immich-upload` PVC** |
 | ML accel | Intel **iGPU** (OpenVINO, `gpu.intel.com/i915`) — **not** the NPU. CPU fallback = plain image tag |
 | Route | HTTPRoute `immich.${SECRET_DOMAIN}` -> Gateway `envoy-external` (public via Cloudflare tunnel); no Ingress object exists |
 | Auth | Authentik **OIDC** (`immich-oauth2-blueprint.yaml`), Auto Register on |
@@ -126,7 +126,7 @@ A failing test blocks sign-off; each notes its rollback trigger (see §11).
 containers `wait-for-*` Completed; server log shows migrations applied +
 "listening on 2283"; running image digests match the pinned tags (server == ML).
 
-**T2 — Storage**: `immich-pg-data`/`immich-ml-cache` Bound on `longhorn`, and
+**T2 — Storage**: `immich-pg-data-16`/`immich-ml-cache` Bound on `longhorn`, and
 `immich-data` Bound on `cifs-immich-cache` (NOT Longhorn — assert the class, not
 just Bound). external-lib mount is **read-only** —
 `kubectl exec -n media deploy/immich-server -- touch /libraries/x` → **read-only
@@ -247,6 +247,6 @@ kubectl exec -n kube-system deploy/authentik-server -- ak show_blueprints | grep
 - **ML only broken** → switch the ML image to the CPU (non-`-openvino`) tag; no
   data impact.
 - **Full teardown** → revert all commits, then manually delete the orphaned
-  Longhorn `immich-pg-data`/`immich-ml-cache` and the CIFS `immich-data` PVCs (per the
+  Longhorn `immich-pg-data-16`/`immich-ml-cache` and the CIFS `immich-data` PVCs (per the
   storage-safety delete pre-flight). The NAS `icloud-backup` tree and icloud-docker
   are never touched.

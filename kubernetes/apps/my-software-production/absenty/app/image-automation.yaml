@@ -51,7 +51,9 @@ spec:
   # internet-facing app. Suspending makes the drain a deliberate single roll at the end
   # instead of one per PR. REVERT THIS (delete the `suspend: true` line) once the queue
   # is drained and the resulting image has been verified.
-  suspend: true
+  # UNSUSPENDED 2026-12-21 (operator): production rolls automatically again
+  # after the security rebuild; the drain is done and the dev->prod PR flow
+  # is the gate.
   # REVISIT ~2026-11-10 (operator, 2026-11-03): production stays suspended for one
   # stable week after the dev automation was re-enabled and the new ARC-runner
   # builds proved out. Until then production rolls are manual tag bumps in the

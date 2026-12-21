@@ -21,26 +21,10 @@ spec:
       storage: 8Ti
   storageClassName: cifs-immich-icloud-backup
 ---
-# Postgres (VectorChord) data — app database, so dynamic `longhorn` per the repo
-# Longhorn SOP ("Use longhorn for app databases. Default choice"; longhorn-static
-# is discouraged unless a volume must survive namespace deletion). media/ is a
-# permanent namespace, so dynamic (2 replicas, HA) is correct and keeps this
-# fully GitOps with no manual Longhorn Volume CR step.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: immich-pg-data
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 20Gi
-  storageClassName: longhorn
----
-# Postgres 16 data: fresh volume for the 14->16 major move (dump/restore
-# 2026-12-01). The PG14 PVC above is intentionally KEPT (not pruned) as the
-# rollback copy until the 16 cluster is verified; remove it in a later commit.
+# Postgres (VectorChord) 16 data: fresh volume for the 14->16 major move
+# (dump/restore 2026-12-01). The PG14 rollback PVC `immich-pg-data` was retired
+# 2026-12-21 (operator) after 20 days stable on 16; its last Longhorn backup
+# (2026-11-30) stays in the backup store.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
