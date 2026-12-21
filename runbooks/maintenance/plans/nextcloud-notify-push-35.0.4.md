@@ -61,7 +61,7 @@ finding_refs: [F-9f9abd34, F-4a9d6631, F-45b00114]   # open version rows nextclo
                                       # to bitnamilegacy-exit-nextcloud-db, NOT here.
 review: ready-for-go@2026-12-21   # plan-reviewer 2026-12-21: needs-fix (G4 positive control blind on an old pod) -> fixed -> ready-for-go, no blocker
 status: vetted   # 2026-12-21: amended (section 0: chart 9.4.7 folded, 35.0.4 rebuild digest 5595ae23) + reviewer ready-for-go. HUMAN-GATED: runs only on a recorded operator GO
-window: null   # 2026-12-14: needs-fix, not slotted
+window: "now:2026-12-21"   # ON-DEMAND NOW run 2026-12-21 (run-now.py stamp; was None)
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/backup.md
