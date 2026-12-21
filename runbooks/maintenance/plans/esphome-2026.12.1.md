@@ -14,11 +14,12 @@ touches:
   resources:
     - helmrelease/esphome             # values.controllers.esphome.containers.app.image.tag
     - deployment/esphome              # strategy Recreate (measured live), hostNetwork, 1 replica: ~30-60 s with no dashboard
-    - pvc/esphome-config              # longhorn-static RWO, mounted /config: device YAMLs + .esphome build cache; image writes only the build/package cache
+    - pvc/esphome-config              # longhorn-static RWO, mounted /config: device YAMLs, .esphome build cache, and dashboard state (.device-builder.json, preferences, pairing files) that the image also writes
   shared: [authentik]                 # HTTPRoute esphome on envoy-internal behind forward-auth (outpost ak-outpost-esphome-forward-auth); route/policy NOT changed, read by V4 only
 depends_on: []
 conflicts_with:
   - app-template-5.4.0                # why: edits the SAME object (helmrelease/esphome chart.spec.version); two HR upgrades of one release in one window make a failed upgrade/rollback unattributable
+  - helm-drift-detection   # (a) same helmrelease/esphome; (c) its P1 no-Helm-upgrade gate
 exclusive: false
 security_ref: F-a7210e32              # driver: fixable finding on the 2026.11.1 image; detail lives in the findings DB only
 capability_change: false              # same dashboard, same port 6052, same route/auth; no device firmware changes until an operator reflashes (out of scope)
@@ -82,7 +83,7 @@ we do not use. Everything in 1.3 below still applies: 2026.12.2 contains every 2
 
 **Why it was held.** G3 breaking-change signal. The 2026.12.1 notes carry one item tagged breaking:
 "[esp32_camera_web_server] Stop other sites from reading the camera stream (esphome#24431, breaking-change)". 2026.12.0
-(published 2026-12-16) adds 24 breaking items. The security driver is cited as `security_ref: F-a7210e32` (detail is in the DB only).
+(published 2026-12-16) adds 25 breaking items. The security driver is cited as `security_ref: F-a7210e32` (detail is in the DB only).
 
 **1.3 Impact on OUR device configs (measured live 2026-12-18 in the running pod; re-checked 2026-12-21: same 4 configs + secrets.yaml, camera grep still empty).** `/config` contains 4 active configs:
 `apollo-plant-sensor-1.yaml`, `apollo-pump-plant-1.yaml` (both are thin wrappers around remote `github://ApolloAutomation/...`
@@ -94,8 +95,15 @@ esp32_ble_tracker). Plus `archive/test.yaml` (inactive).
   - `[esp32][esp32_ble][bluetooth_proxy] Reject BLE feature settings that break connections or the build` (#23548). g32-display-bt
     uses `esp32_ble_tracker` + `ble_client`. This is a config-validation change, so V3 below (`esphome config`) will fail if it
     rejects our settings. It cannot break a running device.
-  - `Raise the ESP-IDF minimum to 5.4.3` (#23545) / `Drop ESP-IDF 5.1` (#23520). Our esp-idf configs pin no framework `version:`,
-    so they take the default. No config edit is needed, but the next compile is a full rebuild (cache miss, several minutes, burst to the 4Gi limit).
+  - `Raise the ESP-IDF minimum to 5.4.3` (#23545) / `Raise the ESP-IDF minimum to 5.3` (#23529) / `Drop ESP-IDF 5.1` (#23520). Our
+    esp-idf configs pin no framework `version:`, so they take the default. No config edit is needed, but the next compile is a full
+    rebuild (cache miss, several minutes, burst to the 4Gi limit).
+  - Not tagged breaking, but the largest firmware-side change: the **default ESP-IDF goes from 5.5.6 to 6.1.1** (#22902; checked in
+    `esphome/components/esp32/__init__.py` at both tags). It applies to g32-display-bt and, because none of them pins a version, to
+    the other three configs too (`esphome config` on 2026.11.1 resolves all four to `version: 5.5.6`). It takes effect at the next
+    compile and reflash, not with this image bump. V3 validates the config only; it does not prove the firmware builds on IDF 6.
+  - `[mqtt][mqtt_subscribe] Queue each received message in one allocation and pass it as StringRef` (#23444). None of our configs
+    uses `mqtt:` or `mqtt_subscribe`, so it does not apply.
   - `[esp32][preferences] Store small preferences as single NVS entries; downgrades reset preferences` (#22127). This is
     **forward-only on the DEVICE side**. Once a device is flashed with >=2026.12.0 firmware, flashing it back to older firmware
     resets its saved preferences (g32-display-bt has a `restore_value: true` global and `restore_mode` lights). The image bump
@@ -110,7 +118,11 @@ esp32_ble_tracker). Plus `archive/test.yaml` (inactive).
 
 **1.4 Verdict.** For the dashboard image this is effectively a false-positive hold, so `risk: low`. The real risk sits in the
 device reflash afterwards, which this plan does not do. Operator note: when reflashing devices onto 2026.12.x, do it one device
-at a time, attended, and treat it as one-way (#22127).
+at a time, attended, and treat it as one-way (#22127). That first reflash also moves the device from ESP-IDF 5.5.6 to 6.1.1, a
+major framework jump: for g32-display-bt (lvgl, psram, BLE client, custom `sdkconfig_options`) do a compile-only build first, and
+pin `framework: version: 5.5.6` in the YAML if IDF 6 does not build or misbehaves (2026.12.2 still accepts 5.5.6).
+
+**1.5 Suggested window.** nightly 2026-12-24 or later.
 
 ## 2. Pre-checks
 
@@ -122,10 +134,10 @@ gh pr view 753 --json state,mergeable,statusCheckRollup -q '.state, .mergeable, 
 gh pr diff 753          # expect exactly one hunk: tag: "2026.11.1" -> tag: "2026.12.2". Any other tag: STOP, the notes review in section 1 does not cover it
 kubectl get volume esphome-config -n storage -o jsonpath='{.status.lastBackupAt}{"\n"}'   # must be < 26 h old (was 2026-12-20T23:02Z on 2026-12-21)
 # Baseline config validation on the CURRENT image, so a V3 failure can be attributed to the new version.
-# Each line should end in "Configuration is valid!"; record any that do not. A config that already fails here is pre-existing, not a regression.
-for f in apollo-plant-sensor-1 apollo-pump-plant-1 g32-display-bt test-screen1; do
-  printf '%s: ' "$f"; kubectl exec -n home-automation deploy/esphome -- esphome config "/config/$f.yaml" 2>&1 | grep -iE 'configuration is valid|failed config|error' | tail -1
-done | tee /tmp/esphome-2026.12.1-baseline.txt
+# The exit code is the verdict. Expect rc=0 on all four lines (measured 2026-12-21 on 2026.11.1). A config that already fails here is pre-existing, not a regression.
+for f in apollo-plant-sensor-1 apollo-pump-plant-1 g32-display-bt test-screen1; do kubectl exec -n home-automation deploy/esphome -- esphome config "/config/$f.yaml" >/dev/null 2>&1; echo "$f rc=$?"; done | tee /tmp/esphome-2026.12.1-baseline.txt
+# Control: a config known to be invalid must print a NON-ZERO rc (rc=2 on 2026-12-21). rc=0 here means the check cannot fail: STOP.
+kubectl exec -n home-automation deploy/esphome -- esphome config /config/archive/test.yaml >/dev/null 2>&1; echo "control rc=$?"
 ```
 Stop if any premise fails, CI is not green, or the Longhorn backup is stale.
 
@@ -140,11 +152,19 @@ Stop if any premise fails, CI is not green, or the Longhorn backup is stale.
    #   expect one line: tag: "2026.12.2"
    gh pr view 596 --json state -q .state   # Renovate closes the superseded 2026.11.3 PR on its next run; if still OPEN, leave it (never merge it after 753)
    ```
-2. Let the Flux webhook roll it out (no manual reconcile). Wait for the new pod:
+2. Let the Flux webhook roll it out (no manual reconcile). Wait until the Deployment carries the new image, and only
+   then for the rollout: before Flux has applied the change, `rollout status` reports success for the OLD generation.
    ```bash
-   kubectl rollout status deploy/esphome -n home-automation --timeout=300s
+   WANT=ghcr.io/esphome/esphome:2026.12.2; OK=
+   for i in $(seq 1 60); do
+     [ "$(kubectl get deploy esphome -n home-automation -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$WANT" ] && OK=1 && break
+     sleep 10
+   done
+   if [ -n "$OK" ]; then
+     kubectl rollout status deploy/esphome -n home-automation --timeout=300s && READY_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) && echo "READY_AT=$READY_AT"
+   else echo "STOP: Deployment image is not $WANT after 10 min; check the Flux kustomization and helmrelease/esphome"; fi
    ```
-   (Recreate: expect 30-60 s with no dashboard; the image pull is about 1 GB.)
+   (Recreate: expect 30-60 s with no dashboard; the image pull is about 1 GB. No `READY_AT=` line means the rollout did not finish: go to section 5.)
 
 ## 4. Verification
 
@@ -153,51 +173,71 @@ Stop if any premise fails, CI is not green, or the Longhorn backup is stale.
   PASS = exactly `ghcr.io/esphome/esphome:2026.12.2`. FAIL prints `:2026.11.1` (HR not upgraded or remediated back) or two
   images (stuck rollout). `rollout status` alone can green-light the old generation (feedback_rollout_status_old_generation).
 - **V2 HR and pod health.** `kubectl get helmrelease esphome -n home-automation -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.lastAttemptedRevision}'`
-  must be `True 5.3.0`, and the pod `restartCount` must be `0` after 5 min. FAIL: `False` plus an upgrade-failed message, or the
-  restart count climbing (crash loop).
+  must be `True 5.3.0`. Then, 5 min after `$READY_AT`,
+  `kubectl get pod -n home-automation -l app.kubernetes.io/name=esphome -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}'`
+  must print `0`. FAIL: `False` plus an upgrade-failed message, or a restart count above 0 (crash loop).
   CONTROL: metric kube_deployment_status_replicas_available{namespace="home-automation",deployment="esphome"}. This must read 1
-  over the 5 min after `$MERGED_AT`; it reads 0 during a crash loop.
-- **V3 CONTENTS ASSERTION, the new compiler accepts our device configs.** Re-run the section-2 loop against the new pod and diff:
+  over the 5 min after `$READY_AT` (when `rollout status` returned); it reads 0 during a crash loop. Do not start at `$MERGED_AT`:
+  the Recreate outage before `$READY_AT` is planned and reads 0.
+- **V3 CONTENTS ASSERTION, the new compiler accepts our device configs.** Re-run the section-2 loop against the new pod:
   ```bash
-  for f in apollo-plant-sensor-1 apollo-pump-plant-1 g32-display-bt test-screen1; do
-    printf '%s: ' "$f"; kubectl exec -n home-automation deploy/esphome -- esphome config "/config/$f.yaml" 2>&1 | grep -iE 'configuration is valid|failed config|error' | tail -1
-  done | tee /tmp/esphome-2026.12.1-after.txt
-  diff /tmp/esphome-2026.12.1-baseline.txt /tmp/esphome-2026.12.1-after.txt && echo V3-PASS
+  for f in apollo-plant-sensor-1 apollo-pump-plant-1 g32-display-bt test-screen1; do kubectl exec -n home-automation deploy/esphome -- esphome config "/config/$f.yaml" >/dev/null 2>&1; echo "$f rc=$?"; done | tee /tmp/esphome-2026.12.1-after.txt
+  kubectl exec -n home-automation deploy/esphome -- esphome config /config/archive/test.yaml >/dev/null 2>&1; echo "control rc=$?"   # must be non-zero
+  diff /tmp/esphome-2026.12.1-baseline.txt /tmp/esphome-2026.12.1-after.txt
+  [ "$(grep -c ' rc=0$' /tmp/esphome-2026.12.1-after.txt)" = 4 ] && echo V3-PASS || echo V3-FAIL
   ```
-  PASS = no diff (every baseline-valid config still prints "Configuration is valid!"). FAIL: a line flips to "Failed config" or
-  an `ERROR` line. That is how the #23548 BLE rejection or a removed option would show up, and it blocks the next firmware build.
-  The grep is case-insensitive on purpose, and the exit code is not used. A V3 FAIL with V1/V2 green is **not** a rollback
+  PASS = `rc=0` on all four lines and a non-zero control rc. An empty diff alone is not a pass: it is also empty when a config fails
+  before and after. FAIL: any line with a non-zero rc. That is how the #23548 BLE rejection or a removed option would show up, and it
+  blocks the next firmware build. To see the reason, run that one config again without the redirect.
+  A V3 FAIL with V1/V2 green is **not** a rollback
   trigger: the dashboard works and the devices are untouched. Record it and raise it to the operator as a config fix needed
   before any reflash. Roll back only if the operator wants the old compiler available right away.
 - **V4 dashboard serves.** `POD_IP=$(kubectl get pod -n home-automation -l app.kubernetes.io/name=esphome -o jsonpath='{.items[0].status.podIP}'); curl -s -m 10 "http://$POD_IP:6052/" | grep -ci esphome`
   PASS = count >= 1 (hostNetwork, so the pod IP is the node IP and is reachable from the Mac on VLAN 55). FAIL: curl prints
-  nothing or reports connection refused, and the count is 0. Also open `https://esphome.<domain>` in Chrome through Authentik and
-  confirm the device list shows all 4 configs. That page is the only check of the route and forward-auth path, which this plan
-  does not change.
+  nothing or reports connection refused, and the count is 0. Only this pod-IP curl is a rollback trigger.
+  Route check (not a rollback trigger, this plan does not change the route):
+  `H=$(kubectl get httproute esphome -n home-automation -o jsonpath='{.spec.hostnames[0]}'); curl -s -m 10 -o /dev/null -w '%{http_code}\n' "https://$H/"`
+  expects `302` (the Authentik login redirect). Anything else: look at the outpost and the gateway, not at this image.
+  Follow-up, not a gate: open the dashboard in Chrome through Authentik and confirm the device list shows all 4 configs.
 
 ## 5. Rollback
 
-Trigger: V1, V2 or V4 fails, or the operator asks after a V3 fail.
+Trigger: V1, V2 or the V4 pod-IP curl fails, or the operator asks after a V3 fail.
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
-git pull --ff-only
-SHA=$(git log -1 --format=%H --grep='esphome' -- kubernetes/apps/home-automation/esphome/app/helmrelease.yaml); git show --stat "$SHA"   # confirm it is the PR 753 squash
-git revert --no-edit "$SHA"
-git log -1 --format=%s        # confirm the subject is YOUR revert (shared worktree)
+# One-line edit, not `git revert`: revert refuses to run while another session has files staged in this shared worktree.
+F=kubernetes/apps/home-automation/esphome/app/helmrelease.yaml
+git pull --rebase --autostash
+sed -i '' 's/tag: "2026\.12\.2"/tag: "2026.11.1"/' "$F"
+git diff -- "$F"              # expect exactly one changed line: tag back to "2026.11.1"
+git commit --only "$F" -m 'revert(esphome): back to 2026.11.1 (plan esphome-2026.12.1 rollback)'
+git show --stat HEAD          # expect only helmrelease.yaml, under YOUR subject
+git pull --rebase --autostash
 git push
-kubectl rollout status deploy/esphome -n home-automation --timeout=300s
+WANT=ghcr.io/esphome/esphome:2026.11.1; OK=
+for i in $(seq 1 60); do
+  [ "$(kubectl get deploy esphome -n home-automation -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$WANT" ] && OK=1 && break
+  sleep 10
+done
+if [ -n "$OK" ]; then
+  kubectl rollout status deploy/esphome -n home-automation --timeout=300s && READY_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) && echo "READY_AT=$READY_AT"
+else echo "STOP: Deployment image is not $WANT after 10 min; check the Flux kustomization and helmrelease/esphome"; fi
 kubectl get pod -n home-automation -l app.kubernetes.io/name=esphome -o jsonpath='{.items[*].spec.containers[0].image}'   # expect ghcr.io/esphome/esphome:2026.11.1
 ```
-Then re-run V2 and V4. The image writes only the build/package cache under `/config/.esphome`, and 2026.11.1 rebuilds that
-cache on its next compile, so nothing on the PVC has to be restored. If device YAMLs turn out to be damaged (not expected),
-restore `esphome-config` from last night's Longhorn backup (CronJob `storage/daily-backup-all-volumes`) following
-`docs/sops/backup.md`. **No device firmware has to be rolled back, because none was flashed.** If an operator did reflash a
+Then re-run V2 and V4. The image writes the build/package cache under `/config/.esphome`, which 2026.11.1 rebuilds on its next
+compile. The dashboard also keeps its own state in `/config`: `.device-builder.json`, `.device-builder-preferences.json` and the
+pairing files (`.device-builder-peer-link-key.bin`, `.offloader_pairings.json`, `.receiver_peers.json`). Whether 2026.11.1 reads
+those files after 2026.12.2 has written them is **untested**. If the old dashboard fails on them, or device YAMLs are damaged (not
+expected), the fallback is to restore `esphome-config` from last night's Longhorn backup (CronJob
+`storage/daily-backup-all-volumes`) following `docs/sops/backup.md`. **No device firmware has to be rolled back, because none was flashed.** If an operator did reflash a
 device on 2026.12.x during the window, do not downgrade that device casually: #22127 resets its saved preferences.
 
 ## 6. Interference notes
 
 - `conflicts_with: app-template-5.4.0`: that plan edits the chart version of this same HelmRelease. Do not run both in one
   window. app-template is vetted for sat-attended 2027-01-09; this plan fits the nightly.
+- `conflicts_with: helm-drift-detection`: its P1 adds `driftDetection` to this HelmRelease and its gate requires that no Helm upgrade
+  runs, which this plan would trigger. Do not run both in one window.
 - `multus-macvlan-foundation` also touches this HelmRelease (it drops hostNetwork), but its status is `reference` with no window,
   so no conflict is declared. Re-check if it gets scheduled.
 - Shared: Authentik forward-auth (`ak-outpost-esphome-forward-auth`, kube-system) and the envoy-internal route are only read by
