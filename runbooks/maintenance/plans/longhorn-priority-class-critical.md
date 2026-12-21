@@ -103,7 +103,8 @@ rollback_class: git-revert            # `git revert` restores the values. CAVEAT
                                       # before §3.8 scale-up, and afterwards only at the next full detach.
 finding_refs: []                      # none for the 12-11 preemption (checked 2026-12-12). F-2bc6acc6 (etcd stalls caused by CI
                                       # disk load) is NOT listed: this plan pauses CI for one window, it does not fix that finding.
-status: draft   # 2026-12-21 re-planned in place (what changed: §1.6). Needs a fresh review. HUMAN-GATED, exclusive.
+status: vetted   # 2026-12-21 re-planned + reviewed; operator GO with all seven items of 2.1 (incl. CI pause) still required
+review: ready-for-go@2026-12-21   # plan-reviewer on 3807646d2, conditional on the clone guard in section 11 (pasted verbatim)
 window: "sun-attended:2026-12-27"   # exclusive: true; slot otherwise empty. Operator GO required: the full list is §2.1. It includes the
                                       # CI pause as a step BEFORE the window (by 08:15). NOT GIVEN YET (2026-12-21).
                                       # Between Christmas and New Year: the GO also confirms operator presence.
@@ -1698,6 +1699,8 @@ SHARED=${SHARED:-/Volumes/MacOffload/code/cberg-home-nextgen}; REPO=$W/repo     
 [ -d "$REPO/.git" ] || { git clone -q --reference-if-able "$SHARED" "$(git -C "$SHARED" remote get-url origin)" "$REPO" \
   && git -C "$REPO" config core.hooksPath .githooks; } || { echo "STOP: clone failed, nothing changed"; exit 1; }
 cd "$REPO" || { echo "STOP: no repo"; exit 1; }
+[ ! -L "$REPO" ] && [ "$(git rev-parse --absolute-git-dir 2>/dev/null)" = "$(pwd -P)/.git" ] \
+  || { echo "STOP: clone damaged, or $REPO is not our own clone; nothing changed"; exit 1; }
 B=kubernetes/apps
 CI=("$B/arc-build/absenty-build-runners/app/helmrelease.yaml" "$B/arc-build/rainbow-rescue-build-runners/app/helmrelease.yaml"
     "$B/arc-build/the-ninth-banner-build-runners/app/helmrelease.yaml" "$B/ci-runner/the-ninth-banner-browser-runners/app/helmrelease.yaml"
