@@ -2560,6 +2560,9 @@ class VersionChecker:
             return None  # partial oldest-first list would fabricate a downgrade
         return tags
 
+    # Page bound for the `name=<major>.` query in _dockerhub_tags.
+    _MAJOR_LINE_MAX_PAGES = 10
+
     def _dockerhub_tags(self, image_name: str, current_tag: str = '',
                         max_pages: int = 5,
                         component: Optional[str] = None) -> List[str]:
@@ -2593,20 +2596,41 @@ class VersionChecker:
                 # the line a CVE bump will almost always land on.
                 major = re.match(r'v?(\d+)\.', str(current_tag or ''))
                 if major:
-                    r = _get_retry_429(
-                        sess, f"{base}?page_size=100&name={major.group(1)}.",
-                        headers=_auth, timeout=15)
-                    if r.status_code == 200:
-                        tags.extend(t.get('name', '')
-                                    for t in r.json().get('results', []))
-                    elif _is_transient(r.status_code):
-                        # Losing the targeted query means the CURRENT release
-                        # line may be absent from the push-ordered window below,
-                        # so the picker can return None or an older tag.
-                        self.degraded.record(
-                            _scope, _dep('Docker Hub', r.status_code),
-                            f"major-line query (name={major.group(1)}.) returned "
-                            f"HTTP {r.status_code}", component=_comp)
+                    # Follow `next` here too (F-e4525ad8): the listing is
+                    # push-ordered, and n8nio/n8n had the running 2.49.9 on
+                    # page 3, so page 1 alone produced a bogus "downgrade".
+                    # Stop as soon as the running tag itself has been seen.
+                    line_url: Optional[str] = (
+                        f"{base}?page_size=100&name={major.group(1)}.")
+                    line_pages = 0
+                    want = str(current_tag or '').split('@')[0]
+                    while line_url and line_pages < self._MAJOR_LINE_MAX_PAGES:
+                        if line_pages:
+                            time.sleep(_DOCKERHUB_MIN_GAP_S)
+                        r = _get_retry_429(sess, line_url, headers=_auth,
+                                           timeout=15)
+                        if r.status_code != 200:
+                            if _is_transient(r.status_code):
+                                # Losing the targeted query means the CURRENT
+                                # release line may be absent from the
+                                # push-ordered window below, so the picker can
+                                # return None or an older tag.
+                                self.degraded.record(
+                                    _scope, _dep('Docker Hub', r.status_code),
+                                    f"major-line query (name={major.group(1)}.) "
+                                    f"returned HTTP {r.status_code} on page "
+                                    f"{line_pages + 1}", component=_comp)
+                            break
+                        body = r.json()
+                        names = [t.get('name', '') for t in body.get('results', [])]
+                        tags.extend(names)
+                        line_pages += 1
+                        if want in names:
+                            break
+                        # Same cross-host pin as the sweep below.
+                        nxt = body.get('next')
+                        line_url = (nxt if nxt and urlparse(nxt).netloc == 'hub.docker.com'
+                                    else None)
                 # Then a bounded sweep of the most-recent window, which is what
                 # surfaces a NEWER major line than the one we run.
                 url: Optional[str] = f"{base}?page_size=100"
@@ -4487,7 +4511,8 @@ class VersionChecker:
                                 f"image {img['repository']}",
                                 'container registry (suspect answer)',
                                 f"returned OLDER {latest_tag} than the running "
-                                f"{img['tag']}; collapsed to current")
+                                f"{img['tag']}; collapsed to current",
+                                component=component_key('image', img['repository']))
                         latest_tag = img['tag']  # collapse to "current" for all downstream renderers
 
                     img_result = {
