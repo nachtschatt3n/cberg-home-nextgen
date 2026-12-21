@@ -23,7 +23,10 @@ metadata:
 spec:
   # Public GHCR package: no secretRef needed.
   image: ghcr.io/nachtschatt3n/splitfairy
-  interval: 1h
+  # This interval is the release latency: the ImageUpdateAutomation below also
+  # runs as soon as the ImagePolicy resolves a new tag, so its own 30m interval
+  # is only a fallback and does not need to match.
+  interval: 5m
 ---
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImagePolicy
