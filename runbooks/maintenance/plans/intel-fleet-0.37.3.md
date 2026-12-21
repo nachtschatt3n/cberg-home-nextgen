@@ -70,7 +70,8 @@ rollback_class: git-revert            # reverse patch of the merge commits (§5)
 finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu version findings (sweep_findings re-read
                                       # 2026-12-12: titles "intel-device-plugin-{operator,gpu,npu}: chart 0.37.1 → 0.37.3
                                       # (patch)", last_seen 2026-12-10; carried over from the superseded intel-fleet-0.37.2).
-status: draft   # 2026-12-21 re-planned in place (needs_replan premise-fail: Stage 3 moved the HRs to chartRef); re-review required
+status: vetted   # 2026-12-21 re-planned in place and re-reviewed; operator GO still required (HUMAN-GATED)
+review: ready-for-go@2026-12-21   # plan-reviewer: ready once the 2.6 settle check was pasted in verbatim (done)
 window: "sat-attended:2027-01-09"   # kept from the 2026-12-14 reslot (attended, operator GO required: HUMAN-GATED capability_change). Run order 01-09: app-template-5.4.0 FIRST, then intel-fleet. Re-vet before it runs.
 premises:
   - id: operator-oci-tag-is-0.37.1
@@ -431,10 +432,27 @@ allocatable zeroed): printed `0`, `1` (Pending counted, Succeeded not), `-4`.
 relevant if run off-schedule. Step 0 auto-updates of any i915 consumer (jellyfin, plex, immich, frigate, makemkv,
 memory-machine, wyoming-ov) must have fully settled before §3.2 and before the §2.5 snapshot is taken. The same holds
 for **app-template-5.4.0, which runs FIRST in this window**: all of its batches and its voice-link gate must be
-finished (or rolled back), `flux get hr -A --status-selector ready=false` must list no release, and §2.5 must print
+finished (or rolled back), the settle check below must print `PASS hr-settled`, and §2.5 must print
 `PENDING-OUTSIDE-CI: none`. Only then take the §2.5 snapshot; a snapshot taken mid-roll false-FAILs §4.6. ci-runner
 GPU shards (ci-low priority, never preempt, preempted by production) may run throughout; they are filtered out of
 §2.5/§4.6 and accounted for by §4.4's free-share wait.
+
+Settle check (a release mid-upgrade reads `Ready=Unknown`, which `--status-selector ready=false` never lists):
+```bash
+cat > /tmp/intel-hr-settled.py <<'EOF'
+import json, sys
+it = json.load(sys.stdin)['items']
+bad = []
+for h in it:
+    st = h.get('status', {})
+    r = [c['status'] for c in st.get('conditions', []) if c['type'] == 'Ready']
+    if h['spec'].get('suspend'): continue
+    if r != ['True'] or st.get('observedGeneration') != h['metadata']['generation']:
+        bad.append('%s/%s ready=%s' % (h['metadata']['namespace'], h['metadata']['name'], r))
+print('PASS hr-settled n=%d' % len(it) if it and not bad else 'FAIL hr n=%d %s' % (len(it), bad))
+EOF
+kubectl get hr -A -o json | python3 /tmp/intel-hr-settled.py
+```
 
 2.7 Write the merge-SHA checker that §3.2/§3.4 (record) and §5 (rollback) use. It proves a pasted SHA is a real
 commit that touches exactly the named ocirepository.yaml files and moves each to `tag: "0.37.3"` AND that chart's
