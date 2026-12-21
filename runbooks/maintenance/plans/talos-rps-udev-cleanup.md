@@ -8,8 +8,8 @@ target: "machine-network-rps.yaml deleted + its talconfig.yaml line removed, hot
 update_type: refactor
 risk: low                             # the diff removes two rules that never executed; no kernel value, no service, no pod changes.
                                       # Dry-run on all 3 nodes 2026-12-21: diff = exactly those 2 lines, 'Applied configuration without a reboot'
-est_duration_min: 60                  # pre-checks 10, render + 3 dry-runs 5, per node apply + gates ~10 x 3 (gate waits for a natural
-                                      # pod/veth add: measured 30-60 s on nuc14-02, may take longer on 01/03), docs + commit + push 10, slack 5
+est_duration_min: 80                  # pre-checks 10, render + 3 dry-runs 5, §3.6 trigger demo 5, per node apply + gates <=15 x 3 (natural
+                                      # pod/veth add measured 30-60 s on nuc14-02; §3.6 fallback after 10 min), docs + commit + push 10, slack 5
 needs_reboot: false                   # dry-run says 'Applied configuration without a reboot' on all 3; the apply uses --mode=no-reboot so
                                       # a render that would need a reboot is REFUSED instead of rebooting
 touches:
@@ -99,6 +99,34 @@ premises:
     why: "The NIC hardening (ASPM L1 off on the I226-V) must still be in force on the node that dropped; this plan's render keeps it (its key is outside the diff)."
     run: talosctl read /sys/bus/pci/devices/0000:56:00.0/link/l1_aspm --nodes 192.168.55.12
     expect_exact: "0"
+  - id: aspm-still-off-01
+    why: "As aspm-still-off-02, for k8s-nuc14-01 (the hardening was applied to all 3 nodes)."
+    run: talosctl read /sys/bus/pci/devices/0000:56:00.0/link/l1_aspm --nodes 192.168.55.11
+    expect_exact: "0"
+  - id: aspm-still-off-03
+    why: "As aspm-still-off-02, for k8s-nuc14-03."
+    run: talosctl read /sys/bus/pci/devices/0000:56:00.0/link/l1_aspm --nodes 192.168.55.13
+    expect_exact: "0"
+  - id: nic-24h-check-elapsed
+    why: "Operator brief: not before the NIC-link hardening 24 h check (2026-12-21 23:53 CET = 1797893580 = 2026-12-21T22:53Z). The inner srand() seeds with the current epoch, and the outer srand() returns that seed (one expression, because the runner refuses ';'). Prints 1 once that instant has passed and 0 before it (measured 0 at 1797860306; a past threshold of 1766000000 printed 1, BSD awk on the Mac)."
+    run: "awk 'BEGIN{print int(srand(srand())/1797893580)}'"
+    expect_exact: "1"
+  - id: nic-watchdog-heartbeats
+    why: "Positive control for nic-watchdog-no-loss: a 0 there means nothing if the journal is empty or the selector matches no pods. Heartbeat 'ok mode=' every 10 min per pod, summed over the 3 pods: 276 at 2026-12-21 14:28Z, about 430 expected by 22:53Z (18/h); >= 390 leaves slack for pod restarts that replay the journal. Fails by design before about 21:00Z on 2026-12-21 (279 at 13:3xZ re-read), so it doubles as a second time gate."
+    run: kubectl logs -n kube-system -l app.kubernetes.io/name=nic-link-watchdog --prefix --tail=-1 | grep -c -i "ok mode="
+    expect_matches: '^(39\d|[4-9]\d\d|\d{4,})$'
+  - id: boot-id-11
+    why: "No reboot since the plan was measured (2026-12-21). A reboot resets carrier_changes, which would let carrier-changes-11 pass while hiding a link event, and it re-runs udev coldplug."
+    run: talosctl read /proc/sys/kernel/random/boot_id --nodes 192.168.55.11
+    expect_exact: "73fe2454-6c52-4325-a5ad-1ad1847b3d03"
+  - id: boot-id-12
+    why: "As boot-id-11, for k8s-nuc14-02 (booted 2026-12-20 after the power cycle)."
+    run: talosctl read /proc/sys/kernel/random/boot_id --nodes 192.168.55.12
+    expect_exact: "58759e37-4623-4a95-a1d7-6d42fcdfbd1a"
+  - id: boot-id-13
+    why: "As boot-id-11, for k8s-nuc14-03."
+    run: talosctl read /proc/sys/kernel/random/boot_id --nodes 192.168.55.13
+    expect_exact: "4bb61a14-989a-4042-a073-8d7763c962d6"
 status: draft
 window: null
 sops_refs:
@@ -179,18 +207,23 @@ W=$(mktemp -d /tmp/talos-rps-udev-cleanup.XXXX); echo "W=$W"
 
 **2.1 The NIC-link 24 h check passed.** Confirm that the 2026-12-21 23:53 CET verification of the
 NIC-link hardening reported PASS: the operator chat or its home-operation issue holds the record. If
-no record exists, run the check yourself. All three of these must hold:
+no record exists, run the check yourself:
 
 ```bash
+[ "$(date -u +%s)" -ge 1797893580 ] || exit 1   # not before 2026-12-21T22:53Z (24 h after the ASPM apply)
 .venv/bin/python3 runbooks/plan-premises.py talos-rps-udev-cleanup --require-premises   # all PASS, no REFUSED
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090 >/dev/null 2>&1 & PF=$!; sleep 3
 curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=max_over_time(ALERTS{alertname="NodeUplinkCarrierFlap"}[36h])' \
-  | python3 -c "import sys,json; r=json.load(sys.stdin)['data']['result']; print('FLAP_FIRED' if r else 'FLAP_NEVER_FIRED')"
+  | python3 -c "import sys,json; r=json.load(sys.stdin)['data']['result']; print('FLAP_FIRED' if r else 'FLAP_NEVER_FIRED')"   # INFORMATIONAL
 kill $PF 2>/dev/null
 ```
 
-PASS: every premise passes and the query prints `FLAP_NEVER_FIRED`. FAIL means a link event
-happened: STOP and ask the operator. This cleanup does not touch the NIC, but the brief makes the
+PASS: the time check does not exit and every premise passes. The hard gates are the exact
+`carrier-changes-*` values (pinned to the current boot by `boot-id-*`), `nic-watchdog-no-loss` with
+its positive control `nic-watchdog-heartbeats`, and `aspm-still-off-*`. The `FLAP_*` line is
+INFORMATIONAL only. The alert needs a node up for more than 35 min and a successful scrape, so an
+empty result is weak evidence. Record it in the execution record, but do not gate on it. Any premise
+FAIL means a link event happened or the instrument is blind: STOP and ask the operator. This cleanup does not touch the NIC, but the brief makes the
 24 h check a hard precondition.
 
 **2.2 Cluster healthy.** All 3 nodes Ready, etcd 3/3, no Flux reconcile in flight:
@@ -258,7 +291,7 @@ done
 GATE (measured 2026-12-21 against the same edit): every node prints `reboot_line=1 removed=2
 other_changes=0`. The diff is exactly the two `SUBSYSTEM=="net" ... RUN+="/bin/sh -c ..."` lines
 under `machine.udev.rules`. The `renderD*` and i915 `ATTR{gt/gt0/rps_max_freq_mhz}` rules stay.
-Any other value: STOP, `git checkout -- kubernetes/bootstrap/talos && git reset -q HEAD kubernetes/bootstrap/talos`
+Any other value: STOP, `git reset -q HEAD -- kubernetes/bootstrap/talos && git checkout -- kubernetes/bootstrap/talos`
 (nothing has been applied yet).
 
 **3.4 Apply one node at a time: 03, then 01, then 02** (02 is the node with the NIC history, so it
@@ -268,10 +301,11 @@ goes last). For each node, run §3.5 and the §4.2 gate before the next node.
 ip=192.168.55.13; f=kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-03.yaml
 talosctl apply-config --mode=no-reboot --nodes $ip -f $f 2>&1 | tee $W/apply-$ip.txt
 date -u +%FT%TZ > $W/applied-$ip.txt
+grep -c -i error $W/apply-$ip.txt     # must print 0
 ```
 
-`--mode=no-reboot` makes Talos refuse rather than reboot if the config needed one. The output must not
-contain `error`. Then repeat with `ip=192.168.55.11` / `-01.yaml`, then `ip=192.168.55.12` / `-02.yaml`.
+`--mode=no-reboot` makes Talos refuse rather than reboot if the config needed one. GATE:
+`grep -c -i error` prints `0`. Otherwise STOP and run §5 for this node. Then repeat with `ip=192.168.55.11` / `-01.yaml`, then `ip=192.168.55.12` / `-02.yaml`.
 
 **3.5 Per-node immediate checks** (right after each apply):
 
@@ -282,22 +316,37 @@ kubectl get node k8s-nuc14-0${ip: -1} --no-headers | awk '{print $2}'        # R
 talosctl read /sys/class/net/enp86s0/carrier_changes --nodes $ip            # unchanged vs $W/pre-state.txt
 ```
 
-**3.6 Fallback trigger for §4.2, only if no pod starts on the node within 15 min.** Natural churn
-measured 2026-12-21: about 24 pod starts/h on nuc14-02, fewer on 01/03. Send a `change` uevent to
-one existing lxc veth (the recipe from `project_talhelper_apply_recipe`). The debug pod uses
-hostNetwork, so it creates no lxc of its own:
+**3.6 uevent trigger: demonstrate it ONCE before any apply, then use it as the §4.2 fallback.**
+Natural churn measured 2026-12-21: about 24 pod starts/h on nuc14-02, fewer on 01/03. The trigger
+sends a `change` uevent to one existing lxc veth (the recipe from `project_talhelper_apply_recipe`).
+The debug pod uses hostNetwork, so it creates no lxc of its own. Pick an lxc whose earlier add lines
+have already rotated out of the udevd ring buffer (count 0). Then the count after the trigger is
+exactly what the trigger produced:
 
 ```bash
-LXC=$(talosctl list /sys/class/net --nodes $ip | awk '{print $NF}' | grep -e '^lxc' | head -1); echo $LXC
-kubectl debug node/k8s-nuc14-0${ip: -1} -n kube-system --profile=sysadmin --image=busybox:1.37 -- sh -c "echo change > /sys/class/net/$LXC/uevent"
-sleep 10; talosctl logs udevd --nodes $ip --tail 30 | grep -c "$LXC: Failed"     # 0 after the apply (old rules: 2)
-kubectl get pods -n kube-system -o name | grep node-debugger-k8s-nuc14-0${ip: -1} | while read -r p; do kubectl delete -n kube-system $p; done
+trigger() {   # usage: trigger <ip>; prints the udevd failure-line count the uevent produced
+  local ip=$1 node=k8s-nuc14-0${1: -1} LXC="" DBG=""
+  talosctl logs udevd --nodes $ip > $W/udevd-pre-$ip.log
+  talosctl list /sys/class/net --nodes $ip | awk '{print $NF}' | grep -e '^lxc' > $W/lxc-$ip.txt
+  while read -r n; do [ "$(grep -c "$n: Failed" $W/udevd-pre-$ip.log)" = 0 ] && { LXC=$n; break; }; done < $W/lxc-$ip.txt
+  [ -n "$LXC" ] || { echo "NO_CLEAN_LXC"; return 1; }
+  DBG=$(kubectl debug node/$node -n kube-system --profile=sysadmin --image=busybox:1.37 -- sh -c "echo change > /sys/class/net/$LXC/uevent" 2>&1 | sed -n 's/.*debugging pod \([^ ]*\).*/\1/p')
+  kubectl wait pod/$DBG -n kube-system --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s || { echo "DEBUG_POD_NOT_SUCCEEDED $DBG"; return 1; }
+  sleep 5; echo "$LXC trigger_lines=$(talosctl logs udevd --nodes $ip | grep -c "$LXC: Failed")"
+  kubectl delete pod/$DBG -n kube-system
+}
 ```
 
-Delete only the `node-debugger-*` pod of this node.
+- **Demonstration, BEFORE the first apply in §3.4 (old rules live), on 192.168.55.13:** `trigger 192.168.55.13`
+  must print `trigger_lines=4`. That is the rps_cpus and rps_flow_cnt rules, 2 lines each ("Failed to find and pin
+  callout binary" + "Failed to execute"), the same 4 lines measured for a natural add on nuc14-02 2026-12-21.
+  Any other value means the instrument is not proven: STOP and do not apply.
+- **Fallback after an apply:** `trigger $ip` must print `trigger_lines=0`. A non-zero value is a §4.2 GATE_FAIL.
+- `NO_CLEAN_LXC` / `DEBUG_POD_NOT_SUCCEEDED`: the trigger did not run. That is not a pass; retry once, then STOP.
+- The function deletes only its own `node-debugger-*` pod.
 
 **3.7 Docs, after all three nodes pass §4.2.** The script is dry-tested on a scratch copy
-2026-12-21. Its 5 replacements plus the version header each matched exactly once. A second run
+2026-12-21. Its 8 replacements plus the version header each matched exactly once. A second run
 ABORTS, so it refuses to double-apply.
 
 ```bash
@@ -314,6 +363,12 @@ R = [
  ("**Expected**: `3ffff` (not `ffff`).\n\n**If failed**: Udev rule didn't run. Run manually: `echo 3ffff | tee /sys/class/net/*/queues/rx-*/rps_cpus` via toolbox pod.",
   "**Expected**: `00000` (RPS deliberately off since 2026-12, plan `talos-rps-udev-cleanup`).\n\n**If failed**: something re-enabled RPS. Find the source (`talosctl get machineconfig -o yaml | grep -i rps_`) before changing anything."),
  ("| Test 6 — RPS mask | `3ffff` |", "| Test 6 — RPS mask | `00000` (RPS off) |"),
+ ("| `patches/global/machine-network-rps.yaml` | Change mask `ffff` → `3ffff` |",
+  "| ~~`patches/global/machine-network-rps.yaml`~~ | Removed 2026-12 (plan `talos-rps-udev-cleanup`): its RUN rules never ran on Talos |"),
+ ('  - "@./patches/global/machine-network-rps.yaml"\n',
+  '  # machine-network-rps.yaml removed 2026-12 (plan talos-rps-udev-cleanup): its RUN rules never ran\n'),
+ ("(sysctls, kubelet reservations, RPS mask, `machine-intelgpu.yaml`, `machine-udev.yaml`)",
+  "(sysctls, kubelet reservations, `machine-intelgpu.yaml`, `machine-udev.yaml`; the RPS-mask patch was removed 2026-12, plan `talos-rps-udev-cleanup`)"),
 ]
 for old, new in R:
     n = t.count(old)
@@ -352,6 +407,18 @@ git show --stat HEAD       # exactly these 4 paths
 git push
 ```
 
+**3.8b Retire the plan the way the window agent retires every plan** (`.claude/agents/maintenance-window-agent.md`
+Step 4, item 4). The landing commit above already deletes the plan file (record `status: executed`
+in the execution record, since the file is gone). Then ack OpenClaw:
+
+```bash
+kubectl -n ai exec deploy/openclaw -c app -- \
+  /home/node/.openclaw/bin/home-operation resolve --issue talos-rps-udev-cleanup --by executed --note $(git rev-parse --short HEAD)
+```
+
+A failed `resolve` (OpenClaw pod rolling) MUST NOT trigger a rollback. Retry it once; if it still
+fails, leave it, because the next sweep's `reconcile` closes the issue.
+
 **3.9 Close the finding** (agent-authored rows never auto-close):
 
 ```bash
@@ -372,30 +439,40 @@ source runbooks/lib/sweep-pg-dsn.sh && sweep_pg_dsn_up >/dev/null 2>&1
 diff <(grep rx- $W/pre-state.txt) <(for n in 1 2 3; do ip=192.168.55.1$n; for q in 0 1 2 3; do echo "$ip rx-$q $(talosctl read /sys/class/net/enp86s0/queues/rx-$q/rps_cpus --nodes $ip) $(talosctl read /sys/class/net/enp86s0/queues/rx-$q/rps_flow_cnt --nodes $ip)"; done; done) && echo RPS_STATE_UNCHANGED
 ```
 
-PASS: `RPS_STATE_UNCHANGED`, with every line reading `00000 0`. This gate fails if anything wrote RPS
+Then, as an absolute check (the diff alone would pass if both sides were wrong the same way):
+
+```bash
+grep -c ' 00000 0$' $W/post-state.txt     # must print 12 (3 nodes x 4 queues)
+```
+
+(Write `$W/post-state.txt` with the same loop as §3.1, without the carrier line.)
+
+PASS: `RPS_STATE_UNCHANGED` and `12`. This gate fails if anything wrote RPS
 during the change. For example, a render that accidentally carried a working rule would print a diff
 line such as `3ffff 4096`.
 
 **4.2 The rules are gone from udevd, not just from the config file.** This is the property the change
 exists for. CONTENTS ASSERTION: a net-device add AFTER the apply produces 0 `/bin/sh` failure lines.
 It is measured per node by snapshotting the lxc set 60 s after the apply (after the rule reload),
-waiting for a NEW lxc veth (natural pod churn; §3.6 fallback after 15 min), then counting that
+waiting for a NEW lxc veth (natural pod churn; §3.6 fallback after 10 min), then counting that
 interface's failure lines in the udevd log:
 
 ```bash
 sleep 60
 talosctl list /sys/class/net --nodes $ip | awk '{print $NF}' | grep -e '^lxc' | sort > $W/b-$ip.txt
-for i in $(seq 1 30); do
+for i in $(seq 1 20); do
   talosctl list /sys/class/net --nodes $ip | awk '{print $NF}' | grep -e '^lxc' | sort > $W/a-$ip.txt
   comm -13 $W/b-$ip.txt $W/a-$ip.txt > $W/new-$ip.txt; [ -s $W/new-$ip.txt ] && break; sleep 30
 done
 talosctl logs udevd --nodes $ip > $W/udevd-$ip.log
-if [ ! -s $W/new-$ip.txt ]; then echo "INCONCLUSIVE: no new lxc in 15 min -> run §3.6"; else
+if [ ! -s $W/new-$ip.txt ]; then echo "INCONCLUSIVE: no new lxc in 10 min -> run trigger $ip (§3.6)"; else
   while read -r name; do c=$(grep -c "$name: Failed" $W/udevd-$ip.log); echo "$name binsh_lines=$c"; [ "$c" = 0 ] || echo "GATE_FAIL $ip"; done < $W/new-$ip.txt
 fi
 ```
 
-PASS: at least one new lxc, every one with `binsh_lines=0`, and no `GATE_FAIL`. **The gate can fail,
+PASS: at least one new lxc, every one with `binsh_lines=0`, and no `GATE_FAIL`. **On `GATE_FAIL`:
+STOP before the next node.** Do not apply further nodes. Run §5 (before-commit branch) on the nodes
+already applied, and report it: the rules are still being executed from somewhere. **The gate can fail,
 and this was measured.** On 2026-12-21 the identical loop, run on nuc14-02 with the old rules still
 live, caught new interface `lxce9d6fd7cce54` within 60 s and printed `binsh_lines=4`: the rps_cpus
 and rps_flow_cnt failures, 2 lines each. `INCONCLUSIVE` is not a pass. Use the §3.6 trigger, which
@@ -416,7 +493,7 @@ reads the persisted state.
 at the end), and no uplink alert fires:
 
 CONTROL: metric node_network_carrier_changes_total — `increase(node_network_carrier_changes_total{device="enp86s0"}[1h])` must be 0 on all 3 instances at the end of the window (live 2026-12-21: 8 / 2 / 8, one series per node, so an empty result is a scrape failure, not a pass).
-CONTROL: alertname NodeUplinkCarrierFlap — must not fire from the first apply until 45 min after the last.
+CONTROL: alertname NodeUplinkCarrierFlap — INFORMATIONAL only, not a gate: record whether it fired between the first apply and 45 min after the last. It is boot-guarded (> 35 min uptime) and scrape-dependent. The gates are the increase query below and the exact carrier_changes values in §3.5.
 
 ```bash
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090 >/dev/null 2>&1 & PF=$!; sleep 3
@@ -441,7 +518,14 @@ restores the dead rules exactly as they were.
 - **After the commit:** `git revert --no-edit <sha>`, then `git show --stat HEAD` (4 paths, plan file restored), `git push`, then
   `( cd kubernetes/bootstrap/talos && talhelper genconfig >/dev/null )` and
   `talosctl apply-config --mode=no-reboot --nodes 192.168.55.1N -f kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-0N.yaml`
-  for N = 3, 1, 2. Reopen the finding.
+  for N = 3, 1, 2. Reopen the finding. policy-cli has no `reopen`. `finding add` with the IDENTICAL
+  section/subsection/title re-derives the same fingerprint, so it creates a new open row under the same id `F-0bd64736`:
+  ```bash
+  .venv/bin/python3 runbooks/policy-cli.py finding add --section plan --subsection plan_driver --severity deferred --component talos \
+    --plan talos-rps-udev-cleanup \
+    --title 'Talos RPS udev rules never run: Talos has no /bin/sh, rps_cpus stays 00000 (docs claim 3ffff)'
+  ```
+  Confirm with `finding show F-0bd64736` (status `new`, `resolved_at None`).
 - **Confirm the cluster is back:** `talosctl get machineconfig --nodes=<ip> -o yaml | grep -c rps_cpus` reads `2` on every node, and
   a HEAD-render dry-run prints `No changes.` (as in §2.4). `rps_cpus` reads 00000 both before and after the rollback. That is expected:
   the restored rules are dead again.
