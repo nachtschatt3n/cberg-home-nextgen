@@ -358,7 +358,8 @@ The change itself (§3.5, §3.6, §3.7) is the same as before.
   own rule for them, and §2.5 checks that no re-login is in progress.
 - **CI is paused for the window and etcd is gated** at the start, right before the change, and
   between tiers (§1.7, §3.0, §2.3, §3.5). This adds one item to the GO.
-- **All git steps run through one tested script** (§11, tests listed there), and every way
+- **All git steps run through one tested script in a private clone** (§11, tests listed there), so no
+  other session's commit or edit can mix with them. Every way
   out of the plan un-pauses CI (§3.11).
 - References to plans that no longer exist are gone, and six open plans that change the
   same objects or the layer below were added to `conflicts_with`.
@@ -404,17 +405,23 @@ for f in lh-fulldetach.py etcd-gate.py tier-volumes.py edit.py lhpc-git.sh; do
 done; wc -l $W/lh-fulldetach.py $W/etcd-gate.py $W/tier-volumes.py $W/edit.py $W/lhpc-git.sh   # none of them 0
 ```
 
+**Blocks that can take longer than 10 minutes** (the tier loops in §3.3 and §3.8, the waits in
+§3.4 and §3.7): a foreground call ends after 10 minutes at most. Run them in the background with the
+output in a file, or run gate, scale and wait as separate calls. Never start the next tier before
+the last one has ended.
+
 **Order and times** (Europe/Berlin, 2026-12-27):
 
 | When | What |
 |---|---|
-| 07:30-08:15 | §2.0, §2.2, then the GO (§2.1). All before the pause is pushed. |
-| by 08:15 | §3.0: pause CI. Approved by the operator as a step before the window, so Step 0 stays the first step of the window itself. |
-| 09:00 | Window opens: Step 0. |
+| 07:30-08:15 | The `daily-operation` session on the Mac: helper files (above), §2.0, §2.2, asks for the GO (§2.1). All before the pause is pushed. |
+| by 08:15 | The same session: §3.0, pause CI. Needs the operator's approval (§2.1 item 6). Step 0 stays the first step of the window itself. |
+| 09:00 | It hands over to the window agent: the GO text, the pause SHA, the §2.0/§2.2 results and `$W`. Window opens: Step 0. |
 | about 09:20 | §2.0 again, then §2.3-§2.7 and §3.1. |
 | **10:25** | **Cut-off: §3.2 has started, or the plan is deferred and §3.11 runs.** From §3.2 on the plan needs 155 min; 10:25 + 155 min = 13:00, the end of the window. |
 
-If the GO for the pause is not there by 08:15, the plan does not run on this date.
+If the GO for the pause is not there by 08:15, the plan does not run on this date. Until the
+window agent has confirmed the handover, the `daily-operation` session owns the un-pause (§3.11).
 **Any STOP or FAIL in this section after §3.0, a failed premise, or a failed Step 0: do
 §3.11 (un-pause CI), then defer the plan.**
 
@@ -506,8 +513,9 @@ Live 2026-12-21: 1 and 0; a nonexistent path under the same directory printed 0.
 in the repo changes). Must print exactly the 4 changed lines of §1.3:
 
 ```bash
-git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml > $W/hr-head.yaml
-git rev-parse HEAD > $W/head-render.txt
+bash $W/lhpc-git.sh sync                       # PASS: "sync OK ..."; $W/repo is now exactly origin/main
+git -C $W/repo show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml > $W/hr-head.yaml
+git -C $W/repo rev-parse HEAD > $W/head-render.txt
 cp $W/hr-head.yaml $W/hr-scratch.yaml
 python3 -I $W/edit.py $W/hr-scratch.yaml
 yq '.spec.values' $W/hr-head.yaml > $W/v-before.yaml
@@ -579,7 +587,7 @@ If ZERO above also names `backup/icloud-docker-mu` or `-andrea`, or a pod
 kubectl get settings.longhorn.io -n storage priority-class auto-delete-pod-when-volume-detached-unexpectedly -o custom-columns=N:.metadata.name,V:.value,A:.status.applied > $W/settings-pre.txt
 kubectl get pods -n storage -o custom-columns='N:.metadata.name,PC:.spec.priorityClassName,P:.spec.priority' > $W/storage-pods-pre.txt
 kubectl get instancemanagers.longhorn.io -n storage -o custom-columns='N:.metadata.name,NODE:.spec.nodeID,IMG:.spec.image,S:.status.currentState' > $W/im-pre.txt
-git rev-parse HEAD > $W/head-pre.txt
+git -C $W/repo rev-parse HEAD > $W/head-pre.txt
 kubectl exec deploy/postgresql -n databases -- psql -U postgres -Atc 'select count(*) from pg_database' > $W/pg-dbcount-pre.txt   # 2026-12-21: 10
 kubectl get cronjob -A -o jsonpath='{range .items[?(@.spec.suspend==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | sort > $W/cj-susp-pre.txt   # 2026-12-21: 5, all in media
 .venv/bin/python3 runbooks/lib/ha-integration-gate.py snapshot --out $W/ha-pre.json   # read-only; must print entry/entity counts and exit 0
@@ -615,7 +623,7 @@ through home-operation (still up now). It works even if this session is gone:
 CI is paused for the Longhorn window. Deadline: 2026-12-27 13:30. If nobody has told you by then
 that CI runs again, run this on the Mac:
   cd /Volumes/MacOffload/code/cberg-home-nextgen
-  awk '/^## / && index($0,"Appendix: `lhpc-git.sh`"){s=1} s&&/^```bash$/{f=1;next} f&&/^```$/{exit} f' runbooks/maintenance/plans/longhorn-priority-class-critical.md > /tmp/lhpc-git.sh
+  sed -n '/^#!\/bin\/bash$/,/^echo "\$1 OK/p' runbooks/maintenance/plans/longhorn-priority-class-critical.md > /tmp/lhpc-git.sh
   bash /tmp/lhpc-git.sh unpause
 The last line must start with "unpause OK". If it says STOP, send me that line.
 ```
@@ -632,10 +640,10 @@ kubectl get pods -A | grep -e '^ci-runner ' -e '^arc-build ' | grep -v Completed
 ```
 
 `STOP:` instead of `pause OK` = CI is not paused by us: read the line, fix it, run it again,
-or do not start the plan. What the script does (§11): pull with `--rebase --autostash`, refuse
-if another session has uncommitted changes in one of the 6 files, edit, commit only these 6
-files, push (after a rejected push: pull and push again, 3 times), and only then record the
-SHA, found by its subject and checked for exactly these 6 files.
+or do not start the plan. What the script does (§11): it works in its own clone `$W/repo`, sets it
+to origin/main, edits, commits only these 6 files, pushes (after a rejected push: rebase and push
+again, 3 times), and only then records the SHA, found by its subject and checked for exactly
+these 6 files. The shared checkout is not touched and does not need to be clean.
 
 Dry-tested 2026-12-21 on scratch copies: 8 changed lines in 6 files; chart 0.15.1 renders
 `minRunners: 0` and `maxRunners: 0` for all 5; with `pods: "0"` the shard trigger's own
@@ -672,7 +680,7 @@ so it must not run while ES restarts.
 
 ```bash
 bash $W/lhpc-git.sh sync      # PASS: "sync OK ...". STOP = fix it before going on
-git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml | cmp - $W/hr-head.yaml && [ "$(git rev-parse HEAD)" = "$(cat $W/head-render.txt)" ] && echo SAME || echo "HEAD moved: run 2.4b again"
+git -C $W/repo show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml | cmp - $W/hr-head.yaml && [ "$(git -C $W/repo rev-parse HEAD)" = "$(cat $W/head-render.txt)" ] && echo SAME || echo "HEAD moved: run 2.4b again"
 ```
 
 ```bash
@@ -712,8 +720,10 @@ Then for `t=4`, `3`, `2`, `1`, `0`, one at a time:
 ```bash
 t=4
 ok=; for i in $(seq 1 15); do python3 -I $W/etcd-gate.py live 30 && { ok=1; break; }; sleep 30; done    # at most 15 min
-if [ -n "$ok" ]; then zsh -x $W/down-t$t.txt 2>&1 | tee -a $W/log-down.txt; else echo "HELD: tier $t not scaled down. Go to 5.5"; fi
-for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t detached/unknown > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+if [ -n "$ok" ]; then
+  zsh -x $W/down-t$t.txt 2>&1 | tee -a $W/log-down.txt
+  for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t detached/unknown > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+else echo "HELD: tier $t not scaled down. Go to 5.5"; fi
 # PASS: "TIER4 volumes=45 bad=0 PASS" (t3 7, t2 6, t1 22, t0 1). FAIL after 10 min names each volume that is still attached.
 ```
 
@@ -767,8 +777,8 @@ python3 -I $W/etcd-gate.py live 120   # PASS: last line "ETCD-GATE live PASS", e
 It requires per member: has a leader, 0 leader changes and fsync p99 below 50 ms during
 the 120 s; and a clean `talosctl etcd status`. Tested 2026-12-21: PASS (24 / 15 / 13 ms);
 a delta with slow writes gives 832 ms and a delta without writes gives infinity, both BAD.
-On WAIT: repeat for up to 15 min. Still WAIT: end the outage by §5.5. The repo file is not
-touched before the PASS, so nothing uncommitted stays in the shared checkout.
+On WAIT: repeat for up to 15 min. Still WAIT: end the outage by §5.5. Nothing is
+committed before the PASS.
 
 **After the PASS**, edit, commit and push in one step:
 
@@ -777,15 +787,16 @@ bash $W/lhpc-git.sh change    # PASS: 1 file, 22 insertions, 1 deletion; last li
 cat $W/head-change.txt        # one SHA. Copy it into the window record.
 ```
 
-It pulls, checks that `kubernetes/apps/storage/longhorn/app/helmrelease.yaml` is still the
+It sets `$W/repo` to origin/main, checks that `kubernetes/apps/storage/longhorn/app/helmrelease.yaml` is still the
 file from §2.4b, runs `edit.py` (§10), checks that the result equals the rendered scratch
 copy, commits only this file, pushes, and records the SHA by subject. The edit changes the
 inert mirror line and appends the top-level block; it asserts both anchors.
 
-- `STOP: ... edit is taken back` with "moved since the render proof": run §2.4b again, then this.
-- `STOP: push failed; our local commit is taken back`: nothing changed. Try again for 10 min, then §5.5.
-- `STOP: PUSH STATE UNKNOWN` (GitHub not reachable): go to §5.5, whose first step repeats
-  the undo until it says OK.
+- `STOP: edit or commit failed` with "moved since the render proof": run §2.4b again, then this.
+- `STOP: push failed; nothing changed` or `GitHub not reachable ...; nothing changed`: try again for
+  10 min, then §5.5.
+- `STOP: PUSH STATE UNKNOWN`: GitHub went away during the push, so the commit may or may not be on
+  origin. Go to §5.5. It tries the undo for 5 min at most and then ends the outage in any case.
 
 If the webhook has not moved `storage/longhorn` to the new revision within 5 min,
 run `flux reconcile kustomization longhorn -n storage --with-source`. That is
@@ -826,14 +837,16 @@ PASS, all of:
 ```bash
 t=0
 ok=; for i in $(seq 1 10); do python3 -I $W/etcd-gate.py live 30 && { ok=1; break; }; sleep 30; done    # at most 10 min
-if [ -n "$ok" ]; then zsh -x $W/up-t$t.txt 2>&1 | tee -a $W/log-up.txt; else echo "HELD: tier $t not scaled up, see below"; fi
-for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t attached/healthy > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+if [ -n "$ok" ]; then
+  zsh -x $W/up-t$t.txt 2>&1 | tee -a $W/log-up.txt
+  for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t attached/healthy > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+  python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES after tiers 0-4: 77, 55, 49, 42, 0 (repeat until the pods are Ready)
+else echo "HELD: tier $t not scaled up, see below"; fi
 # PASS: "TIER0 volumes=1 bad=0 PASS" (t1 22, t2 6, t3 7, t4 45). FAIL after 10 min names each stuck volume: §5.2
-python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES after tiers 0-4: 77, 55, 49, 42, 0 (repeat until the pods are Ready)
 ```
 
-`HELD` after 10 min: if every member line shows `has_leader=1`, run the tier's `zsh -x` line by
-hand and go on, because the outage must end. If a member has no leader, wait for it. A volume that is stuck detached, attaching or degraded fails the tier gate.
+`HELD` after 10 min: if every member line shows `has_leader=1`, run the three lines
+inside `then` by hand and go on, because the outage must end. If a member has no leader, wait for it. A volume that is stuck detached, attaching or degraded fails the tier gate.
 Counts computed 2026-12-21 from the live inventory; another inventory gives other numbers.
 Tested the same day: all five tiers PASS on the running cluster; asking tier 2 for
 `detached/unknown` printed 6 volumes and FAIL; an unknown tier (no volumes) is a FAIL.
@@ -884,12 +897,8 @@ kubectl get resourcequota ci-runner-quota -n ci-runner -o jsonpath='{.spec.hard.
 
 The script stops if it finds no pause commit while CI is still paused in git, or if the
 commit does not hold exactly the 6 files. It never undoes "the last commit". Running it
-twice is safe. If it stops with "pull failed" because of files of another session, run it from
-a fresh clone; this shared checkout stays as it is:
-
-```bash
-git clone "$(git remote get-url origin)" $W/clone && git -C $W/clone config core.hooksPath .githooks && REPO=$W/clone bash $W/lhpc-git.sh unpause
-```
+twice is safe. If it says "clone damaged" and GitHub answers, `rm -rf $W/repo` and run it again: the
+clone holds nothing that is needed.
 
 Queued jobs start at once. So if volumes are still rebuilding (§4.8 `degraded|faulted` above
 0), wait with this step, but only until 13:00. **At the end of the window CI is un-paused**,
@@ -1075,7 +1084,8 @@ bash $W/lhpc-git.sh unchange  # PASS: 1 file, 1 insertion, 22 deletions; last li
 ```
 
 The script finds the commit by its subject and stops if it is missing although §3.5 recorded
-one, or if it holds any other file than `helmrelease.yaml`.
+one, or if it holds any other file than `helmrelease.yaml`. If it is not OK within 5 min (GitHub not
+reachable), do not wait: go on with §3.8 and undo later, as in §5.5.
 
 Longhorn re-applies `longhorn-critical` immediately because all volumes are
 still detached. Confirm with the §3.6/§3.7 gates inverted: Setting
@@ -1117,8 +1127,9 @@ window (the revert commit replaces §3.5). Do not hand-edit pod priorities.
 The revert itself restarts nothing in `home-automation`; the later
 window's scale-up does, so that window runs the §5.1 `--after-rollback` gate
 (REVERTED_AT = its home-assistant scale-up line) instead of §4.9.
-Recreating a pod does not help: Longhorn rebuilds IM pods from the Setting
-value, which sticks to the last APPLIED class until a full detach.
+Do not delete an instance-manager pod by hand to speed this up: every volume with an engine or
+replica on that node would lose it. (A pod that is rebuilt for another reason, for example a node
+reboot, does come back with the current Setting value, applied or not: `createGenericManagerPodSpec`.)
 
 5.4 **Voice-link gate exit 1** (§4.9), notify-only. Exit 1 after the gate's
 own button repairs (max 2 presses per device) => NO Home Assistant restart of
@@ -1140,20 +1151,38 @@ planner rule should say what exit 1 means for a plan that restarts HA without
 changing it.
 
 5.5 **Aborting mid-scale-down** (e.g. etcd storm, a pod that will not stop).
-First make sure that no Longhorn change is left in the shared checkout or in git:
+**The outage must end, with or without GitHub.** First undo a Longhorn commit, if there can be one:
 
 ```bash
-F=kubernetes/apps/storage/longhorn/app/helmrelease.yaml
-git diff --quiet HEAD -- $F && echo CLEAN || echo DIRTY
-bash $W/lhpc-git.sh unchange      # last line "unchange OK"; "no commit to undo" is normal before §3.5
-git diff --quiet HEAD -- $F && echo CLEAN || echo DIRTY    # PASS: CLEAN
+if [ -e $W/head-change.pre ]; then            # written by `change` just before it commits, removed when undone
+  end=$(( $(date +%s) + 300 ))
+  until bash $W/lhpc-git.sh unchange; do
+    [ $(date +%s) -ge $end ] && { echo "NOT UNDONE YET: scale up now, undo later"; break; }; sleep 20
+  done
+else echo "nothing was pushed, nothing to undo"; fi
+ls $W/head-change.pre    # nothing left to undo = "No such file or directory"
 ```
 
-It takes back only this plan's lines. If it stops because other lines remain in the file,
-they belong to another session: read `git diff -- $F`, take out only this plan's lines, leave
-the rest. Then run the `up` list for the tiers already taken down, in tier order 0 -> 4 with
-the same gates (§3.8), then `cmds-resume.txt` (§3.9), then un-pause CI (§3.11). Confirm with
-§4.4/§4.5.
+(If `$W` was lost, run `lhpc-git.sh unchange` in any case: it finds the commit by its subject.)
+
+Then run the `up` list for the tiers already taken down, in tier order 0 -> 4 with the same gates
+(§3.8), then `cmds-resume.txt` (§3.9). If the undo was still open, run `unchange` again now, after
+the last tier, and repeat it until it says OK. Then un-pause CI (§3.11). Confirm with §4.4/§4.5.
+Do not run `change` again in this window once a tier has been scaled up.
+
+Why a late undo is safe (longhorn-manager v1.12.2, read 2026-12-21):
+
+- `updatePriorityClass` checks `AreAllVolumesDetachedState` before it touches any pod. With one
+  volume attached it returns an error and changes nothing; the Setting then shows the new value
+  with `applied=false`.
+- One exception: the instance-manager controller replaces an instance-manager pod by itself if its
+  class differs and **no** engine or replica runs on it (`areDangerZoneSettingsSyncedToIMPod`).
+  Such a pod serves no volume, so nothing is interrupted.
+- What a late undo does restart is the `longhorn-manager` DaemonSet, because the chart sets its
+  class directly. Running volumes keep their engines, but attaching is slower meanwhile. That is
+  why the undo waits until after the last tier.
+- If the commit reached the cluster while everything was detached, the pods already have
+  2000001000 and keep it until the next full detach. That is harmless; §5.3 describes how to finish.
 
 Voice link: decide BEFORE the first `up` tier whether Home Assistant was stopped:
 
@@ -1220,8 +1249,8 @@ un-pause is independent of the Longhorn commit.
   (live 2026-12-21: empty and `false`).
 - **Nightly plans before 12-27** (pgvector-fleet 12-22, absenty-drop-npm-runtime 12-23, esphome 12-24) touch
   inventoried workloads. The inventory is taken fresh in §2.5, so no edit is needed here.
-- **Auto-update Step 0** runs first in every window; only the CI pause comes earlier, as an
-  operator-approved step before the window opens (§2.1 item 6). If Step 0 fails, do §3.11. It must not merge a
+- **Auto-update Step 0** runs first in every window; only the CI pause comes earlier, as a
+  step that needs the operator's approval, before the window opens (§2.1 item 6). If Step 0 fails, do §3.11. It must not merge a
   Longhorn, kube-prometheus-stack, ECK or Flux bump into this slot, and any
   Step-0 auto-revert must complete BEFORE §3.2 starts. If Step 0 touched any
   workload in the inventory, re-run §2.5 (`inventory`) so the recorded replica
@@ -1636,29 +1665,39 @@ p.write_text(t)
 
 ## 11) Appendix: `lhpc-git.sh` (all git steps)
 
-Used by §3.0, §3.2, §3.5, §3.11, §5.1 and §5.5. Tested 2026-12-21 under bash 3.2 in a scratch
-repo with a bare origin, a dirty file, a file staged by "another session" and a second clone
-that pushes in between:
+Used by §2.4b, §3.0, §3.2, §3.5, §3.11, §5.1 and §5.5. It works in a private clone, `$W/repo`, and
+starts every action from origin/main, so leftovers of an earlier run never reach GitHub. Tested
+2026-12-21 under bash 3.2 against a scratch origin (GitHub was only read):
 
-- pause, change, unpause, unchange with a rejected first push: pulled, pushed again, recorded SHA
-  is on origin; dirty and staged files of others untouched (one that both sides changed is reported).
-- unpause after other commits, after losing `$W`, twice in a row, and with an open conflict of
-  another session: correct commit undone, net change of the 6 files 0. With that conflict open
-  and origin moved: STOP, and the fresh clone from §3.11 worked.
-- push never possible, or a clash in the same file: STOP, local commit taken back, no rebase left open.
-- edit without commit: only this plan's lines removed, a foreign line in the same file kept.
-- foreign uncommitted change in one of the files, file moved since the render proof, or CI paused
-  by an unknown commit: STOP.
+- **Shared checkout** with a foreign unpushed commit, a staged and a dirty file: none of it reached
+  origin, and the checkout was unchanged after all runs.
+- **Rejected push** for pause, unpause and change: rebased, pushed again, recorded SHA is on origin.
+  The same line changed by someone else in between: STOP, nothing of ours on origin.
+- **Offline**: before the start, STOP and no `.pre` file. During the push, once with the commit landed
+  and once not: STATE UNKNOWN, undo STOPs while offline and is OK afterwards; origin is as before. The
+  §5.5 block gave up at its time limit and was OK later. An unreachable address fails in 10 s per try.
+- **`$W` wiped** after pause and after change: found by subject and undone. Wiped and offline: STOP.
+- Every action twice in a row: no second commit. A crash with an uncommitted edit or an unpushed
+  commit: thrown away, and `unpause` did not send the unpushed Longhorn commit.
+- File moved since the render proof, the same lines edited later by someone else, CI paused by an
+  unknown commit, damaged clone: STOP. After `rm -rf $W/repo` the damaged clone worked again.
+- All four actions with the real files and the real commit hooks, pushed to a local copy of this
+  repo: 6 and 1 files as expected, net change 0. The first clone from GitHub took 6 s (42 MB).
 
 ```bash
 #!/bin/bash
-# Git steps of plan longhorn-priority-class-critical, for the shared checkout.
+# Git steps of plan longhorn-priority-class-critical, in a private clone ($W/repo).
 #   lhpc-git.sh sync | pause | unpause | change | unchange
-# Last line is "<action> OK ..." (exit 0) or "STOP: ..." (exit 1). It never rewrites history, never
-# force-pushes, and only commits the files listed below.
+# Last line is "<action> OK ..." (exit 0) or "STOP: ..." (exit 1). It never force-pushes, never
+# touches the shared checkout, and only commits the files listed below. Every action starts from
+# origin's state: whatever an earlier run left unpushed in the clone is thrown away.
 W=${W:-/tmp/longhorn-priority-class-critical}; mkdir -p "$W"
-cd "${REPO:-/Volumes/MacOffload/code/cberg-home-nextgen}" || { echo "STOP: no repo"; exit 1; }
 unset SWEEP_PG_DSN GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
+export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3'   # offline = fail fast
+SHARED=${SHARED:-/Volumes/MacOffload/code/cberg-home-nextgen}; REPO=$W/repo      # private clone: no other session commits here
+[ -d "$REPO/.git" ] || { git clone -q --reference-if-able "$SHARED" "$(git -C "$SHARED" remote get-url origin)" "$REPO" \
+  && git -C "$REPO" config core.hooksPath .githooks; } || { echo "STOP: clone failed, nothing changed"; exit 1; }
+cd "$REPO" || { echo "STOP: no repo"; exit 1; }
 B=kubernetes/apps
 CI=("$B/arc-build/absenty-build-runners/app/helmrelease.yaml" "$B/arc-build/rainbow-rescue-build-runners/app/helmrelease.yaml"
     "$B/arc-build/the-ninth-banner-build-runners/app/helmrelease.yaml" "$B/ci-runner/the-ninth-banner-browser-runners/app/helmrelease.yaml"
@@ -1667,22 +1706,19 @@ LH=("$B/storage/longhorn/app/helmrelease.yaml")
 S_PAUSE='chore(ci-runner): pause CI for the Longhorn full-detach window'
 S_CHANGE='feat(longhorn): priority class system-node-critical for system pods'
 stop() { echo "STOP: $*"; exit 1; }
-rebasing() { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }
+abort_rebase() { if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then git rebase --abort; fi; }
 
-sync() {                                   # pull; a failed pull leaves no half-done rebase of ours behind
-  rebasing && stop "a rebase of another session is in progress; wait for it, do not abort it"
-  local out rc
-  out=$(git pull --rebase --autostash 2>&1); rc=$?; echo "$out" | tail -6
-  case "$out" in *"utostash resulted in conflicts"*)
-    echo "WARN: another session's changes are kept as git says above. Do not drop them; name them in the window record.";; esac
-  [ $rc -eq 0 ] && return 0
-  rebasing && git rebase --abort
-  git fetch -q && git merge-base --is-ancestor '@{u}' HEAD && { echo "pull refused, but nothing new on origin: going on"; return 0; }
-  return 1
+sync() {                                   # clone = origin, exactly
+  abort_rebase
+  git fetch -q || return 1
+  git reset -q --hard '@{u}'
 }
-push() {                                   # a rejected push: pull, then push again, 3 tries
+push() {                                   # a rejected push: rebase onto origin, then push again, 3 tries
   local i
-  for i in 1 2 3; do git push && return 0; echo "push rejected, try $i"; sync || return 1; done
+  for i in 1 2 3; do
+    git push -q && return 0
+    echo "push rejected, try $i"; git pull -q --rebase || { abort_rebase; return 1; }
+  done
   return 1
 }
 files_of() { git show --format= --name-only "$1" | sort; }
@@ -1693,66 +1729,47 @@ find_ours() {                              # find_ours SUBJECT SINCE FILE... -> 
   [ "$(files_of "$c")" = "$(printf '%s\n' "$@" | sort)" ] || return 2
   echo "$c"
 }
-pushed() { git merge-base --is-ancestor "$1" '@{u}'; }
-drop_local() {                             # take back OUR newest, never-pushed commit; refuses if anything sits on top of it
-  git fetch -q || return 1                 # without a fetch we cannot know that it was not pushed
-  pushed "$1" && return 1
-  git update-ref -m "drop unpushed $1" HEAD "$1^" "$1" 2>/dev/null || return 1    # only if HEAD is still exactly this commit
-  git show --format= "$1" | git apply -R --index
-}
-clean() { git diff --quiet HEAD -- "$@" || stop "uncommitted changes of another session in: $(git diff --name-only HEAD -- "$@" | tr '\n' ' ')"; }
+reverses() { git show --format= "$1" | git apply -R --check 2>/dev/null; }      # is the commit still in effect?
 
 apply_and_push() {                         # apply_and_push RECORD SUBJECT EDIT_FN FILE...
-  local rec=$1 subj=$2 fn=$3 pre c ok; shift 3
-  sync || stop "pull failed, nothing changed; fix it and run again"
-  clean "$@"
-  pre=$(git rev-parse HEAD); echo "$pre" > "$W/$rec.pre"; rm -f "$W/$rec.txt" "$W/$rec.diff"
-  $fn "$@"; ok=$?
-  git diff -- "$@" > "$W/$rec.diff"
-  if [ $ok -ne 0 ] || ! git commit --only "$@" -m "$subj (plan longhorn-priority-class-critical)" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
-    [ -s "$W/$rec.diff" ] && git apply -R "$W/$rec.diff"
-    stop "edit or commit failed; the edit is taken back"
+  local rec=$1 subj=$2 fn=$3 c; shift 3
+  sync || stop "GitHub not reachable or clone damaged; nothing changed"
+  if [ -s "$W/$rec.pre" ] && c=$(find_ours "$subj" "$(cat "$W/$rec.pre")" "$@") && reverses "$c"; then
+    echo "already on origin"; echo "$c" > "$W/$rec.txt"; git show --stat --format='%H %s' "$c"; return 0
   fi
-  find_ours "$subj" "$pre" "$@" > /dev/null || stop "commit not found by subject, or wrong files: git log -3 --stat"
+  git rev-parse HEAD > "$W/$rec.pre"; rm -f "$W/$rec.txt"      # .pre exists = from here on a commit of ours may be on origin
+  if ! $fn "$@" || ! git commit -q --only "$@" -m "$subj (plan longhorn-priority-class-critical)" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
+    git reset -q --hard '@{u}'; rm -f "$W/$rec.pre"; stop "edit or commit failed; nothing changed"
+  fi
   if ! push; then
-    c=$(find_ours "$subj" "$pre" "$@")
-    drop_local "$c" && stop "push failed; our local commit is taken back, nothing changed"
-    git fetch -q && pushed "$c" || stop "PUSH STATE UNKNOWN for $c. Any session's next push may send it: run the undo action until it says OK"
+    git fetch -q || stop "PUSH STATE UNKNOWN: GitHub is not reachable"
+    if ! git merge-base --is-ancestor HEAD '@{u}'; then
+      git reset -q --hard '@{u}'; rm -f "$W/$rec.pre"; stop "push failed; nothing changed"
+    fi
   fi
-  c=$(find_ours "$subj" "$pre" "$@") || stop "pushed, but the commit is not found by subject; read git log -5 --stat"
+  c=$(find_ours "$subj" "$(cat "$W/$rec.pre")" "$@") || stop "pushed, but the commit is not found by subject; read git -C $REPO log -5 --stat"
   echo "$c" > "$W/$rec.txt"; git show --stat --format='%H %s' "$c"
 }
 undo() {                                   # undo RECORD SUBJECT FILE...
   local rec=$1 subj=$2 c since=; shift 2
+  sync || stop "GitHub not reachable or clone damaged; nothing undone"
   [ -s "$W/$rec.pre" ] && since=$(cat "$W/$rec.pre")
-  c=$(find_ours "$subj" "$since" "$@"); local found=$?
-  if [ $found -eq 1 ] && [ -s "$W/$rec.diff" ] && ! git diff --quiet HEAD -- "$@" && git apply -R --check "$W/$rec.diff" 2>/dev/null; then
-    git apply -R "$W/$rec.diff" && echo "uncommitted edit taken back"      # crash between edit and commit; other lines stay
-  fi
-  if ! sync; then
-    [ $found -eq 0 ] && drop_local "$c" && { echo "unpushed commit $c taken back"; return 0; }
-    stop "pull failed; nothing undone"
-  fi
   c=$(find_ours "$subj" "$since" "$@")
   case $? in
     1) if [ "$rec" = ci-pause ]; then git grep -q -e '^    maxRunners: 0$' -e '^    pods: "0"$' HEAD -- "$@" && stop "CI is paused in git, but no pause commit is found by subject"
        elif [ -s "$W/$rec.txt" ]; then stop "$(cat "$W/$rec.txt") was recorded, but is not found by subject"; fi
-       git diff --quiet HEAD -- "$@" || stop "no commit to undo, but uncommitted lines remain in: $(git diff --name-only HEAD -- "$@" | tr '\n' ' '). Read git diff; take out only this plan's lines by hand"
-       echo "no commit to undo"; return 0;;
+       rm -f "$W/$rec.pre"; echo "no commit to undo"; return 0;;
     2) stop "commit found, but its file list is not the expected one";;
   esac
-  clean "$@"
-  if ! git show --format= "$c" | git apply -R --check 2>/dev/null; then
+  if ! reverses "$c"; then
     git show --format= "$c" | git apply --check 2>/dev/null || stop "$c does not reverse cleanly; someone edited these files"
-    echo "$c is already undone"
-  else
-    git show --format= "$c" | git apply -R || stop "reverse apply failed"
-    git commit --only "$@" -m "Revert: $subj" -m "Undoes $c (plan longhorn-priority-class-critical)." \
-      || { git show --format= "$c" | git apply; stop "revert commit failed; files are as before"; }
-    [ "$(files_of "$(git log -1 --format=%H --grep="^Revert: $subj" "$c..HEAD")")" = "$(printf '%s\n' "$@" | sort)" ] || stop "revert commit has the wrong files"
+    echo "$c is already undone"; rm -f "$W/$rec".{pre,txt}; return 0
   fi
+  git show --format= "$c" | git apply -R || stop "reverse apply failed"
+  git commit -q --only "$@" -m "Revert: $subj" -m "Undoes $c (plan longhorn-priority-class-critical)." || stop "revert commit failed; nothing undone"
+  [ "$(files_of HEAD)" = "$(printf '%s\n' "$@" | sort)" ] || stop "revert commit has the wrong files; not pushed"
   push || stop "revert NOT PUSHED; run this action again"
-  git log -1 --format='%H %s' --grep="^Revert: $subj" HEAD
+  rm -f "$W/$rec".{pre,txt}; git log -1 --stat --format='%H %s' --grep="^Revert: $subj" HEAD
 }
 
 edit_ci() {
@@ -1766,7 +1783,7 @@ edit_lh() {                                # the file must equal the one whose r
 }
 
 case "$1" in
-  sync)     sync || stop "pull failed; nothing else was changed";;
+  sync)     sync || stop "GitHub not reachable or clone damaged; nothing changed";;
   pause)    apply_and_push ci-pause "$S_PAUSE" edit_ci "${CI[@]}";;
   unpause)  undo ci-pause "$S_PAUSE" "${CI[@]}";;
   change)   apply_and_push head-change "$S_CHANGE" edit_lh "${LH[@]}";;
