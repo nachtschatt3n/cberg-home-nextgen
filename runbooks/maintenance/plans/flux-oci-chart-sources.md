@@ -74,7 +74,6 @@ conflicts_with:
   - longhorn-priority-class-critical  # (a)+(b) same helmrelease/longhorn; full storage downtime
   - grafana-14.9.0                    # (a) same helmrelease/grafana (Stage 5 re-source + roll)
   - open-webui-0.14.0                 # (a) same helmrelease/open-webui (Stage 5 re-source + roll)
-  - otel-operator-0.29.1              # (a) same helmrelease/otel-operator (Stage 5 chartRef)
   - nextcloud-notify-push-35.0.4      # (a) same helmrelease/nextcloud (Stage 5 re-source)
   - redis-fleet-8.12.2                # (a) leg 9 edits helmrelease/open-webui, re-sourced + rolled in Stage 5
   - mac-tooling-pins-2026-11          # (c) swaps the flux/helm render-validation gate for every commit
@@ -87,6 +86,7 @@ conflicts_with:
   - pgvector-fleet-1.0.0              # (b) cluster-meta wait gate + longhorn/cilium roll under its git-revert rollback
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
+  # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
                                        # does not have today (spec.verify fails CLOSED), and

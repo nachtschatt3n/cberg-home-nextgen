@@ -86,10 +86,10 @@ conflicts_with:
   - nextcloud-notify-push-35.0.4      # (a) same HR nextcloud (its temporary remediation/startupProbe values)
   - otbr-0.4.0                        # (a) same HR otbr; (c) §3.0.0 steps 6/8 no-Helm-upgrade gate
   - otbr-thread-rcp-recovery          # (a) same HR otbr (its step 3.5 Helm upgrade); (c) §4.1 revision-identity gate
-  - otel-operator-0.29.1              # (a) same HR otel-operator; (c) §3.0.0 step 6/8 no-Helm-upgrade gate
   - pgvector-fleet-1.0.0              # (a) same HRs office/affine-pg + sure-pg; (c) §4.1 revision-identity gate
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (a) same HR trmnl-ha; (c) rev-gate no-Helm-upgrade gate, P1 must be last HR change
+  # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the
                                       # same manifests, it merely starts to notice edits
@@ -221,6 +221,8 @@ premises:
     run: head -c 4 /Users/mu/.local/share/mise/installs/aqua-fluxcd-flux2/2.9.6/flux | wc -c
     expect_matches: '^\s*4\s*$'   # 4 bytes read = the binary exists; a missing file prints 0
 generated: "2026-12-12"
+needs_replan: "premise-fail: all-helmreleases-ready: got '129 True\\n   1 Unknown', want match /^\\s*[0-9]+ True\\s*$/"
+needs_replan_since: "2026-12-21"
 ---
 
 # Helm drift detection: fix the SSA-rejected charts -> warn -> ignore rules -> enabled, cluster-wide

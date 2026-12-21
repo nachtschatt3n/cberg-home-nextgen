@@ -163,6 +163,8 @@ sops_refs:
   - docs/sops/self-built-image-rebuild.md
   - docs/sops/application-update.md
 generated: "2026-08-18"
+needs_replan: "premise-fail: artifact-under-test-is-unchanged: got 'ghcr.io/nachtschatt3n/absenty:production-20261221124840', want exactly 'ghcr.io/nacht; baseline-pod-soaked-24h-clean: got 'ghcr.io/nachtschatt3n/absenty:production-20261221124840 start=2026-12-21T13:18:24Z re; production-source-is-unchanged: got '"
+needs_replan_since: "2026-12-21"
 ---
 
 # absenty: take npm out of the production runtime layer

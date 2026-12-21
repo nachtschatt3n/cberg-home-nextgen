@@ -146,6 +146,8 @@ premises:
     why: The one FIDELITY exception allowed in section 2 is exactly this patch; anything else is unexplained.
     run: kubectl get helmrelease -n ai openclaw -o jsonpath='{.spec.postRenderers[0].kustomize.patches[0].patch}' | grep -c progressDeadlineSeconds
     expect_exact: "1"
+needs_replan: "premise-fail: every-consumer-deployed-and-ready: got '1', want exactly '0'"
+needs_replan_since: "2026-12-21"
 ---
 
 # app-template fleet: bjw-s app-template chart 5.3.0 -> 5.4.0 (77 live consumers)

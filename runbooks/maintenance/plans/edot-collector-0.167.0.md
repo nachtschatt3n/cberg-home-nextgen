@@ -52,10 +52,10 @@ conflicts_with:
   - talos-linux-1.14.6             # (b) node reboots + etcd bump evict sole replica; (c) gate 4.4 per-node kmsg unjudgeable
   - longhorn-1.13.0                # (b) storage-layer swap under RWO pvc/edot-collector-queue; step-3 Multi-Attach gate
   - longhorn-priority-class-critical  # (a) scales deployment/edot-collector + re-attaches its PVC; (b) storage layer
-  - otel-operator-0.29.1           # (c) main OTLP producers roll: gates 4.1 (logs >=50%) and 4.5 (metrics rate) unattributable
   - flux-oci-chart-sources         # (b) flux-source swap + cilium/longhorn roll; (c) otel-operator roll vs gates 4.1/4.5
   - flux-reconciler-impersonation  # (b) swaps Flux identity that edot apply (step 3/5) and rollback 5.1 run on
   - etcd-timeouts-5000-500         # (b) etcd restart on all CPs: kubectl-driven gates + RWO re-attach depend on apiserver
+  # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
 exclusive: false
 security_ref: null                # no security evidence for this bump (coverage snapshot: security_driven false).
 capability_change: false          # image tag only, config unchanged. No new receiver/exporter/processor/route/permission.

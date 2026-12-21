@@ -90,6 +90,8 @@ premises:
     why: "Section 1.2: the new SSH keepalive is inert only because RI_SSH_KEEPALIVE_* is unset. If someone sets it, re-read 1.2."
     run: "git show HEAD:kubernetes/apps/databases/redisinsight/app/deployment.yaml | grep -c RI_SSH_KEEPALIVE"
     expect_exact: "0"
+needs_replan: "premise-fail: live-image-is-3.10.2: got 'redis/redisinsight:3.12.0', want exactly 'redis/redisinsight:3.10.2'; git-pin-is-3.10.2-once: got '0', want exactly '1'"
+needs_replan_since: "2026-12-21"
 ---
 
 # redisinsight 3.10.2 -> 3.12.0
