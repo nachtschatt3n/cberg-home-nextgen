@@ -14,6 +14,6 @@ spec:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
   ref:
-    tag: "0.37.1"
-    digest: sha256:05627de4c164df42f32f4829d6f3003d64ab5492b16c73deadcf89fd05d04acf
+    tag: "0.37.3"
+    digest: sha256:1f5236fc94efa86c3f01ccb5be01760d04ef21ebb935b882e4185c191042468d
   url: oci://ghcr.io/intel/helm-charts/intel-device-plugins-operator
