@@ -62,10 +62,10 @@ capability_change: true               # Phase B: the operator's 0.37.3 DaemonSet
                                       # /sys/class/drm. A broader host mount on a kube-system pod is a permission change.
                                       # GPU apps' user-visible behaviour is unchanged: no `mei` entry under the DRM card's
                                       # device dir on ANY node (`talosctl -n <ip> list /sys/class/drm/<card>/device/`,
-                                      # 2026-12-12: nuc14-01 card0, nuc14-02 card0, nuc14-03 card1; 66/66/67 output lines,
-                                      # 0 matching `mei`, case-insensitive; control: `vendor`/`driver` match 5 on nuc14-01),
+                                      # re-read 2026-12-21: nuc14-01 card0, nuc14-02 card1, nuc14-03 card1; 66/67/67 output
+                                      # lines, 0 matching `mei`, case-insensitive; control: `vendor`/`driver` match 5 on each),
                                       # so no extra /dev/mei* is injected into consumers.
-rollback_class: git-revert            # git revert of the merge commits; phase-B rollback additionally needs the operator-
+rollback_class: git-revert            # reverse patch of the merge commits (§5); phase-B rollback additionally needs the operator-
                                       # owned DaemonSet deleted (§5.2). No data, no migration.
 finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu version findings (sweep_findings re-read
                                       # 2026-12-12: titles "intel-device-plugin-{operator,gpu,npu}: chart 0.37.1 → 0.37.3
@@ -188,8 +188,16 @@ Upstream evidence (primary sources, `gh` against intel/intel-device-plugins-for-
   xpumd versioned API, levelzero leak, "Only create valid symlinks in by-path directory".
 - **Issue #2416** (CLOSED): maintainer: "the controller's upgrade path didn't take into account the new mounts and
   the args change … We'll create a patch release to fix the controller." Last comment (maintainer, after a user
-  noted missing charts): "The charts are released now." No issue filed since 0.37.3 reporting a regression
-  (issue list checked 2026-12-04).
+  noted missing charts): "The charts are released now."
+- **Issue #2430** (OPEN, 2026-12-12, read 2026-12-21): operator 0.37.3 with plugin 0.37.1 gives i915 allocatable 0
+  (`Can't read sysfs folder: open /host/sys/class/drm`), the §1.3 trap seen on another cluster; the reporter's
+  workaround is plugin 0.37.3. The maintainer plans no further 0.37 patch; the next minor release fixes it.
+  **Rule: never revert the gpu plugin to 0.37.1 while the operator is 0.37.3** (§5.2 before §5.1, always).
+- **Issue #2437** (OPEN, 2026-12-20, read 2026-12-21): the GPU plugin panics with `send on closed channel` after a
+  kubelet restart. Reported on v0.36.0, where kubelet restarted the container and it registered again. The reporter
+  expects it to be much rarer on 0.37.x (#2369, merged) but, from reading the code only, says i915 could then also stay
+  unregistered until the pod is restarted. **Known residual risk**: this plan restarts no kubelet. After any
+  later kubelet restart or node reboot, read §4.1; an `I915_ALLOC=0` node needs its gpu plugin pod restarted.
 
 ### 1.3 Why it was held, and the one remaining trap
 
@@ -377,9 +385,10 @@ Shown to discriminate (fixture built from the live 2026-12-12 pod list): an adde
 `PENDING-OUTSIDE-CI: none`; an added unbound `media/plex-plex-media-server-1` in `Pending` prints
 `PENDING-OUTSIDE-CI: media/plex-plex-media-server-1` -> abort. The old unfiltered snippet aborted on the CI pod.
 
-2.5b Per-node `/dev/dri` baseline (informational; §4.4/§4.5 do NOT compare card names, see there). Live 2026-12-12
-(`talosctl -n <ip> list /dev/dri`): nuc14-01 `by-path card0 renderD128`, nuc14-02 `by-path card0 renderD128`,
-nuc14-03 `by-path card1 renderD128`. The DRM card index is per-node kernel enumeration, not a defect; any card
+2.5b Per-node `/dev/dri` baseline (informational; §4.4/§4.5 do NOT compare card names, see there). Live 2026-12-21
+(`talosctl -n <ip> list /dev/dri`): nuc14-01 `by-path card0 renderD128`, nuc14-02 `by-path card1 renderD128` (it was
+`card0` on 2026-12-12), nuc14-03 `by-path card1 renderD128`. The DRM card index is per-node kernel enumeration and can
+change between boots, not a defect; any card
 name is acceptable as long as one `card<N>` and `renderD128` are present.
 
 2.5c Free i915 shares per node (allocatable minus the i915 requests of non-terminated pods bound to the node, the
@@ -420,7 +429,10 @@ allocatable zeroed): printed `0`, `1` (Pending counted, Succeeded not), `-4`.
 2.6 Timing: `media/memory-machine-sort` CronJob (requests i915) runs `30 2 * * *` Europe/Berlin;
 `kube-system/descheduler` runs `0 4 * * *` (UTC). Not a nightly plan (capability_change), so the clash is only
 relevant if run off-schedule. Step 0 auto-updates of any i915 consumer (jellyfin, plex, immich, frigate, makemkv,
-memory-machine, wyoming-ov) must have fully settled before §3.2 and before the §2.5 snapshot is taken. ci-runner
+memory-machine, wyoming-ov) must have fully settled before §3.2 and before the §2.5 snapshot is taken. The same holds
+for **app-template-5.4.0, which runs FIRST in this window**: all of its batches and its voice-link gate must be
+finished (or rolled back), `flux get hr -A --status-selector ready=false` must list no release, and §2.5 must print
+`PENDING-OUTSIDE-CI: none`. Only then take the §2.5 snapshot; a snapshot taken mid-roll false-FAILs §4.6. ci-runner
 GPU shards (ci-low priority, never preempt, preempted by production) may run throughout; they are filtered out of
 §2.5/§4.6 and accounted for by §4.4's free-share wait.
 
@@ -455,10 +467,23 @@ possible direct cluster mutation is the §3.5 contingency delete of an operator-
 managed: ownerRef GpuDevicePlugin), the upstream-confirmed workaround; it runs only if gate B fails its migration
 check.
 
-3.1 Sync:
+3.1 Sync (its own call, like every pull in this plan):
 ```bash
-cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
+cd /Users/mu/code/cberg-home-nextgen && git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
 ```
+**Pull rules (shared checkout, all of §3 and §5).** Other sessions leave dirty and staged files here; a plain
+`git pull --rebase` refuses to run on them, `--autostash` carries them across. Known side effect: files another
+session had staged come back unstaged, content intact.
+- `PULL-FAILED` says nothing about a merge: the PRs may be merged and Flux may already be deploying them. Do not
+  commit, revert or push until a re-run of the pull is clean. If `git status` shows a rebase in progress from this
+  pull, `git rebase --abort` first.
+- `Applying autostash resulted in conflicts` (git still exits 0): the other session's changes are safe in
+  `git stash list`. Do not drop that stash; name it in the window record.
+  `git commit --only` still works meanwhile, but the next pull fails until the owner resolves the `UU` file.
+- A rejected `git push`: re-run the pull above, then `git push` again.
+- **Never conclude "a merge did not land" from local git.** Require `gh pr view <n> --json state,mergeCommit`:
+  `MERGED` = it landed and `mergeCommit.oid` is the SHA; only `OPEN`/`CLOSED` = it did not. If `gh` itself fails
+  (quota), use `git fetch origin && git log -1 --format='%H %s' origin/main -- <file>`.
 
 3.2 PHASE A — plugin images first (gpu + npu), operator stays 0.37.1. **Do not touch #773 yet.** Pick ONE path;
 write the path taken (`phaseA=gh` or `phaseA=sed`) into the window record.
@@ -468,11 +493,15 @@ and you take the sed path:
 ```bash
 R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
 if test -n "$R" && test "$R" -ge 50; then
-  gh pr merge 771 --squash --delete-branch && gh pr merge 772 --squash --delete-branch && git pull --rebase
+  gh pr merge 771 --squash --delete-branch && gh pr merge 772 --squash --delete-branch || echo "MERGE-FAILED: go by the PR lines below"
+  git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
+  for p in 771 772; do gh pr view $p --json number,state,mergeCommit --jq '"PR \(.number) \(.state) \(.mergeCommit.oid // "-")"'; done
 else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
 (The `if` was run with `R=0`, `R=` and `R=4000`: the first two print `FAIL gh-quota=[…] -> sed path below`, the
-third takes the merge branch.) After both merges and the pull, record the two SHAs. Path-limited `git log` rather
+third takes the merge branch.) The two `PR …` lines decide what landed: both `MERGED` = go on (after `PULL-FAILED`,
+first get a clean pull, §3.1); #771 `MERGED` and #772 `OPEN` = the partial case below; both `OPEN` = nothing landed,
+STOP. After both merges and a clean pull, record the two SHAs. Path-limited `git log` rather
 than `git log -2`, because other sessions push to `main` concurrently and the two squash commits need not be the
 newest two:
 ```bash
@@ -481,16 +510,21 @@ git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-
 ```
 PASS = the subjects read `fix(container): update ghcr.io/intel/helm-charts/intel-device-plugins-gpu ( 0.37.1 → 0.37.3 ) (#771)`
 and `… -npu ( 0.37.1 → 0.37.3 ) (#772)`. Without a PASS (e.g. the 2026-12-20 Stage 3 commit `9925a20d2` / `5898814cd`
-still prints, meaning a merge did not land), STOP: phase A did not land. Then check each SHA with the §2.7 checker (paste the 40-hex
+still prints), run `gh pr view 771 --json state,mergeCommit` and the same for 772 before concluding anything: `MERGED` =
+the local checkout is stale, pull again (§3.1); only `OPEN`/`CLOSED` = phase A did not land, STOP. Then check each SHA with the §2.7 checker (paste the 40-hex
 literals): `sh /tmp/intel-sha-check.sh '<SHA_GPU>' gpu` and `sh /tmp/intel-sha-check.sh '<SHA_NPU>' vpu` must
 each print `PASS sha …`. **Write both full 40-hex SHAs LITERALLY into the window record** (`SHA_GPU=…`,
 `SHA_NPU=…`); §5.1 pastes them back.
 
-Partial gh merge (#771 merged, #772 failed: conflict, quota exhausted mid-block, API error). The `&&` chain means
-the reverse case cannot occur, and that `git pull --rebase` did NOT run. gpu/ is then already 0.37.3 on `main`
-(safe on its own under the 0.37.1 operator), so only vpu/ is left. Do not ABORT and do not re-run the gh block:
+Partial gh merge (#771 merged, #772 failed: conflict, quota exhausted mid-block, API error). Confirm it first:
+`gh pr view 771 --json state,mergeCommit` = `MERGED`, `gh pr view 772 --json state,mergeCommit` = `OPEN`. The `&&` chain
+means the reverse case cannot occur. gpu/ is then already 0.37.3 on `main` (safe on its own under the 0.37.1
+operator), so only vpu/ is left. Do not ABORT and do not re-run the gh block. Pull as its own call:
 ```bash
-git pull --rebase
+git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
+```
+Only after a clean pull (§3.1 rules):
+```bash
 git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml   # must be the (#771) subject
 sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:dbf5a01674bcd9f914bb5db2e9d5a6aa15329869c476e1acf935f964eb0200a8$/    digest: sha256:7d26d6be738e85eeb22c9709ed28a228f9694f0ad018a6aa53b4c77b16d6171f/' kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
 printf 'fix(intel-device-plugins): npu 0.37.1 -> 0.37.3 (phase A, sed after #771, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-a2-msg.txt
@@ -521,7 +555,7 @@ git commit --only kubernetes/apps/kube-system/intel-device-plugin/gpu/ocireposit
 git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 2 files
 git push
 ```
-Only AFTER the push succeeded (a rejected push followed by `git pull --rebase` rewrites the SHA), record it:
+Only AFTER the push succeeded (a rejected push followed by `git pull --rebase --autostash` rewrites the SHA), record it:
 ```bash
 git rev-parse HEAD
 git log -1 --format='SHA_A=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
@@ -580,9 +614,13 @@ gh path, quota re-checked inside the block (`GH_OK` does not survive):
 ```bash
 R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
 if test -n "$R" && test "$R" -ge 50; then
-  gh pr merge 773 --squash --delete-branch && git pull --rebase
+  gh pr merge 773 --squash --delete-branch || echo "MERGE-FAILED: go by the PR line below"
+  git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
+  gh pr view 773 --json number,state,mergeCommit --jq '"PR \(.number) \(.state) \(.mergeCommit.oid // "-")"'
 else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
+`PR 773 MERGED …` = phase B landed, whatever the other lines say (after `PULL-FAILED`, get a clean pull, §3.1). Only
+`OPEN` = it did not land.
 sed path (dry-run 2026-12-21 in a scratch repo: 1 file, 2 lines, identical to #773's diff):
 ```bash
 sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:05627de4c164df42f32f4829d6f3003d64ab5492b16c73deadcf89fd05d04acf$/    digest: sha256:1f5236fc94efa86c3f01ccb5be01760d04ef21ebb935b882e4185c191042468d/' kubernetes/apps/kube-system/intel-device-plugin/app/ocirepository.yaml
@@ -645,10 +683,14 @@ kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-syst
 kubectl logs -n kube-system deploy/inteldeviceplugins-controller-manager --tail=80 > /tmp/intel-operator-0.37.3.log   # evidence for an upstream report
 IMG=$(kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}')
 test "$IMG" = "intel/intel-deviceplugin-operator:0.37.3" && kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system || echo "ABORT-delete: operator image=[$IMG]"
+for i in $(seq 1 24); do   # rollout status fails at once on a DS that does not exist yet: wait max 2 min
+  kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o name 2>/dev/null && break
+  [ "$i" = 24 ] && echo "DS-NOT-RECREATED within 2 min"; sleep 5
+done
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
 ```
-PASS = recreated within 2 min with the new layout + `-prefix=/host`, then §4 in full. If not back in 2 min -> §5.2.
+PASS = recreated within 2 min with the new layout + `-prefix=/host`, then §4 in full. `DS-NOT-RECREATED` -> §5.2.
 Guard tested 2026-12-12 (stubbed `IMG`, delete replaced by an echo): `:0.37.3` -> delete branch; the live read
 today `intel/intel-deviceplugin-operator:0.37.1` -> `ABORT-delete: operator image=[intel/intel-deviceplugin-operator:0.37.1]`;
 empty -> `ABORT-delete: operator image=[]`. On `ABORT-delete`: nothing was deleted; the 0.37.3 operator is not
@@ -752,8 +794,8 @@ The pre-delete matters: a `gpu-probe-NN` left over from an aborted run makes `ku
 phase loop would then read the STALE pod's phase. `--ignore-not-found` keeps the normal case silent (server
 dry-run 2026-12-12 on the absent `gpu-probe-01`: exit 0, no output; without the flag: `NotFound`, exit 1).
 CONTENTS ASSERTION, per node: `PASS probe-NN [...]`, i.e. phase `Succeeded` AND the log holds `renderD128` AND at
-least one entry matching `^card[0-9]+$`. The card index is NOT compared: nuc14-03 enumerates its card as `card1`
-(§2.5b), so the old `card0` assertion failed on a healthy node (live 2026-12-12: jellyfin on nuc14-03 lists
+least one entry matching `^card[0-9]+$`. The card index is NOT compared: nuc14-02 and nuc14-03 enumerate their card as
+`card1` (§2.5b), so the old `card0` assertion failed on a healthy node (live 2026-12-12: jellyfin on nuc14-03 lists
 `by-path card1 renderD128`). Shown to fail (2026-12-12, `/tmp/intel-dri-check.py`): `ls /dev/drix` error text ->
 FAIL; empty -> FAIL; `by-path renderD128` (no card) -> FAIL; `by-path card1` (no render node) -> FAIL;
 `by-path cardX renderD128` -> FAIL; live `by-path card1 renderD128` and `by-path card0 renderD128` -> PASS.
@@ -775,8 +817,9 @@ kubectl exec -n home-automation deploy/frigate -c frigate -- ls /dev/dri 2>&1 | 
 kubectl exec -n media plex-plex-media-server-0 -c plex-plex-media-server-pms -- ls /dev/dri 2>&1 | python3 /tmp/intel-dri-check.py plex
 ```
 CONTENTS ASSERTION: three `PASS` lines (`renderD128` AND one `^card[0-9]+$` entry; the checker is written in §4.4).
-The card index is per node and NOT asserted: live 2026-12-12 jellyfin (nuc14-03) prints
-`PASS jellyfin [by-path card1 renderD128]`, frigate (nuc14-02) and plex (nuc14-01) `[by-path card0 renderD128]`.
+The card index is per node and NOT asserted: expect jellyfin (nuc14-03) and frigate (nuc14-02)
+`[by-path card1 renderD128]`, plex (nuc14-01) `[by-path card0 renderD128]` (from the 2026-12-21 node listing, §2.5b;
+frigate printed `card0` on 2026-12-12, before nuc14-02 changed).
 Shown to fail: `ls /dev/drix` in jellyfin (stderr piped in, checker label `bad-missing`) -> `FAIL bad-missing [ls: cannot access '/dev/drix': No
 such file or directory command terminated with exit code 2]`. Guards against a consumer that is Running but lost its
 render node. `wyoming-ov-0` (voice STT, i915) is deliberately NOT exec'd into (do-not-touch); it is covered by §4.6
@@ -812,30 +855,69 @@ Trigger: gate A or gate B fails and is not fixed within 10 min (for B, after §3
 
 SHAs come from the window record (§3.2/§3.4), pasted as quoted literals into the FIRST line of the block. The
 revert runs only if `/tmp/intel-sha-check.sh` (§2.7; re-create it from §2.7 if `/tmp` was cleared) prints
-`PASS sha` for every SHA. An empty or unsubstituted value (`PASTE_…`) prints `ABORT-no-sha …` and nothing is
-reverted (dry-tested 2026-12-12: placeholder values -> `ABORT-no-sha`, HEAD unchanged). On `ABORT-no-sha`: do NOT
-push; recover the SHA with the §3.2/§3.4 path-limited `git log -1 --format='%H %s' -- <file>` and re-run.
+`PASS sha` for every SHA. The blocks do not use `git revert`: it refuses to run when another session has files staged
+in this shared checkout. They apply the reverse patch to the named file(s) and commit exactly those with
+`git commit --only`. Each block prints ONE verdict:
+- `ROLLBACK-COMMITTED`: check the subject/stat, then push.
+- `SHA-CHECK-FAILED`: empty, unsubstituted (`PASTE_…`) or wrong SHA; nothing was changed. Recover the SHA with
+  `gh pr view <n> --json state,mergeCommit` or the §3.2/§3.4 path-limited `git log -1 --format='%H %s' -- <file>`, re-run.
+- `FILE-DIRTY`: the file already differs from HEAD; nothing was changed. If `git diff HEAD -- <file>` shows someone
+  else's edit, settle that first; if it shows exactly this rollback (0.37.3 -> 0.37.1), see the next line.
+- `ROLLBACK-COMMIT-FAILED`: do NOT push. `git diff HEAD -- <file>` empty = the patch did not apply (already
+  rolled back, or the file moved on since that SHA; read it). Diff shows the rollback = only the commit failed (hook, index lock): fix the cause and
+  re-run just the `git commit --only …` command.
+
+Dry-tested 2026-12-21 (zsh, scratch repo + bare remote, blocks extracted from this file, one dirty and one foreign
+STAGED file present, `gh` stubbed). Old forms: `git pull --rebase` rc=128 `You have unstaged changes`; `git revert`
+rc=128 `your local changes would be overwritten by revert`. New blocks: pulls clean; both §5.1 paths and §5.2 print
+`ROLLBACK-COMMITTED` with only the named files, the foreign file still staged and uncommitted, all three files identical
+to the 0.37.1 baseline. Shown to fail: placeholder and wrong SHA -> `SHA-CHECK-FAILED`; edited file -> `FILE-DIRTY`;
+failing pre-commit hook and a second run -> `ROLLBACK-COMMIT-FAILED`; unreachable remote after the merges ->
+`PULL-FAILED` with both PRs shown `MERGED`; #772 refused -> `MERGE-FAILED`, #771 `MERGED`, #772 `OPEN`.
 
 5.1 Phase A only (operator still 0.37.1; DS layout never changed -> plain image roll, no delete). Use the block for
-the path the window record names (`phaseA=gh` / `phaseA=sed`).
+the path the window record names (`phaseA=gh` / `phaseA=sed`). Precondition: the operator is 0.37.1 (upstream #2430,
+§1.2): `kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}'`
+prints `:0.37.1`. If it prints `:0.37.3`, do §5.2 first.
 
-gh path (two squash commits):
+Both paths, pull as its own call; continue only when it is clean (§3.1 rules):
 ```bash
-cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
+cd /Users/mu/code/cberg-home-nextgen && git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
+```
+gh path (two squash commits, rolled back in one commit):
+```bash
+cd /Users/mu/code/cberg-home-nextgen
 SHA_NPU='PASTE_SHA_NPU'; SHA_GPU='PASTE_SHA_GPU'
-sh /tmp/intel-sha-check.sh "$SHA_NPU" vpu | grep '^PASS sha' && sh /tmp/intel-sha-check.sh "$SHA_GPU" gpu | grep '^PASS sha' && git revert --no-edit "$SHA_NPU" "$SHA_GPU" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -2 --format=%s ; git show --stat HEAD HEAD~1     # two Revert commits: one vpu/, one gpu/ ocirepository.yaml
+FN=kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
+FG=kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
+if ! { sh /tmp/intel-sha-check.sh "$SHA_NPU" vpu | grep '^PASS sha' && sh /tmp/intel-sha-check.sh "$SHA_GPU" gpu | grep '^PASS sha'; }; then
+  echo "SHA-CHECK-FAILED: nothing reverted, do NOT push"
+elif ! git diff --quiet HEAD -- "$FN" "$FG"; then echo "FILE-DIRTY: nothing reverted, do NOT push"
+else
+  { git show --format= "$SHA_NPU" -- "$FN"; git show --format= "$SHA_GPU" -- "$FG"; } | git apply -R &&
+  git commit --only "$FN" "$FG" -m 'Revert "intel gpu+npu 0.37.3" (plan intel-fleet-0.37.3)' &&
+  echo "ROLLBACK-COMMITTED" || echo "ROLLBACK-COMMIT-FAILED: do NOT push"
+fi
+git log -1 --format=%s ; git show --stat --format= HEAD
 ```
 sed path (one commit, 2 files):
 ```bash
-cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
+cd /Users/mu/code/cberg-home-nextgen
 SHA_A='PASTE_SHA_A'
-sh /tmp/intel-sha-check.sh "$SHA_A" gpu vpu | grep '^PASS sha' && git revert --no-edit "$SHA_A" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -1 --format=%s ; git show --stat HEAD           # ONE Revert commit: exactly gpu/ and vpu/ ocirepository.yaml
+FN=kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
+FG=kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
+if ! sh /tmp/intel-sha-check.sh "$SHA_A" gpu vpu | grep '^PASS sha'; then
+  echo "SHA-CHECK-FAILED: nothing reverted, do NOT push"
+elif ! git diff --quiet HEAD -- "$FN" "$FG"; then echo "FILE-DIRTY: nothing reverted, do NOT push"
+else
+  git show --format= "$SHA_A" -- "$FN" "$FG" | git apply -R &&
+  git commit --only "$FN" "$FG" -m 'Revert "intel gpu+npu 0.37.3" (plan intel-fleet-0.37.3)' &&
+  echo "ROLLBACK-COMMITTED" || echo "ROLLBACK-COMMIT-FAILED: do NOT push"
+fi
+git log -1 --format=%s ; git show --stat --format= HEAD
 ```
-Dry-run 2026-12-21 in a scratch repo: reverting the sed phase-A commit gave one `Revert` of exactly gpu/ + vpu/
-`ocirepository.yaml` (2 files) and both files back at `tag: "0.37.1"` + their 0.37.1 digests; a gh squash commit
-reverts the same way, 1 file each (2026-12-12 shape test). PASS = that stat, then:
+PASS (either path) = `ROLLBACK-COMMITTED`, HEAD subject `Revert "intel gpu+npu 0.37.3" (plan intel-fleet-0.37.3)`, stat
+exactly gpu/ and vpu/ `ocirepository.yaml`, `2 files changed, 4 insertions(+), 4 deletions(-)`. Then:
 ```bash
 git push
 kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1+35195c40cbae --timeout=10m &&
@@ -862,12 +944,25 @@ unchanged.
 volumes, so after the revert it strips `-prefix` but KEEPS `/host/dev`, and the plugin then scans an unmounted
 `/dev/dri` -> allocatable 0. The DS must be recreated by the 0.37.1 operator:
 ```bash
-cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
-SHA_OP='PASTE_SHA_OP'                                   # literal from the window record (§3.4), either path
-sh /tmp/intel-sha-check.sh "$SHA_OP" app | grep '^PASS sha' && git revert --no-edit "$SHA_OP" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -1 --format=%s ; git show --stat HEAD     # only app/ocirepository.yaml (dry-run 2026-12-21: 1 file)
+cd /Users/mu/code/cberg-home-nextgen && git pull --rebase --autostash || echo "PULL-FAILED: PRs may be merged, check gh pr view"
 ```
-PASS = one `Revert` commit touching exactly `app/ocirepository.yaml`; only then, in a NEW call:
+Only after a clean pull (§3.1 rules):
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+SHA_OP='PASTE_SHA_OP'                                   # literal from the window record (§3.4), either path
+F=kubernetes/apps/kube-system/intel-device-plugin/app/ocirepository.yaml
+if ! sh /tmp/intel-sha-check.sh "$SHA_OP" app | grep '^PASS sha'; then
+  echo "SHA-CHECK-FAILED: nothing reverted, do NOT push"
+elif ! git diff --quiet HEAD -- "$F"; then echo "FILE-DIRTY: nothing reverted, do NOT push"
+else
+  git show --format= "$SHA_OP" -- "$F" | git apply -R &&
+  git commit --only "$F" -m 'Revert "intel operator 0.37.3" (plan intel-fleet-0.37.3)' &&
+  echo "ROLLBACK-COMMITTED" || echo "ROLLBACK-COMMIT-FAILED: do NOT push"
+fi
+git log -1 --format=%s ; git show --stat --format= HEAD
+```
+PASS = `ROLLBACK-COMMITTED`, HEAD subject `Revert "intel operator 0.37.3" (plan intel-fleet-0.37.3)`, stat exactly
+`app/ocirepository.yaml`, `1 file changed, 2 insertions(+), 2 deletions(-)`; only then, in a NEW call:
 ```bash
 git push
 kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1+05627de4c164 --timeout=10m
@@ -876,6 +971,10 @@ kubectl wait deploy/inteldeviceplugins-controller-manager -n kube-system --for=j
 kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m
 IMG=$(kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}')
 test "$IMG" = "intel/intel-deviceplugin-operator:0.37.1" && kubectl delete ds intel-gpu-plugin-intel-gpu-plugin -n kube-system || echo "ABORT-delete: operator image=[$IMG]"
+for i in $(seq 1 24); do   # rollout status fails at once on a DS that does not exist yet: wait max 2 min
+  kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o name 2>/dev/null && break
+  [ "$i" = 24 ] && echo "DS-NOT-RECREATED within 2 min"; sleep 5
+done
 kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 ```
@@ -892,7 +991,9 @@ the operator is still 0.37.3 — the 0.37.3 operator would rebuild the new layou
 operator rolled back first for exactly this reason). The `test "$IMG" = …:0.37.1` line enforces that: tested
 2026-12-12 with the live read (`:0.37.1` -> takes the delete branch), `:0.37.3` -> `ABORT-delete: operator
 image=[intel/intel-deviceplugin-operator:0.37.3]`, empty -> `ABORT-delete: operator image=[]`. On ABORT-delete,
-wait for the operator rollout and re-run that block; never delete by hand around it.
+wait for the operator rollout and re-run that block; never delete by hand around it. On `DS-NOT-RECREATED`: the 0.37.1
+operator is not reconciling; read its log (`kubectl logs -n kube-system deploy/inteldeviceplugins-controller-manager
+--tail=80`) and escalate to the operator. Running pods keep their devices; no new i915 pod can start until it is back.
 
 If a GPU consumer went `Pending` during any gap, it schedules on its own once allocatable returns. If Renovate
 re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "reverted by plan intel-fleet-0.37.3"`).
@@ -904,22 +1005,18 @@ re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "re
   i915 pod schedules there. Running pods keep their devices (kubelet checkpoint), proven 2026-12-01.
 - Merge ORDER is the safety mechanism: gpu/npu (#771, #772) BEFORE the operator (#773). Never merge all three at
   once and never #773 first (§1.3).
-- `conflicts_with`: (flux-oci-chart-sources removed 2026-12-21: its Stage 3 already migrated these three releases
-  on 2026-12-20 and only falco is left; it still lists this plan reciprocally — its re-plan should drop that entry),
-  helm-drift-detection (rewrites this DS),
-  frigate-reolink-go2rtc-flv, plex-1.43.6.11212 and makemkv-26.12.2 (i915 consumers that would roll into our gaps;
-  plex and makemkv list this plan reciprocally), talos-power-tuning-ab and talos-linux-1.14.6 (node/iGPU work),
-  etcd-timeouts-5000-500 (etcd/apiserver restarts under phase B's leader election), redis-fleet-8.12.2 (touches
-  `deployment/immich-server`, an i915 consumer, and its immich fallback `rollout restart`s it, which would
-  false-FAIL §4.6; it does not list this plan — its author should add the reciprocal entry).
-- **Any same-night kube-prometheus-stack plan conflicts**, whatever its version: the §2.00 etcd gate and §4.3 both read
-  Prometheus / kube-state-metrics, the window's instrument. The former entry `kube-prometheus-stack-93.3.0` was dead
-  (status superseded, already applied) and is replaced by `kube-prometheus-stack-94.7.1`, the open re-plan successor
-  of the superseded 94.5.0 (it replaces kube-state-metrics and lists this plan reciprocally). If a later kps plan
-  (e.g. the 96.x major stage) exists when this is slotted, it conflicts too.
+- `conflicts_with` (window-level, the five frontmatter entries): helm-drift-detection (rewrites this DaemonSet),
+  talos-power-tuning-ab (needs a stable plugin and allocatable), talos-linux-1.14.6 (rolls all 3 nodes),
+  etcd-timeouts-5000-500 (etcd restarts under phase B's leader election), flux-reconciler-impersonation (swaps the
+  Flux identity under these HelmReleases).
+- **Ordering-only** (may share a window; the other plan must have settled before §2.00 and the §2.5 snapshot, or start
+  after §4): app-template-5.4.0 (same window, runs FIRST, §2.6); redis-fleet-8.12.2 (touches
+  `deployment/immich-server`, an i915 consumer, and may restart it, which would false-FAIL §4.6);
+  kube-prometheus-stack-94.7.1 or any later kps plan (§2.00 and §4.3 read Prometheus / kube-state-metrics);
+  flux-oci-chart-sources (only falco is left, no shared object); any plan or Step 0 update that rolls an i915 consumer.
 - etcd: this plan does not start while `EtcdLeaseRenewalErrorsHigh` fires (§2.00; FAIL live 2026-12-12 at
   1,227 failed lease calls per 6h), and phase B re-checks it (§3.4). Same gate and same reason as
-  flux-oci-chart-sources, which the operator moved off 2026-12-13 (now sun-attended:2026-12-20) because etcd is "too unstable".
+  flux-oci-chart-sources.
 - i915 consumers: frigate (+npu), **wyoming-ov-0** (production voice STT, OpenVINO on i915, nuc14-02 on
   2026-12-12; do-not-touch: no exec, no restart — it keeps its device through the plugin rolls like every running
   pod, and §4.6 confirms it unchanged), makemkv (nuc14-02), immich-ml, immich-server, jellyfin, memory-machine-app
@@ -927,7 +1024,7 @@ re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "re
   free share and never preempts them).
 - Step 0 auto-updates of any i915 consumer in the same window must settle before §3.2 or be deferred until after §4.
 - Not for `nightly`: `capability_change: true`, and the last attempt caused a cluster-wide GPU scheduling outage.
-  Best fit: `sat-attended` (09:00, 90 min; this plan 70 min incl. two §4.4 probe runs with up to 10 min free-share
-  waits each); no reboot, no HA
+  Best fit: `sat-attended` (09:00, 180 min, 160 schedulable after the 20-min Step 0 reserve; this plan 70 min incl.
+  two §4.4 probe runs with up to 10 min free-share waits each, plus app-template-5.4.0 80 min = 150); no reboot, no HA
   restart (no ha-voice-link gate needed). Only once §2.00 can pass.
 - ingress/gateway, DNS, storage, CNI: untouched.
