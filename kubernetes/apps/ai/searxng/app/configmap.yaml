@@ -58,3 +58,9 @@ data:
         disabled: false
       - name: wikidata
         disabled: false
+        # Its SPARQL backend often needs 4-7 s on a cold query, so the global
+        # 4 s timeout dropped it on ~2/3 of canary runs (65 timeouts/24 h,
+        # 2026-12-21) and SearXNGEngineSilent went pending. Measured through
+        # SearXNG: 6.5 s cold, 1.4-2.5 s warm. 7 s keeps it inside
+        # max_request_timeout; only cold entity lookups wait longer.
+        timeout: 7.0
