@@ -25,8 +25,9 @@ security_ref: F-a7210e32              # driver: fixable finding on the 2026.11.1
 capability_change: false              # same dashboard, same port 6052, same route/auth; no device firmware changes until an operator reflashes (out of scope)
 rollback_class: git-revert
 finding_refs: [F-a7210e32, F-2135641a, F-ba1b53ad]   # security driver, this version finding, and the superseded 2026.11.3 patch finding
-status: draft
-window: null
+status: vetted
+review: ready-for-go@2026-12-21   # plan-reviewer re-review of fb674c644: 0 blocking, 4/4 premises PASS
+window: "nightly:2026-12-24"   # AUTO-NIGHT; 12-22 (pgvector-fleet) and 12-23 (absenty) run alone
 premises:
   - id: esphome-live-image
     why: >-
