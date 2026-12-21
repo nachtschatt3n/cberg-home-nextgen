@@ -1,0 +1,17 @@
+# iGPU render GT (gt0) max frequency 1500 MHz (RP0 2200). Set by a udev rule
+# instead of a SysfsConfig key because the DRM card index is NOT stable across
+# boots: simpledrm can take card0 first, so i915 is card0 on one boot and card1
+# on the next (nuc14-02: card0 until the 2026-12-20 power cycle, card1 after,
+# and the card0 key then failed every minute with "no such file"). The rule
+# matches the i915 card whatever its index, so ONE global rule replaces the three
+# per-node patches (k8s-nuc14-0N-sysfs-igpu.yaml, removed 2026-12-21).
+# ATTR{} assignment writes the sysfs file directly: Talos has NO /bin/sh, so a
+# RUN+="/bin/sh -c ..." rule matches but fails ("Failed to find and pin callout
+# binary /bin/sh", talosctl logs udevd). Do NOT use the card-level
+# gt_max_freq_mhz: on Meteor Lake it writes EVERY GT and the media GT (gt1,
+# RP0 1300) rejects >1300 with EINVAL. Plan talos-sysfs-power-caps;
+# card-index-independent form requested by the operator 2026-12-21.
+machine:
+  udev:
+    rules:
+      - ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="card[0-9]", DRIVERS=="i915", ATTR{gt/gt0/rps_max_freq_mhz}="1500"
