@@ -12,10 +12,11 @@ risk: high                            # FULL STORAGE DOWNTIME: all 81 attached L
                                       # window's own instrument), every database. Data path is never cut while
                                       # attached (Longhorn refuses to apply until all are detached, §1.3), so the risk
                                       # is reattach/restart failures, not data loss (one ruled exception: voice-support-data, §2.2).
-est_duration_min: 180                 # pre-checks + etcd gate 25 + suspend/scale-down 25 + detach wait 10 + pre-push etcd gate +
-                                      # push/apply/IM gates 20 + tiered scale-up 45 (ES + wazuh-indexer recovery dominate) +
-                                      # verification 30 (voice-link gate waits 6.5 min) + Flux resume 15 + CI un-pause 10.
-                                      # sun-attended budget: 240 - 20 (Step 0) = 220. The CI drain runs during Step 0 (§3.0).
+est_duration_min: 180                 # INSIDE the window, after Step 0: rest of the pre-checks 25 + suspend/scale-down 25 + detach
+                                      # wait 10 + etcd gate, push, apply, IM gates 20 + tiered scale-up 45 (ES + wazuh-indexer
+                                      # recovery dominate) + verification 30 + Flux resume 15 + CI un-pause 10. Usable: 240 - 20
+                                      # (Step 0) = 220. NOT counted: the pre-window part (07:30-09:00: GO, premises, backups, CI
+                                      # pause and drain). Without it the total would be about 205-235 and would not fit.
 needs_reboot: false                   # no node reboot. The Sunday slot is chosen for its 220-min usable budget and the operator's
                                       # presence, not for allow_reboot.
 restarts: [home-assistant]            # the scale-down/up restarts the HA pod -> voice-link step (§4.9, §5.4)
@@ -83,6 +84,8 @@ conflicts_with:
   - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
+  - immich-3.4.3                       # (a) edits the immich deployments this plan scales to 0
+  - n8n-2.50.17                        # (a) edits deployment/n8n, which this plan scales to 0
   - alerting-deadman-and-am-ha         # (a) edits the same prometheus/alertmanager CRs this plan pauses
   - cilium-1.20.6                      # (b) CNI roll under a cluster-wide detach/reattach
   - redisinsight-3.12                  # (b) detaches redisinsight-data under its roll
@@ -101,10 +104,9 @@ rollback_class: git-revert            # `git revert` restores the values. CAVEAT
 finding_refs: []                      # none for the 12-11 preemption (checked 2026-12-12). F-2bc6acc6 (etcd stalls caused by CI
                                       # disk load) is NOT listed: this plan pauses CI for one window, it does not fix that finding.
 status: draft   # 2026-12-21 re-planned in place (what changed: §1.6). Needs a fresh review. HUMAN-GATED, exclusive.
-window: "sun-attended:2026-12-27"   # 2026-12-12 final scheduler (exclusive: true; slot otherwise empty). Operator GO required and must
-                                      # name: full storage outage, LAN DNS outage, wyoming-ov + HA restart, unrecoverable voice-support-data
-                                      # risk, voice-link exit 1 = notify-only, and (new 2026-12-21) the CI pause of §3.0.
-                                      # 12-27 is between Christmas and New Year: confirm operator presence in the GO.
+window: "sun-attended:2026-12-27"   # exclusive: true; slot otherwise empty. Operator GO required: the full list is §2.1. It includes the
+                                      # CI pause as a step BEFORE the window (by 08:15). NOT GIVEN YET (2026-12-21).
+                                      # Between Christmas and New Year: the GO also confirms operator presence.
 premises:
   - id: priority-setting-still-longhorn-critical
     why: >-
@@ -354,8 +356,10 @@ The change itself (§3.5, §3.6, §3.7) is the same as before.
 - **The iCloud session volumes no longer decide a premise.** They detach when their
   Deployment is at 0. That also made the 12-20 backup skip them, so §2.2 now has its
   own rule for them, and §2.5 checks that no re-login is in progress.
-- **CI is paused for the window and etcd is gated three times** (§1.7, §3.0, §2.3, §3.5).
-  This adds one item to the GO.
+- **CI is paused for the window and etcd is gated** at the start, right before the change, and
+  between tiers (§1.7, §3.0, §2.3, §3.5). This adds one item to the GO.
+- **All git steps run through one tested script** (§11, tests listed there), and every way
+  out of the plan un-pauses CI (§3.11).
 - References to plans that no longer exist are gone, and six open plans that change the
   same objects or the layer below were added to `conflicts_with`.
 
@@ -384,17 +388,54 @@ measure the time after it.
 
 ## 2) Pre-checks (read-only; every one must PASS)
 
-Run on the Mac mini, zsh. Workdir: `W=/tmp/longhorn-priority-class-critical; mkdir -p $W`.
+Run on the Mac mini, zsh. **Every new shell starts with these three lines**:
+
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+W=/tmp/longhorn-priority-class-critical; mkdir -p $W
+P=runbooks/maintenance/plans/longhorn-priority-class-critical.md
+```
+
+Write the five helpers from §7-§11 once (they only print, read, or run the git steps):
+
+```bash
+for f in lh-fulldetach.py etcd-gate.py tier-volumes.py edit.py lhpc-git.sh; do
+  awk -v n="$f" '/^## / && index($0,"Appendix: `" n "`"){s=1} s&&/^```(python|bash)$/{f=1;next} f&&/^```$/{exit} f' $P > $W/$f
+done; wc -l $W/lh-fulldetach.py $W/etcd-gate.py $W/tier-volumes.py $W/edit.py $W/lhpc-git.sh   # none of them 0
+```
+
+**Order and times** (Europe/Berlin, 2026-12-27):
+
+| When | What |
+|---|---|
+| 07:30-08:15 | §2.0, §2.2, then the GO (§2.1). All before the pause is pushed. |
+| by 08:15 | §3.0: pause CI. Approved by the operator as a step before the window, so Step 0 stays the first step of the window itself. |
+| 09:00 | Window opens: Step 0. |
+| about 09:20 | §2.0 again, then §2.3-§2.7 and §3.1. |
+| **10:25** | **Cut-off: §3.2 has started, or the plan is deferred and §3.11 runs.** From §3.2 on the plan needs 155 min; 10:25 + 155 min = 13:00, the end of the window. |
+
+If the GO for the pause is not there by 08:15, the plan does not run on this date.
+**Any STOP or FAIL in this section after §3.0, a failed premise, or a failed Step 0: do
+§3.11 (un-pause CI), then defer the plan.**
 
 2.0 **Premises**: `.venv/bin/python3 runbooks/plan-premises.py longhorn-priority-class-critical --require-premises`
 -> PASS, no `REFUSED`.
 
-2.1 **Operator GO recorded BEFORE anything goes down.** OpenClaw (home-operation),
-the sweep_history Postgres (`databases/postgresql`) and Alertmanager are all on
-Longhorn and are DOWN during §3.3-§3.8: write every window record / issue update
-that needs them now, and again after §3.8. The GO text must name: full storage
-outage, LAN DNS outage, `wyoming-ov` + Home Assistant restart, and that a
-reattach failure on the backup-excluded `voice-support-data` is unrecoverable (§2.2).
+2.1 **Operator GO, recorded before §3.0.** It is one GO and must name every item:
+
+1. Full storage outage: every app on Longhorn is down for 60-75 min, alerting included.
+2. LAN DNS outage (adguard-home), about 20 min or more.
+3. Restart of Home Assistant (with Zigbee) and of `wyoming-ov` / voice.
+4. A reattach failure on `voice-support-data` is unrecoverable (no backup, §2.2).
+5. Voice-link gate exit 1 = notify only: no HA restart and no revert (§5.4).
+6. **CI pause as a step before the window**: pushed by 08:15, un-paused by §3.11 (§3.0).
+7. The operator is present 09:00-13:00.
+
+**Status 2026-12-21: not given.** Without all seven, nothing in §3 runs.
+
+OpenClaw (home-operation), the sweep_history Postgres (`databases/postgresql`) and
+Alertmanager are all on Longhorn and are DOWN during §3.3-§3.8: write every window record /
+issue update that needs them before §3.3, and again after §3.8.
 
 2.2 **Backups fresh for every attached volume** (window starts 09:00 Berlin;
 the nightly backup runs 23:00Z):
@@ -420,11 +461,10 @@ volume. They hold only an Apple login session; the worst case is a new login by
 
 Live 2026-12-21: 78 FRESH, 1 `NONE` (voice-support-data), 2 STALE at 46 h (the two iCloud
 ones, skipped on 12-20 as "volume in state detached"). `rc=1` is expected for these
-lines. `home-assistant-config` must be among the FRESH ones: it also holds the
+lines. Backups finish around 00:15, so a check at 07:30 is valid for the whole window. `home-assistant-config` must be among the FRESH ones: it also holds the
 Zigbee network (live: 22 h).
 
-2.3 **etcd healthy, with CI paused.** Needs §3.0 done at least 30 min earlier. Write
-the helper from §8 to `$W/etcd-gate.py` first (read-only):
+2.3 **etcd healthy, with CI paused.** Needs §3.0 done at least 30 min earlier.
 
 ```bash
 python3 -I $W/etcd-gate.py start   # PASS: last line "ETCD-GATE start PASS", exit 0
@@ -432,11 +472,13 @@ python3 -I $W/etcd-gate.py start   # PASS: last line "ETCD-GATE start PASS", exi
 
 It looks back 30 min and requires all of: every member always had a leader; 0 leader
 changes; WAL fsync and backend commit p99 below 50 ms on all three members
-(`docs/sops/etcd.md` §4.1); at most 50 failed lease calls; `talosctl etcd status` with
+(`docs/sops/etcd.md` §4.1); the lease metric exists and shows at most 50 failed calls (no
+failed call at all reads as 0, a lost scrape reads as WAIT); `talosctl etcd status` with
 3 members, one leader, one term, no errors; no live CI pod; all 5 runner pools at
 `maxRunners` 0; the shard quota at 0. Missing data counts as WAIT.
 
-On WAIT: run it again every 10 min for up to 30 min, then defer the plan and do §3.11.
+On WAIT: run it again every 10 min for up to 30 min, but not past the 10:25 cut-off. Then
+defer the plan and do §3.11.
 Run it again directly before §3.2 if the last PASS is older than 10 min.
 
 Tested 2026-12-21: at 22:35 CET all etcd lines were ok (fsync 15-23 ms, 0 leader changes,
@@ -465,9 +507,8 @@ in the repo changes). Must print exactly the 4 changed lines of §1.3:
 
 ```bash
 git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml > $W/hr-head.yaml
+git rev-parse HEAD > $W/head-render.txt
 cp $W/hr-head.yaml $W/hr-scratch.yaml
-awk '/^python3 -I - kubernetes\/apps\/storage\/longhorn\/app\/helmrelease.yaml <<.PY.$/{f=1;next} /^PY$/{f=0} f' \
-  runbooks/maintenance/plans/longhorn-priority-class-critical.md > $W/edit.py   # the §3.5 heredoc, verbatim
 python3 -I $W/edit.py $W/hr-scratch.yaml
 yq '.spec.values' $W/hr-head.yaml > $W/v-before.yaml
 yq '.spec.values' $W/hr-scratch.yaml > $W/v-after.yaml
@@ -479,10 +520,12 @@ Live 2026-12-21 (scratch run at HEAD 454f114bd; same result as before): `edit.py
 (23 changed diff lines in the HR file: 1 replaced + 21 appended), and the render
 diff printed exactly 4 `>` lines: `priority-class: "system-node-critical"` (ConfigMap)
 and 3 x `priorityClassName: "system-node-critical"` (longhorn-manager DS,
-post-upgrade and uninstall hook Jobs). Anything other than 4 = STOP before §3.
+post-upgrade and uninstall hook Jobs). Anything other than 4 = STOP before §3. The script in
+§3.5 refuses to edit a file that differs from `hr-head.yaml`, so run this block again whenever
+the file moved.
 
-2.5 **Inventory**, the record the whole run is driven from. Write the helper
-from §7 to `$W/lh-fulldetach.py` first (read-only; it only prints commands):
+2.5 **Inventory**, the record the whole run is driven from. It uses the helper
+from §7 (read-only; it only prints commands):
 
 ```bash
 python3 -I $W/lh-fulldetach.py inventory $W/inv.json
@@ -521,6 +564,12 @@ print('LOOSE_PODS=%d' % n)"
 # PASS: LOOSE_PODS=0 (live 2026-12-21: 0). A running CronJob pod: wait for it to end.
 ```
 
+The two iCloud volumes must be at rest, not halfway:
+
+```bash
+kubectl get volumes.longhorn.io icloud-docker-mu-session pvc-f6ec0213-4b00-49d9-93b4-954d5fee1d31 -n storage -o jsonpath='{range .items[*]}{.status.state}/{.status.robustness}{"\n"}{end}' | grep -c -x -e attached/healthy -e detached/unknown   # PASS: 2 (live 2026-12-21: 2)
+```
+
 If ZERO above also names `backup/icloud-docker-mu` or `-andrea`, or a pod
 `icloud-reauth-*` is listed: ask the operator to finish the re-login, then repeat §2.5.
 
@@ -552,30 +601,41 @@ Volume", made cluster-wide. Flux would undo a scale within its interval, so the
 owning Flux objects are suspended first. The setting change itself (§3.5) is
 GitOps only, and so is the CI pause (§3.0, §3.11).
 
-3.0 **Pause CI. Run this FIRST, right after the GO and before Step 0**, so that running
-jobs end while Step 0 and §2 run. It needs the GO to name it. No GO for the pause = the
-plan does not start. Tell the Ninth Banner session before pushing.
+3.0 **Pause CI, before the window (by 08:15), after §2.0, §2.2 and the GO.** Jobs then end
+while Step 0 and §2 run. No GO for the pause = the plan does not start.
 
 It sets the 5 GitHub runner pools to 0 and the pod quota for test shards to 0. Neither
 kills a running pod. New GitHub jobs wait in GitHub's queue, and
 `scripts/ninth-banner-test.sh` prints `queued:` and waits up to 4 h.
 
+First tell the Ninth Banner session, and send the operator this text, in the GO chat **and**
+through home-operation (still up now). It works even if this session is gone:
+
+```text
+CI is paused for the Longhorn window. Deadline: 2026-12-27 13:30. If nobody has told you by then
+that CI runs again, run this on the Mac:
+  cd /Volumes/MacOffload/code/cberg-home-nextgen
+  awk '/^## / && index($0,"Appendix: `lhpc-git.sh`"){s=1} s&&/^```bash$/{f=1;next} f&&/^```$/{exit} f' runbooks/maintenance/plans/longhorn-priority-class-critical.md > /tmp/lhpc-git.sh
+  bash /tmp/lhpc-git.sh unpause
+The last line must start with "unpause OK". If it says STOP, send me that line.
+```
+
+Then pause:
+
 ```bash
-B=kubernetes/apps
-CI=($B/arc-build/absenty-build-runners/app/helmrelease.yaml $B/arc-build/rainbow-rescue-build-runners/app/helmrelease.yaml \
-    $B/arc-build/the-ninth-banner-build-runners/app/helmrelease.yaml $B/ci-runner/the-ninth-banner-runners/app/helmrelease.yaml \
-    $B/ci-runner/the-ninth-banner-browser-runners/app/helmrelease.yaml)
-Q=$B/ci-runner/the-ninth-banner-tests/app/resource-limits.yaml
-sed -i '' -e 's/^    minRunners: [0-9][0-9]*$/    minRunners: 0/' -e 's/^    maxRunners: [0-9][0-9]*$/    maxRunners: 0/' "${CI[@]}"
-sed -i '' 's/^    pods: "33"$/    pods: "0"/' $Q
-git diff --stat -- "${CI[@]}" $Q                          # 6 files, 8 insertions(+), 8 deletions(-)
-grep -h -E '^    (min|max)Runners:' "${CI[@]}" | sort | uniq -c   # exactly: 5 maxRunners: 0, 5 minRunners: 0
-git commit --only "${CI[@]}" $Q -m "chore(ci-runner): pause CI for the Longhorn full-detach window (plan longhorn-priority-class-critical)"
-git log -1 --format=%s; git show --stat HEAD              # the subject above, exactly these 6 files
-git push && git rev-parse HEAD > $W/ci-pause.txt
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+W=/tmp/longhorn-priority-class-critical; mkdir -p $W
+bash $W/lhpc-git.sh pause     # PASS: 6 files, 8 insertions, 8 deletions; last line "pause OK HEAD=..."
+cat $W/ci-pause.txt           # one SHA. Copy it into the window record.
 kubectl get autoscalingrunnersets -A -o custom-columns='N:.metadata.name,MIN:.spec.minRunners,MAX:.spec.maxRunners'   # within 5 min: 0 0 on all 5
 kubectl get pods -A | grep -e '^ci-runner ' -e '^arc-build ' | grep -v Completed   # empty once the running jobs have ended
 ```
+
+`STOP:` instead of `pause OK` = CI is not paused by us: read the line, fix it, run it again,
+or do not start the plan. What the script does (§11): pull with `--rebase --autostash`, refuse
+if another session has uncommitted changes in one of the 6 files, edit, commit only these 6
+files, push (after a rejected push: pull and push again, 3 times), and only then record the
+SHA, found by its subject and checked for exactly these 6 files.
 
 Dry-tested 2026-12-21 on scratch copies: 8 changed lines in 6 files; chart 0.15.1 renders
 `minRunners: 0` and `maxRunners: 0` for all 5; with `pods: "0"` the shard trigger's own
@@ -583,7 +643,7 @@ check answers `quota ci-runner-quota pods: used 0 + 1 > hard 0`, so it queues. I
 controller 0.15.1, 0 means zero runners (`cmd/ghalistener/scaler/scaler.go`:
 `min(MinRunners+count, MaxRunners)`), not unlimited.
 
-If jobs still run when §2.3 is due: wait up to 30 min. Shards can run 90 min, simulations
+If jobs still run when §2.3 is due: wait, at most until the 10:25 cut-off. Shards can run 90 min, simulations
 3.5 h. Stopping them (`kubectl delete jobs -n ci-runner --all`, `docs/sops/ci-runner.md`
 §11) loses their results and is the operator's decision. It deletes Jobs, no volume.
 
@@ -608,6 +668,13 @@ memory-machine-sort, nextcloud-cron, elasticsearch-obs-recovery). The last one
 does not mount Longhorn, but it rolls over/deletes ES indices it judges failed,
 so it must not run while ES restarts.
 
+**Not after 10:25.** First pull once, while nothing is suspended:
+
+```bash
+bash $W/lhpc-git.sh sync      # PASS: "sync OK ...". STOP = fix it before going on
+git show HEAD:kubernetes/apps/storage/longhorn/app/helmrelease.yaml | cmp - $W/hr-head.yaml && [ "$(git rev-parse HEAD)" = "$(cat $W/head-render.txt)" ] && echo SAME || echo "HEAD moved: run 2.4b again"
+```
+
 ```bash
 zsh -x $W/cmds-suspend.txt 2>&1 | tee $W/log-suspend.txt
 for k in helmrelease kustomization; do
@@ -625,9 +692,11 @@ mid-detach. Fix it before §3.3. If something was already suspended before §3.2
 find out why first: `cmds-resume.txt` would resume it.
 
 3.3 **Scale down, tier 4 -> 0** (apps, then home core, monitoring, data stores,
-DNS last). Before the first tier and between tiers run `python3 -I $W/etcd-gate.py live 30`;
-on WAIT hold the next tier until it passes. Run tier by tier: split `cmds-down.txt` on the `# --- tier N down`
-markers, and after each tier wait until its pods are gone:
+DNS last).
+
+**Before the first tier**, tell the `home-assitant` session (that is its spelling) that Home
+Assistant, voice and OpenClaw go down now, and when they are expected back. The window
+records that need OpenClaw or Postgres must be written by now (§2.1).
 
 ```bash
 # split once into per-tier files (same for "up" in 3.8)
@@ -636,15 +705,28 @@ for d in down up; do for t in 0 1 2 3 4; do
 done; done
 wc -l $W/down-t*.txt $W/up-t*.txt   # scratch run 2026-12-20: down t4 43 (incl. "# skip otbr"), t3 8 (incl. "# skip zigbee2mqtt"), t2 8, t1 23, t0 1;
                                     #                         up   t4 42, t3 7, t2 8, t1 23, t0 1
-# run one tier, then watch its pods go (DBs/ES/wazuh-indexer take up to ~2 min), then the next tier
-zsh -x $W/down-t4.txt 2>&1 | tee -a $W/log-down.txt
-# ... t3, t2, t1, t0 the same way ...
-until python3 -I $W/lh-fulldetach.py verify-down $W/inv.json | tail -1 | grep -q 'MISMATCHES=0 '; do sleep 15; done
+```
+
+Then for `t=4`, `3`, `2`, `1`, `0`, one at a time:
+
+```bash
+t=4
+ok=; for i in $(seq 1 15); do python3 -I $W/etcd-gate.py live 30 && { ok=1; break; }; sleep 30; done    # at most 15 min
+if [ -n "$ok" ]; then zsh -x $W/down-t$t.txt 2>&1 | tee -a $W/log-down.txt; else echo "HELD: tier $t not scaled down. Go to 5.5"; fi
+for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t detached/unknown > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+# PASS: "TIER4 volumes=45 bad=0 PASS" (t3 7, t2 6, t1 22, t0 1). FAIL after 10 min names each volume that is still attached.
+```
+
+etcd still on WAIT after 15 min = abort by §5.5. A detached volume means that its pods are
+gone and unmounted. After tier 0:
+
+```bash
+python3 -I $W/lh-fulldetach.py verify-down $W/inv.json | tail -3
 ```
 
 Gate: `verify-down` -> `MISMATCHES=0 of 80`. Negative control, live 2026-12-21
 with everything running: `MISMATCHES=78` (otbr and zigbee2mqtt are already 0). If a workload
-will not terminate in 10 min: investigate (finalizer, stuck CSI unmount). Do
+will not terminate or a volume stays attached for 10 min: investigate (finalizer, stuck CSI unmount). Do
 NOT force-delete pods holding RWO volumes (`docs/sops/longhorn-rwo-multi-attach.md`).
 From the moment adguard-home stops, LAN clients and the Mac resolve through the
 secondary resolver 192.168.30.1 (Mac `scutil --dns`, 2026-12-12). Nodes use
@@ -670,7 +752,7 @@ Fail-proof of the new line, 2026-12-20 (84 volumes then): live cluster -> `81 at
 missing vs the inventory) -> `83 detached FAIL`; empty input (kubectl error) ->
 `<empty> FAIL`; 84 x detached -> `84 detached PASS`.
 
-Timeout 10 min. A volume stuck `detaching` -> `kubectl describe volumes.longhorn.io <v> -n storage`
+Timeout 10 min, then §5.5. A volume stuck `detaching` -> `kubectl describe volumes.longhorn.io <v> -n storage`
 and its VolumeAttachment. Never force-detach a volume whose pod is still Running.
 
 3.5 **GitOps change** (only now, with everything detached, so §3.6 applies at once).
@@ -685,72 +767,25 @@ python3 -I $W/etcd-gate.py live 120   # PASS: last line "ETCD-GATE live PASS", e
 It requires per member: has a leader, 0 leader changes and fsync p99 below 50 ms during
 the 120 s; and a clean `talosctl etcd status`. Tested 2026-12-21: PASS (24 / 15 / 13 ms);
 a delta with slow writes gives 832 ms and a delta without writes gives infinity, both BAD.
-On WAIT: repeat for up to 15 min. Still WAIT: do not edit or push; end the outage by §5.5.
-Prepare the edit below while the gate runs, push only after the PASS.
+On WAIT: repeat for up to 15 min. Still WAIT: end the outage by §5.5. The repo file is not
+touched before the PASS, so nothing uncommitted stays in the shared checkout.
 
-Edit `kubernetes/apps/storage/longhorn/app/helmrelease.yaml` with the script
-below. It was dry-tested 2026-12-12 on a scratch copy of the working tree,
-including the other session's uncommitted auto-delete edit. It changes the
-inert mirror line and appends the top-level block, and it asserts both anchors
-(the first must be unique; the second must be the last lines of the file):
+**After the PASS**, edit, commit and push in one step:
 
 ```bash
-python3 -I - kubernetes/apps/storage/longhorn/app/helmrelease.yaml <<'PY'
-import sys, pathlib
-p = pathlib.Path(sys.argv[1]); t = p.read_text()
-old1 = "        priorityClass: longhorn-critical\n"
-assert t.count(old1) == 1, "anchor 1 not unique"
-t = t.replace(old1, "        priorityClass: system-node-critical   # mirrors the top-level value below (plan longhorn-priority-class-critical)\n")
-old2 = "    networkPolicies:\n      restrictInternalTraffic: false\n"
-assert t.count(old2) == 1 and t.endswith(old2), "anchor 2 not at end of file"
-t += """    # Longhorn priority class -> system-node-critical (operator decision 2026-12-12,
-    # plan longhorn-priority-class-critical). WHY: on 2026-12-11 the kubelet's
-    # critical-pod admission preempted the nuc14-01 instance-manager (priority
-    # longhorn-critical = 1e9 < 2e9, so "non-critical" to the kubelet) and 10 pods
-    # ran ~16 h on dead ext4 mounts. A pod at >= 2e9 is critical and the kubelet
-    # never preempts it for a static pod (k8s pkg/kubelet/types Preemptable()).
-    # TOP LEVEL on purpose (the `longhorn:` block above is INERT). Two keys:
-    #  - defaultSettings.priorityClass renders priority-class into the
-    #    longhorn-default-setting ConfigMap, which longhorn-manager syncs INTO the
-    #    `priority-class` Setting CR (datastore UpdateCustomizedSettings). A
-    #    git Setting CR alone would be overwritten from that ConfigMap
-    #    ("longhorn-critical", chart default) on the next manager start.
-    #    Longhorn applies it to IMs, CSI, engine-image and share-manager pods
-    #    ONLY while every volume is detached (setting_controller
-    #    updatePriorityClass) -- never change it outside a full-detach window.
-    #  - longhornManager.priorityClass: the manager DaemonSet is user-deployed and
-    #    is not covered by the setting. UI and driver-deployer stay longhorn-critical.
-    defaultSettings:
-      priorityClass: system-node-critical
-    longhornManager:
-      priorityClass: system-node-critical
-"""
-p.write_text(t)
-PY
-git diff --stat kubernetes/apps/storage/longhorn/app/helmrelease.yaml   # 1 file, 22 insertions(+), 1 deletion(-)
+bash $W/lhpc-git.sh change    # PASS: 1 file, 22 insertions, 1 deletion; last line "change OK HEAD=..."
+cat $W/head-change.txt        # one SHA. Copy it into the window record.
 ```
 
-Diff (scratch run 2026-12-20): `-        priorityClass: longhorn-critical` /
-`+        priorityClass: system-node-critical   # mirrors ...` plus 21 appended
-lines after `restrictInternalTraffic: false`. The render proof ran in §2.4b
-against a scratch copy, before the outage. Here only confirm the real edit equals
-the scratch one: `diff $W/hr-scratch.yaml kubernetes/apps/storage/longhorn/app/helmrelease.yaml && echo SAME`
-must print `SAME` (HEAD unchanged since §2.4b; if not, re-run §2.4b first).
+It pulls, checks that `kubernetes/apps/storage/longhorn/app/helmrelease.yaml` is still the
+file from §2.4b, runs `edit.py` (§10), checks that the result equals the rendered scratch
+copy, commits only this file, pushes, and records the SHA by subject. The edit changes the
+inert mirror line and appends the top-level block; it asserts both anchors.
 
-Commit (shared worktree rule) and push:
-
-```bash
-git commit --only kubernetes/apps/storage/longhorn/app/helmrelease.yaml -m "feat(longhorn): priority class system-node-critical for system pods (plan longhorn-priority-class-critical)
-
-Kubelet critical-pod admission preempted the nuc14-01 instance-manager on
-2026-12-11 (priority 1e9 = non-critical). Applied in a full-detach window.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-git log -1 --format=%s     # must be the subject above (EDITMSG race); amend before push if not
-git show --stat HEAD       # exactly helmrelease.yaml
-git push
-git rev-parse HEAD > $W/head-change.txt
-```
+- `STOP: ... edit is taken back` with "moved since the render proof": run §2.4b again, then this.
+- `STOP: push failed; our local commit is taken back`: nothing changed. Try again for 10 min, then §5.5.
+- `STOP: PUSH STATE UNKNOWN` (GitHub not reachable): go to §5.5, whose first step repeats
+  the undo until it says OK.
 
 If the webhook has not moved `storage/longhorn` to the new revision within 5 min,
 run `flux reconcile kustomization longhorn -n storage --with-source`. That is
@@ -786,16 +821,22 @@ PASS, all of:
   2026-12-20) shows `1000000000` on every one of these pods, so the gate fails
   while the change has not applied.
 
-3.8 **Scale up, tier 0 -> 4, gate between tiers.** Run `zsh -x $W/up-t0.txt`,
-then `up-t1` through `up-t4` (split in §3.3), one tier at a time. Before each tier run
-`python3 -I $W/etcd-gate.py live 30`; on WAIT hold that tier for up to 10 min, then go on as
-long as every member has a leader: the outage must end. After each tier:
+3.8 **Scale up, tier 0 -> 4, gate between tiers.** For `t=0`, `1`, `2`, `3`, `4`, one at a time:
 
 ```bash
-# per tier: every volume of that tier attached + healthy, its workloads Ready
-kubectl get volumes.longhorn.io -n storage -o jsonpath='{range .items[*]}{.metadata.name} {.status.state}/{.status.robustness}{"\n"}{end}' | grep -v -e 'attached/healthy' -e 'detached/unknown'   # tier done when only not-yet-started tiers' volumes remain detached
-python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES falls tier by tier; 0 after tier 4
+t=0
+ok=; for i in $(seq 1 10); do python3 -I $W/etcd-gate.py live 30 && { ok=1; break; }; sleep 30; done    # at most 10 min
+if [ -n "$ok" ]; then zsh -x $W/up-t$t.txt 2>&1 | tee -a $W/log-up.txt; else echo "HELD: tier $t not scaled up, see below"; fi
+for i in $(seq 1 40); do python3 -I $W/tier-volumes.py $W/inv.json $t attached/healthy > $W/tv.txt && break; sleep 15; done; tail -20 $W/tv.txt
+# PASS: "TIER0 volumes=1 bad=0 PASS" (t1 22, t2 6, t3 7, t4 45). FAIL after 10 min names each stuck volume: §5.2
+python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES after tiers 0-4: 77, 55, 49, 42, 0 (repeat until the pods are Ready)
 ```
+
+`HELD` after 10 min: if every member line shows `has_leader=1`, run the tier's `zsh -x` line by
+hand and go on, because the outage must end. If a member has no leader, wait for it. A volume that is stuck detached, attaching or degraded fails the tier gate.
+Counts computed 2026-12-21 from the live inventory; another inventory gives other numbers.
+Tested the same day: all five tiers PASS on the running cluster; asking tier 2 for
+`detached/unknown` printed 6 volumes and FAIL; an unknown tier (no volumes) is a FAIL.
 
 - Tier 0 (adguard-home): then `dig @192.168.55.5 github.com +short | head -1`
   must print an IP before tier 1 starts.
@@ -810,7 +851,8 @@ python3 -I $W/lh-fulldetach.py verify-up $W/inv.json | tail -1   # MISMATCHES fa
   the window instrument is live again from here.
 - Tier 3 (home core; zigbee2mqtt is NOT in it any more; Zigbee comes back with HA): note `MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`
   when the home-assistant scale line runs (input to §4.9).
-- Tier 4 (the rest, incl. voice-support, wyoming-ov, music-assistant, trmnl-ha after HA).
+- Tier 4 (the rest, incl. voice-support, wyoming-ov, music-assistant, trmnl-ha after HA). When
+  `deployment/openclaw` in `ai` is Ready again, tell the `home-assitant` session.
 
 The ES annotation and the Prometheus/Alertmanager `paused` restores are emitted
 by the helper right after their scale lines. Prometheus had no `paused` field
@@ -827,22 +869,32 @@ flux get kustomizations -A | awk 'NR==1 || $5 != "True"'; flux get helmreleases 
 3.10 Re-run `python3 -I $W/lh-fulldetach.py verify-up $W/inv.json` after the
 resume. A Flux re-apply must not have moved anything: `MISMATCHES=0`.
 
-3.11 **Un-pause CI**, after §4 has passed (or after any rollback or abort: CI must never
-stay paused by accident):
+3.11 **Un-pause CI. When: §4 is finished, pass or fail, or the plan stops for any reason
+after §3.0.** That includes a STOP in §2, a failed Step 0, a failed premise, the 10:25
+cut-off, §5.1, §5.5, a volume incident (§5.2), a ZHA FAIL (§4.7) and voice-link exit 1 (§5.4).
 
 ```bash
-C=$(cat $W/ci-pause.txt); F=("${(@f)$(git show --format= --name-only $C)}"); echo ${#F}   # 6 (zsh array)
-git show $C | git apply -R && git commit --only "${F[@]}" -m "Revert: pause CI for the Longhorn full-detach window ($C)"
-git log -1 --format=%s; git show --stat HEAD && git push   # the same 6 files
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+W=/tmp/longhorn-priority-class-critical; mkdir -p $W
+bash $W/lhpc-git.sh unpause   # PASS: last line "unpause OK HEAD=..."; the revert has the same 6 files
 kubectl get autoscalingrunnersets -A -o custom-columns='N:.metadata.name,MIN:.spec.minRunners,MAX:.spec.maxRunners' --no-headers | sort
-# within 5 min: absenty-build-k8s 0 1 / ninth-banner-browser-k8s 0 1 / ninth-banner-build-k8s 1 2 / ninth-banner-k8s 1 5 / rainbow-rescue-build-k8s 0 1 (live 2026-12-21; $W/ci-pause.txt^ is the truth)
+# within 5 min (live values 2026-12-21): absenty-build-k8s 0 1 / ninth-banner-browser-k8s 0 1 / ninth-banner-build-k8s 1 2 / ninth-banner-k8s 1 5 / rainbow-rescue-build-k8s 0 1
 kubectl get resourcequota ci-runner-quota -n ci-runner -o jsonpath='{.spec.hard.pods}'; echo   # 33
 ```
 
-(`git revert` refuses to run while another session has staged files in this shared worktree;
-the form above does not touch the index.) Queued jobs start at once, so do it only when replica rebuilds are done (§4.8
-`degraded|faulted` = 0). If that is not reached by the end of the window, tell the
-operator that CI is still paused and who will revert it.
+The script stops if it finds no pause commit while CI is still paused in git, or if the
+commit does not hold exactly the 6 files. It never undoes "the last commit". Running it
+twice is safe. If it stops with "pull failed" because of files of another session, run it from
+a fresh clone; this shared checkout stays as it is:
+
+```bash
+git clone "$(git remote get-url origin)" $W/clone && git -C $W/clone config core.hooksPath .githooks && REPO=$W/clone bash $W/lhpc-git.sh unpause
+```
+
+Queued jobs start at once. So if volumes are still rebuilding (§4.8 `degraded|faulted` above
+0), wait with this step, but only until 13:00. **At the end of the window CI is un-paused**,
+unless the operator explicitly says to keep the pause; then write down who ends it and when.
+Tell the operator and the Ninth Banner session that CI runs again: this cancels the 13:30 deadline.
 
 ## 4) Verification
 
@@ -948,7 +1000,17 @@ done; cat $W/zha.txt; tail -1 $W/zha.txt
   "Home Assistant Connect AUX-2 ..."). Report to the operator; as in §5.4: no HA
   restart, no revert, and no radio, pairing or zigbee2mqtt action (outside the GO).
 
-4.8 **Instruments** (Prometheus is back from tier 2):
+4.8 **Instruments** (Prometheus is back from tier 2). Read every query below with:
+
+```bash
+pq() { kubectl get --raw "/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$1")" \
+  | python3 -c 'import sys,json; r=json.load(sys.stdin)["data"]["result"]; [print(x["metric"], x["value"][1]) for x in r] or print("NO SERIES")'; }
+pq 'count by (priority_class) (kube_pod_info{namespace="storage"})'
+pq 'sum by (net_peer_ip) (count_over_time(talos_service_kernel_lines_total[15m]))'
+pq 'sum(longhorn_volume_robustness{state="healthy"})'
+pq 'sum(longhorn_volume_robustness{state=~"degraded|faulted"})'
+pq 'ALERTS{alertname=~"TalosKmsgPipelineDown|NodeKernelFilesystemIOError|EtcdLeaseRenewalErrorsHigh",alertstate="firing"}'   # NO SERIES = not firing
+```
 
 CONTROL: metric kube_pod_info — `count by (priority_class) (kube_pod_info{namespace="storage"})` must show
 `system-node-critical` >= 27 (3 IM + 3 manager + 3 csi-plugin + 12 csi + 6 engine-image) and `longhorn-critical`
@@ -957,8 +1019,8 @@ system-node-critical row (same on 12-21), so it fails before the change.
 
 CONTROL: metric talos_service_kernel_lines_total — kernel-log liveness, read 15 min after tier 4:
 `sum by (net_peer_ip) (count_over_time(talos_service_kernel_lines_total[15m]))` must return a row > 0 for each of
-192.168.55.11/.12/.13 (scale-up mounts ext4 on every node, which logs kernel lines). Read with the §2.3
-`kubectl get --raw` service-proxy form. Live 2026-12-20: 44 / 15 / 45. A dead pipeline returns no row for the
+192.168.55.11/.12/.13 (scale-up mounts ext4 on every node, which logs kernel lines). Read with
+`pq` above. Live 2026-12-20: 44 / 15 / 45. A dead pipeline returns no row for the
 node. This is the Talos service-log channel (port 5173), which re-dials after a collector restart and which the
 kernel error alerts also read. Use `count_over_time`, not `increase()`: the count connector reports a value of 1
 per node that never increments (node-hardware-alerts.yaml, TalosKmsgNodeSilent removal note).
@@ -977,8 +1039,8 @@ firing" means something only together with the two liveness controls above. §4.
 
 CONTROL: metric longhorn_volume_robustness — 30 min after tier 4,
 `sum(longhorn_volume_robustness{state="healthy"})` = the number of attached volumes in `$W/inv.json` (81 on 2026-12-21) and
-`sum(longhorn_volume_robustness{state=~"degraded|faulted"})` = 0. Read with the same `kubectl get --raw`
-service-proxy form used in §2.3. Negative control: during §3.4 (all detached) the healthy sum reads 0; live
+`sum(longhorn_volume_robustness{state=~"degraded|faulted"})` = 0. Read with
+`pq` above. Negative control: during §3.4 (all detached) the healthy sum reads 0; live
 2026-12-20 it reads 81 (count_values: 84 series at 1, 252 at 0; label is `state`, there is no `robustness`
 label). A replica rebuild after reattach may run; degraded still > 0 at 30 min = investigate replicas.
 (The repo alerts LonghornVolumeDegraded/LonghornVolumeFaulted match `robustness=` and are inert; not used.)
@@ -1009,15 +1071,16 @@ repair.
 5.1 **Change did not apply or applied wrongly, still in the outage (before §3.8).** Cheapest point, everything is still detached:
 
 ```bash
-git revert --no-edit $(cat $W/head-change.txt) && git log -1 --format=%s && git show --stat HEAD && git push
-# "your local changes would be overwritten" = another session has staged files. Then use:
-#   git show $(cat $W/head-change.txt) | git apply -R && git commit --only kubernetes/apps/storage/longhorn/app/helmrelease.yaml -m "Revert: longhorn priority class" && git show --stat HEAD && git push
+bash $W/lhpc-git.sh unchange  # PASS: 1 file, 1 insertion, 22 deletions; last line "unchange OK HEAD=..."
 ```
+
+The script finds the commit by its subject and stops if it is missing although §3.5 recorded
+one, or if it holds any other file than `helmrelease.yaml`.
 
 Longhorn re-applies `longhorn-critical` immediately because all volumes are
 still detached. Confirm with the §3.6/§3.7 gates inverted: Setting
 `longhorn-critical true`, IM pods `1000000000`, manager DS rolled back. Then
-continue with §3.8 (scale-up) and §3.9 unchanged. The outage ends either way.
+continue with §3.8 (scale-up), §3.9 and §3.11 unchanged. The outage ends either way.
 
 The scale-up after the revert restarts Home Assistant, so the voice-link step
 runs as the rollback form, replacing §4.9. In tier 3 note
@@ -1042,15 +1105,16 @@ verified in §2.2 with `runbooks/longhorn-bulk-restore.py --only '<v>'` (see
 restore under a scratch prefix first and compare before you repoint anything.
 voice-support-data has no backup by policy (`runbooks/backup-coverage-policy.yaml`
 `longhorn.excluded`, §2.2), so a loss there is unrecoverable: the model cache
-re-downloads, kept recordings are lost. The GO acknowledged this.
+re-downloads, kept recordings are lost. The GO must acknowledge this (§2.1).
+The incident does not keep CI paused: §3.11 runs at 13:00 at the latest.
 
 5.3 **The change applied but must be undone after scale-up** (e.g. the new
-critical IMs preempt workloads in a way the operator does not accept). `git revert`
+critical IMs preempt workloads in a way the operator does not accept). `lhpc-git.sh unchange`
 (as 5.1) puts the values back, and the Setting goes to `longhorn-critical` with
 `applied=false`. The pods keep 2000001000 until the NEXT full detach. To finish
 the rollback, re-run §3.1-§3.4 and §3.8-§3.9 of this plan in a later attended
 window (the revert commit replaces §3.5). Do not hand-edit pod priorities.
-The `git revert` itself restarts nothing in `home-automation`; the later
+The revert itself restarts nothing in `home-automation`; the later
 window's scale-up does, so that window runs the §5.1 `--after-rollback` gate
 (REVERTED_AT = its home-assistant scale-up line) instead of §4.9.
 Recreating a pod does not help: Longhorn rebuilds IM pods from the Setting
@@ -1060,7 +1124,7 @@ value, which sticks to the last APPLIED class until a full detach.
 own button repairs (max 2 presses per device) => NO Home Assistant restart of
 any kind (core or pod, not even on request inside this window) and NO revert.
 The gate has already notified (`--notify`); record the `HA-VOICE-LINK: ...`
-line in the execution record; the operator decides outside this plan.
+line in the execution record; the operator decides outside this plan. §3.11 still runs.
 
 Why this plan does not run its rollback on exit 1, as
 `docs/sops/home-assistant-updates.md` Step 9.3 otherwise prescribes: Step 9.3
@@ -1076,9 +1140,20 @@ planner rule should say what exit 1 means for a plan that restarts HA without
 changing it.
 
 5.5 **Aborting mid-scale-down** (e.g. etcd storm, a pod that will not stop).
-Run the `up` list for the tiers already taken down, in tier order 0 -> 4 with
-the same gates, then `cmds-resume.txt`. The only git change so far is the CI pause:
-revert it by §3.11. Confirm with §4.4/§4.5.
+First make sure that no Longhorn change is left in the shared checkout or in git:
+
+```bash
+F=kubernetes/apps/storage/longhorn/app/helmrelease.yaml
+git diff --quiet HEAD -- $F && echo CLEAN || echo DIRTY
+bash $W/lhpc-git.sh unchange      # last line "unchange OK"; "no commit to undo" is normal before §3.5
+git diff --quiet HEAD -- $F && echo CLEAN || echo DIRTY    # PASS: CLEAN
+```
+
+It takes back only this plan's lines. If it stops because other lines remain in the file,
+they belong to another session: read `git diff -- $F`, take out only this plan's lines, leave
+the rest. Then run the `up` list for the tiers already taken down, in tier order 0 -> 4 with
+the same gates (§3.8), then `cmds-resume.txt` (§3.9), then un-pause CI (§3.11). Confirm with
+§4.4/§4.5.
 
 Voice link: decide BEFORE the first `up` tier whether Home Assistant was stopped:
 
@@ -1102,8 +1177,8 @@ python3 runbooks/lib/ha-voice-link-gate.py run --apply --notify --after-rollback
 Exit 1 or 2 = already notified; no second rollback, no HA core restart. Record
 the `HA-VOICE-LINK: ...` line in the execution record.
 
-5.6 **CI pause.** Every way out of this plan (deferred at §2.3, §5.1, §5.5, or done) ends
-with §3.11. It is a plain revert and independent of the Longhorn commit.
+5.6 **CI pause.** Every way out of this plan ends with §3.11 (its trigger list is there). The
+un-pause is independent of the Longhorn commit.
 
 ## 6) Interference notes
 
@@ -1116,12 +1191,10 @@ with §3.11. It is a plain revert and independent of the Longhorn commit.
   Elasticsearch/Wazuh (no logs). The operator accepted interruption
   (SD-11 spirit). The GO must still name it, because it is household-visible
   for over an hour.
-- **GO scope after the 2026-12-21 re-plan.** The GO for sun-attended:2026-12-27 must name: full
-  storage outage, LAN DNS outage, `wyoming-ov` + Home Assistant restart, voice-support-data risk,
-  voice-link exit 1 = notify-only, **and the CI pause (§3.0), which is new**. Zigbee
-  now stops because Home Assistant stops, not because zigbee2mqtt does. Outside the GO, so
-  hand over instead of doing it: starting zigbee2mqtt or otbr, any Zigbee radio or pairing
-  action, the Talos kmsg toggle (§4.8), and any PVC/PV/Volume deletion (none belongs here).
+- **GO scope.** The complete list is §2.1, not given yet on 2026-12-21. Zigbee stops because Home
+  Assistant stops, not because zigbee2mqtt does. Outside the GO, so hand over instead of doing
+  it: starting zigbee2mqtt or otbr, any Zigbee radio or pairing action, the Talos kmsg toggle
+  (§4.8), and any PVC/PV/Volume deletion (none belongs here).
 - **edot-collector** was OOM-killed repeatedly during the nuc14-02 outage; on 2026-12-21 it had
   run 28 h without a restart. If it is not Ready at §2.5, `verify-up` fails: fix that first. If it
   crash-loops after tier 2, continue with tier 3, then treat it as its own incident.
@@ -1145,9 +1218,10 @@ with §3.11. It is a plain revert and independent of the Longhorn commit.
   `kubectl get prometheus,alertmanager -n monitoring -o custom-columns=N:.metadata.name,P:.spec.paused`.
   The §3.8 restores assume Prometheus has no `paused` field (or false) and Alertmanager `false`
   (live 2026-12-21: empty and `false`).
-- **Nightly plans before 12-27** (pgvector-fleet 12-22, absenty-drop-npm-runtime 12-23) touch
+- **Nightly plans before 12-27** (pgvector-fleet 12-22, absenty-drop-npm-runtime 12-23, esphome 12-24) touch
   inventoried workloads. The inventory is taken fresh in §2.5, so no edit is needed here.
-- **Auto-update Step 0** runs first in every window. Here it must not merge a
+- **Auto-update Step 0** runs first in every window; only the CI pause comes earlier, as an
+  operator-approved step before the window opens (§2.1 item 6). If Step 0 fails, do §3.11. It must not merge a
   Longhorn, kube-prometheus-stack, ECK or Flux bump into this slot, and any
   Step-0 auto-revert must complete BEFORE §3.2 starts. If Step 0 touched any
   workload in the inventory, re-run §2.5 (`inventory`) so the recorded replica
@@ -1170,7 +1244,7 @@ with §3.11. It is a plain revert and independent of the Longhorn commit.
   alerts once Alertmanager returns. Do not treat them as regressions unless
   they persist 30 min after §3.9.
 
-## 7) Appendix: `lh-fulldetach.py` (read-only helper; write it to `$W/lh-fulldetach.py`)
+## 7) Appendix: `lh-fulldetach.py` (read-only helper; extracted by the block in §2)
 
 Dry-tested live 2026-12-21: `inventory` -> 80 workloads / 4 CronJobs / 74
 owners / 83 volumes; `verify-up` -> `MISMATCHES=0 of 80`; `verify-down` on the
@@ -1363,7 +1437,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
 ```
 
-## 8) Appendix: `etcd-gate.py` (read-only helper; write it to `$W/etcd-gate.py`)
+## 8) Appendix: `etcd-gate.py` (read-only)
 
 Used by §2.3, §3.3, §3.5, §3.8 and §4.8. Needs `kubectl` and `talosctl` on PATH (repo mise environment).
 
@@ -1439,7 +1513,9 @@ def start(look, at):
         r = prom("max_over_time(histogram_quantile(0.99, sum by (instance,le) "
                  "(rate(etcd_disk_%s_duration_seconds_bucket[5m])))[%dm:1m])" % (m, look), at)
         check(m + "-p99", len(r) == 3 and max(r) < 0.050, ["%.0f ms" % (x * 1000) for x in r])
-    r = prom('sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[%dm]))' % look, at)
+    r = prom('count(apiserver_request_total{resource="leases"})', at)      # no 5xx series is normal; no series at all is not
+    check("lease-metric", len(r) == 1 and r[0] > 0, r)
+    r = prom('sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[%dm])) or vector(0)' % look, at)
     check("lease-5xx", len(r) == 1 and r[0] <= 50, r)
     etcd_status()
     ci_idle()
@@ -1488,4 +1564,214 @@ arg = int(sys.argv[2]) if len(sys.argv) > 2 else None
 start(arg or 30, sys.argv[3] if len(sys.argv) > 3 else None) if sys.argv[1] == "start" else live(arg or 120)
 print("ETCD-GATE %s %s" % (sys.argv[1], "WAIT: " + ", ".join(bad) if bad else "PASS"))
 sys.exit(1 if bad else 0)
+```
+
+## 9) Appendix: `tier-volumes.py` (read-only)
+
+Used by §3.3 and §3.8.
+
+```python
+#!/usr/bin/env python3
+"""READ-ONLY per-tier volume gate: tier-volumes.py INV.json TIER WANT
+WANT = attached/healthy (scale-up) or detached/unknown (scale-down).
+Exit 0 only if every volume of that tier's running-by-design workloads is in WANT."""
+import json, subprocess, sys
+
+inv, tier, want = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+if want not in ("attached/healthy", "detached/unknown"):
+    sys.exit("bad WANT " + want)
+need = sorted({v for r in json.load(open(inv))["rows"]
+               if r["kind"] != "cronjob" and r["tier"] == tier and r["state"] for v in r["volumes"]})
+p = subprocess.run(["kubectl", "get", "volumes.longhorn.io", "-n", "storage", "-o", "json"], capture_output=True, text=True)
+now = {}
+if p.returncode == 0:
+    for v in json.loads(p.stdout)["items"]:
+        s = v.get("status", {})
+        now[v["metadata"]["name"]] = "%s/%s" % (s.get("state"), s.get("robustness"))
+bad = [v for v in need if now.get(v) != want]
+for v in bad:
+    print("  ", v, now.get(v, "MISSING"))
+ok = bool(need) and not bad
+print("TIER%d volumes=%d bad=%d %s" % (tier, len(need), len(bad), "PASS" if ok else "FAIL"))
+sys.exit(0 if ok else 1)
+```
+
+## 10) Appendix: `edit.py` (the Longhorn edit)
+
+Run on a scratch copy in §2.4b and on the real file only by `lhpc-git.sh change` in §3.5.
+Dry-tested 2026-12-21: 1 line replaced, 21 appended.
+
+```python
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); t = p.read_text()
+old1 = "        priorityClass: longhorn-critical\n"
+assert t.count(old1) == 1, "anchor 1 not unique"
+t = t.replace(old1, "        priorityClass: system-node-critical   # mirrors the top-level value below (plan longhorn-priority-class-critical)\n")
+old2 = "    networkPolicies:\n      restrictInternalTraffic: false\n"
+assert t.count(old2) == 1 and t.endswith(old2), "anchor 2 not at end of file"
+t += """    # Longhorn priority class -> system-node-critical (operator decision 2026-12-12,
+    # plan longhorn-priority-class-critical). WHY: on 2026-12-11 the kubelet's
+    # critical-pod admission preempted the nuc14-01 instance-manager (priority
+    # longhorn-critical = 1e9 < 2e9, so "non-critical" to the kubelet) and 10 pods
+    # ran ~16 h on dead ext4 mounts. A pod at >= 2e9 is critical and the kubelet
+    # never preempts it for a static pod (k8s pkg/kubelet/types Preemptable()).
+    # TOP LEVEL on purpose (the `longhorn:` block above is INERT). Two keys:
+    #  - defaultSettings.priorityClass renders priority-class into the
+    #    longhorn-default-setting ConfigMap, which longhorn-manager syncs INTO the
+    #    `priority-class` Setting CR (datastore UpdateCustomizedSettings). A
+    #    git Setting CR alone would be overwritten from that ConfigMap
+    #    ("longhorn-critical", chart default) on the next manager start.
+    #    Longhorn applies it to IMs, CSI, engine-image and share-manager pods
+    #    ONLY while every volume is detached (setting_controller
+    #    updatePriorityClass) -- never change it outside a full-detach window.
+    #  - longhornManager.priorityClass: the manager DaemonSet is user-deployed and
+    #    is not covered by the setting. UI and driver-deployer stay longhorn-critical.
+    defaultSettings:
+      priorityClass: system-node-critical
+    longhornManager:
+      priorityClass: system-node-critical
+"""
+p.write_text(t)
+```
+
+## 11) Appendix: `lhpc-git.sh` (all git steps)
+
+Used by §3.0, §3.2, §3.5, §3.11, §5.1 and §5.5. Tested 2026-12-21 under bash 3.2 in a scratch
+repo with a bare origin, a dirty file, a file staged by "another session" and a second clone
+that pushes in between:
+
+- pause, change, unpause, unchange with a rejected first push: pulled, pushed again, recorded SHA
+  is on origin; dirty and staged files of others untouched (one that both sides changed is reported).
+- unpause after other commits, after losing `$W`, twice in a row, and with an open conflict of
+  another session: correct commit undone, net change of the 6 files 0. With that conflict open
+  and origin moved: STOP, and the fresh clone from §3.11 worked.
+- push never possible, or a clash in the same file: STOP, local commit taken back, no rebase left open.
+- edit without commit: only this plan's lines removed, a foreign line in the same file kept.
+- foreign uncommitted change in one of the files, file moved since the render proof, or CI paused
+  by an unknown commit: STOP.
+
+```bash
+#!/bin/bash
+# Git steps of plan longhorn-priority-class-critical, for the shared checkout.
+#   lhpc-git.sh sync | pause | unpause | change | unchange
+# Last line is "<action> OK ..." (exit 0) or "STOP: ..." (exit 1). It never rewrites history, never
+# force-pushes, and only commits the files listed below.
+W=${W:-/tmp/longhorn-priority-class-critical}; mkdir -p "$W"
+cd "${REPO:-/Volumes/MacOffload/code/cberg-home-nextgen}" || { echo "STOP: no repo"; exit 1; }
+unset SWEEP_PG_DSN GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
+B=kubernetes/apps
+CI=("$B/arc-build/absenty-build-runners/app/helmrelease.yaml" "$B/arc-build/rainbow-rescue-build-runners/app/helmrelease.yaml"
+    "$B/arc-build/the-ninth-banner-build-runners/app/helmrelease.yaml" "$B/ci-runner/the-ninth-banner-browser-runners/app/helmrelease.yaml"
+    "$B/ci-runner/the-ninth-banner-runners/app/helmrelease.yaml" "$B/ci-runner/the-ninth-banner-tests/app/resource-limits.yaml")
+LH=("$B/storage/longhorn/app/helmrelease.yaml")
+S_PAUSE='chore(ci-runner): pause CI for the Longhorn full-detach window'
+S_CHANGE='feat(longhorn): priority class system-node-critical for system pods'
+stop() { echo "STOP: $*"; exit 1; }
+rebasing() { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }
+
+sync() {                                   # pull; a failed pull leaves no half-done rebase of ours behind
+  rebasing && stop "a rebase of another session is in progress; wait for it, do not abort it"
+  local out rc
+  out=$(git pull --rebase --autostash 2>&1); rc=$?; echo "$out" | tail -6
+  case "$out" in *"utostash resulted in conflicts"*)
+    echo "WARN: another session's changes are kept as git says above. Do not drop them; name them in the window record.";; esac
+  [ $rc -eq 0 ] && return 0
+  rebasing && git rebase --abort
+  git fetch -q && git merge-base --is-ancestor '@{u}' HEAD && { echo "pull refused, but nothing new on origin: going on"; return 0; }
+  return 1
+}
+push() {                                   # a rejected push: pull, then push again, 3 tries
+  local i
+  for i in 1 2 3; do git push && return 0; echo "push rejected, try $i"; sync || return 1; done
+  return 1
+}
+files_of() { git show --format= --name-only "$1" | sort; }
+find_ours() {                              # find_ours SUBJECT SINCE FILE... -> SHA, only if it holds exactly these files
+  local s=$1 since=$2 c; shift 2
+  c=$(git log -1 --format=%H --grep="^$s" ${since:+"$since.."}HEAD)
+  [ -n "$c" ] || return 1
+  [ "$(files_of "$c")" = "$(printf '%s\n' "$@" | sort)" ] || return 2
+  echo "$c"
+}
+pushed() { git merge-base --is-ancestor "$1" '@{u}'; }
+drop_local() {                             # take back OUR newest, never-pushed commit; refuses if anything sits on top of it
+  git fetch -q || return 1                 # without a fetch we cannot know that it was not pushed
+  pushed "$1" && return 1
+  git update-ref -m "drop unpushed $1" HEAD "$1^" "$1" 2>/dev/null || return 1    # only if HEAD is still exactly this commit
+  git show --format= "$1" | git apply -R --index
+}
+clean() { git diff --quiet HEAD -- "$@" || stop "uncommitted changes of another session in: $(git diff --name-only HEAD -- "$@" | tr '\n' ' ')"; }
+
+apply_and_push() {                         # apply_and_push RECORD SUBJECT EDIT_FN FILE...
+  local rec=$1 subj=$2 fn=$3 pre c ok; shift 3
+  sync || stop "pull failed, nothing changed; fix it and run again"
+  clean "$@"
+  pre=$(git rev-parse HEAD); echo "$pre" > "$W/$rec.pre"; rm -f "$W/$rec.txt" "$W/$rec.diff"
+  $fn "$@"; ok=$?
+  git diff -- "$@" > "$W/$rec.diff"
+  if [ $ok -ne 0 ] || ! git commit --only "$@" -m "$subj (plan longhorn-priority-class-critical)" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
+    [ -s "$W/$rec.diff" ] && git apply -R "$W/$rec.diff"
+    stop "edit or commit failed; the edit is taken back"
+  fi
+  find_ours "$subj" "$pre" "$@" > /dev/null || stop "commit not found by subject, or wrong files: git log -3 --stat"
+  if ! push; then
+    c=$(find_ours "$subj" "$pre" "$@")
+    drop_local "$c" && stop "push failed; our local commit is taken back, nothing changed"
+    git fetch -q && pushed "$c" || stop "PUSH STATE UNKNOWN for $c. Any session's next push may send it: run the undo action until it says OK"
+  fi
+  c=$(find_ours "$subj" "$pre" "$@") || stop "pushed, but the commit is not found by subject; read git log -5 --stat"
+  echo "$c" > "$W/$rec.txt"; git show --stat --format='%H %s' "$c"
+}
+undo() {                                   # undo RECORD SUBJECT FILE...
+  local rec=$1 subj=$2 c since=; shift 2
+  [ -s "$W/$rec.pre" ] && since=$(cat "$W/$rec.pre")
+  c=$(find_ours "$subj" "$since" "$@"); local found=$?
+  if [ $found -eq 1 ] && [ -s "$W/$rec.diff" ] && ! git diff --quiet HEAD -- "$@" && git apply -R --check "$W/$rec.diff" 2>/dev/null; then
+    git apply -R "$W/$rec.diff" && echo "uncommitted edit taken back"      # crash between edit and commit; other lines stay
+  fi
+  if ! sync; then
+    [ $found -eq 0 ] && drop_local "$c" && { echo "unpushed commit $c taken back"; return 0; }
+    stop "pull failed; nothing undone"
+  fi
+  c=$(find_ours "$subj" "$since" "$@")
+  case $? in
+    1) if [ "$rec" = ci-pause ]; then git grep -q -e '^    maxRunners: 0$' -e '^    pods: "0"$' HEAD -- "$@" && stop "CI is paused in git, but no pause commit is found by subject"
+       elif [ -s "$W/$rec.txt" ]; then stop "$(cat "$W/$rec.txt") was recorded, but is not found by subject"; fi
+       git diff --quiet HEAD -- "$@" || stop "no commit to undo, but uncommitted lines remain in: $(git diff --name-only HEAD -- "$@" | tr '\n' ' '). Read git diff; take out only this plan's lines by hand"
+       echo "no commit to undo"; return 0;;
+    2) stop "commit found, but its file list is not the expected one";;
+  esac
+  clean "$@"
+  if ! git show --format= "$c" | git apply -R --check 2>/dev/null; then
+    git show --format= "$c" | git apply --check 2>/dev/null || stop "$c does not reverse cleanly; someone edited these files"
+    echo "$c is already undone"
+  else
+    git show --format= "$c" | git apply -R || stop "reverse apply failed"
+    git commit --only "$@" -m "Revert: $subj" -m "Undoes $c (plan longhorn-priority-class-critical)." \
+      || { git show --format= "$c" | git apply; stop "revert commit failed; files are as before"; }
+    [ "$(files_of "$(git log -1 --format=%H --grep="^Revert: $subj" "$c..HEAD")")" = "$(printf '%s\n' "$@" | sort)" ] || stop "revert commit has the wrong files"
+  fi
+  push || stop "revert NOT PUSHED; run this action again"
+  git log -1 --format='%H %s' --grep="^Revert: $subj" HEAD
+}
+
+edit_ci() {
+  sed -i '' -e 's/^    minRunners: [0-9][0-9]*$/    minRunners: 0/' -e 's/^    maxRunners: [0-9][0-9]*$/    maxRunners: 0/' "${CI[@]:0:5}"
+  sed -i '' 's/^    pods: "33"$/    pods: "0"/' "${CI[5]}"
+  [ "$(grep -h -c '^    m[ai][xn]Runners: 0$' "${CI[@]:0:5}" | tr '\n' ' ')" = "2 2 2 2 2 " ] && [ "$(grep -c '^    pods: "0"$' "${CI[5]}")" = 1 ]
+}
+edit_lh() {                                # the file must equal the one whose render was proven in 2.4b
+  cmp -s "$W/hr-head.yaml" "$1" || { echo "helmrelease.yaml moved since the render proof: run 2.4b again"; return 1; }
+  python3 -I "$W/edit.py" "$1" && cmp -s "$W/hr-scratch.yaml" "$1"
+}
+
+case "$1" in
+  sync)     sync || stop "pull failed; nothing else was changed";;
+  pause)    apply_and_push ci-pause "$S_PAUSE" edit_ci "${CI[@]}";;
+  unpause)  undo ci-pause "$S_PAUSE" "${CI[@]}";;
+  change)   apply_and_push head-change "$S_CHANGE" edit_lh "${LH[@]}";;
+  unchange) undo head-change "$S_CHANGE" "${LH[@]}";;
+  *) stop "usage: lhpc-git.sh sync|pause|unpause|change|unchange";;
+esac || exit 1
+echo "$1 OK HEAD=$(git rev-parse HEAD) origin=$(git rev-parse '@{u}')"
 ```
