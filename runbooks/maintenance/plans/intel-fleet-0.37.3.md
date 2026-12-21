@@ -1,14 +1,15 @@
 ---
 plan_id: intel-fleet-0.37.3
 component: intel-device-plugins
-pr: 652                               # Group of three open Renovate PRs (all MERGEABLE/CLEAN, Flate Render Gate SUCCESS,
-                                      # checked 2026-12-04): #650 gpu, #651 npu, #652 operator — each a one-line
-                                      # `version: 0.37.1` -> `0.37.3` in its helmrelease.yaml. `pr:` names the operator PR
-                                      # (the risky one, merged LAST in §3.4); #650/#651 merge first in §3.2.
+pr: 773                               # RE-PLAN 2026-12-21: flux-oci-chart-sources Stage 3 (2026-12-20) moved all three HRs to
+                                      # chartRef -> digest-pinned OCIRepository; Renovate autoclosed #650-#652 (CONFLICTING) and
+                                      # opened #771 gpu, #772 npu, #773 operator (2026-12-21 ~02:39Z, OPEN, Flate Render Gate +
+                                      # Flux Local Diff SUCCESS) — each a 2-line `ref.tag` + `ref.digest` change in its
+                                      # ocirepository.yaml. `pr:` names the operator PR (merged LAST in §3.4); #771/#772 first.
 kind: chart
-current: "0.37.1"                     # operator / gpu / npu HelmReleases, git + live (helm-controller Ready, 2026-12-04)
-target: "0.37.3"                      # intel-device-plugins-{operator,gpu,npu} on https://intel.github.io/helm-charts
-                                      # (index.yaml 2026-12-04: 0.37.3 created 2026-12-02T06:21Z, appVersion 0.37.3)
+current: "0.37.1"                     # OCIRepository ref.tag + HR status.history[0].chartVersion `0.37.1+<digest12>`, git + live 2026-12-21
+target: "0.37.3"                      # oci://ghcr.io/intel/helm-charts/intel-device-plugins-{operator,gpu,npu}:0.37.3; manifest
+                                      # digests re-derived from ghcr 2026-12-21 (§2.2) and equal to the PR digests
 update_type: patch
 risk: medium                          # 0.37.3 carries the upstream fix for the defect that zeroed i915 allocatable here
                                       # on 2026-12-01 (0.37.2), and this plan orders the merges so the known-broken
@@ -23,9 +24,12 @@ needs_reboot: false
 touches:
   namespaces: [kube-system]
   resources:
-    - helmrelease/intel-device-plugin-gpu               # chart 0.37.1 -> 0.37.3 (PR #650, phase A); renders ONLY the CR spec.image change
-    - helmrelease/intel-device-plugin-npu               # chart 0.37.1 -> 0.37.3 (PR #651, phase A); renders ONLY the CR spec.image change
-    - helmrelease/intel-device-plugin-operator          # chart 0.37.1 -> 0.37.3 (PR #652, phase B); renders ONLY the operator image change
+    - ocirepository/intel-device-plugins-gpu            # ref.tag + ref.digest 0.37.1 -> 0.37.3 (PR #771, phase A)
+    - ocirepository/intel-device-plugins-npu            # ref.tag + ref.digest 0.37.1 -> 0.37.3 (PR #772, phase A)
+    - ocirepository/intel-device-plugins-operator       # ref.tag + ref.digest 0.37.1 -> 0.37.3 (PR #773, phase B)
+    - helmrelease/intel-device-plugin-gpu               # chart 0.37.1 -> 0.37.3 via its OCIRepository; renders ONLY the CR spec.image change
+    - helmrelease/intel-device-plugin-npu               # chart 0.37.1 -> 0.37.3 via its OCIRepository; renders ONLY the CR spec.image change
+    - helmrelease/intel-device-plugin-operator          # chart 0.37.1 -> 0.37.3 via its OCIRepository; renders ONLY the operator image change
     - gpudeviceplugin/intel-gpu-plugin                  # cluster-scoped CR; spec.image 0.37.1 -> 0.37.3 (Helm-owned)
     - npudeviceplugin/intel-npu-plugin                  # cluster-scoped CR; spec.image 0.37.1 -> 0.37.3 (Helm-owned)
     - deployment/inteldeviceplugins-controller-manager  # operator image 0.37.1 -> 0.37.3
@@ -43,7 +47,8 @@ touches:
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - flux-oci-chart-sources            # (a) Stage 3 rewrites the same three intel-device-plugin helmrelease.yaml files
+  # flux-oci-chart-sources DROPPED 2026-12-21: its Stage 3 already migrated all three intel releases (live chartRef,
+  # HelmRepository `intel` deleted); what it has left is falco only, which shares no object or layer with this plan.
   - helm-drift-detection              # (a) both change gpudeviceplugin/intel-gpu-plugin + its DS; (c) gates confounded
   - talos-power-tuning-ab             # (c) Gate 4.3 ab-works.py needs a stable intel-gpu-plugin + i915 allocatable
   - talos-linux-1.14.6                # (b) rolls all 3 nodes; i915 allocatable (§4.1/§4.3) + §4.6 unjudgeable
@@ -65,26 +70,37 @@ rollback_class: git-revert            # git revert of the merge commits; phase-B
 finding_refs: [F-27684f45, F-6d347377, F-e1714743]   # operator / gpu / npu version findings (sweep_findings re-read
                                       # 2026-12-12: titles "intel-device-plugin-{operator,gpu,npu}: chart 0.37.1 → 0.37.3
                                       # (patch)", last_seen 2026-12-10; carried over from the superseded intel-fleet-0.37.2).
-review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-09"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change). Run order 01-09: app-template-5.4.0 FIRST, then intel-fleet; 150/160 min, risk 3/10. plex (a conflict) runs 3+ weeks earlier.
+status: draft   # 2026-12-21 re-planned in place (needs_replan premise-fail: Stage 3 moved the HRs to chartRef); re-review required
+window: "sat-attended:2027-01-09"   # kept from the 2026-12-14 reslot (attended, operator GO required: HUMAN-GATED capability_change). Run order 01-09: app-template-5.4.0 FIRST, then intel-fleet. Re-vet before it runs.
 premises:
-  - id: operator-chart-is-0.37.1
-    why: "current: claims the operator HR pins 0.37.1. 0.37.3 means #652 was merged outside this plan (Step 0 or by hand): stop and run §4 as a health check instead. Empty means flux-oci Stage 3 moved it to chartRef: re-plan."
-    run: kubectl get helmrelease intel-device-plugin-operator -n kube-system -o jsonpath='{.spec.chart.spec.version}'
+  - id: operator-oci-tag-is-0.37.1
+    why: "current: the operator OCIRepository pins 0.37.1. 0.37.3 means #773 was merged outside this plan (Step 0 or by hand): stop and run §4 as a health check instead."
+    run: kubectl get ocirepository intel-device-plugins-operator -n kube-system -o jsonpath='{.spec.ref.tag}'
     expect_exact: "0.37.1"
-  - id: gpu-chart-is-0.37.1
-    why: "Same for the gpu chart (sets GpuDevicePlugin spec.image). Phase A depends on it moving BEFORE the operator."
-    run: kubectl get helmrelease intel-device-plugin-gpu -n kube-system -o jsonpath='{.spec.chart.spec.version}'
+  - id: gpu-oci-tag-is-0.37.1
+    why: "Same for the gpu chart source (sets GpuDevicePlugin spec.image). Phase A depends on it moving BEFORE the operator."
+    run: kubectl get ocirepository intel-device-plugins-gpu -n kube-system -o jsonpath='{.spec.ref.tag}'
     expect_exact: "0.37.1"
-  - id: npu-chart-is-0.37.1
-    why: "Same for the npu chart."
-    run: kubectl get helmrelease intel-device-plugin-npu -n kube-system -o jsonpath='{.spec.chart.spec.version}'
+  - id: npu-oci-tag-is-0.37.1
+    why: "Same for the npu chart source."
+    run: kubectl get ocirepository intel-device-plugins-npu -n kube-system -o jsonpath='{.spec.ref.tag}'
     expect_exact: "0.37.1"
-  - id: gpu-hr-source-is-helmrepo-intel
-    why: "The steps edit `spec.chart.spec.version`. After flux-oci-chart-sources Stage 3 the HRs use chartRef + OCIRepository and this field is gone, so the PRs/sed no longer describe the change."
-    run: kubectl get helmrelease intel-device-plugin-gpu -n kube-system -o jsonpath='{.spec.chart.spec.sourceRef.kind}/{.spec.chart.spec.sourceRef.name}'
-    expect_exact: "HelmRepository/intel"
+  - id: gpu-hr-source-is-chartref-oci
+    why: "The steps edit ocirepository.yaml ref.tag + ref.digest. If the HR no longer points at its OCIRepository via chartRef, the PRs/sed no longer describe the change: re-plan."
+    run: kubectl get helmrelease intel-device-plugin-gpu -n kube-system -o jsonpath='{.spec.chartRef.kind}/{.spec.chartRef.name}'
+    expect_exact: "OCIRepository/intel-device-plugins-gpu"
+  - id: operator-hr-deployed-0.37.1-oci
+    why: "The §3.4/§5.2 revision-aware waits match status.history[0].chartVersion EXACTLY, which for an OCI chartRef is `<version>+<first 12 hex of the manifest digest>`. A bare `0.37.1` (pre-Stage-3 form) never matches again."
+    run: kubectl get helmrelease intel-device-plugin-operator -n kube-system -o jsonpath='{.status.history[0].chartVersion}'
+    expect_exact: "0.37.1+05627de4c164"
+  - id: gpu-hr-deployed-0.37.1-oci
+    why: "Same for gpu (§3.3/§5.1 waits)."
+    run: kubectl get helmrelease intel-device-plugin-gpu -n kube-system -o jsonpath='{.status.history[0].chartVersion}'
+    expect_exact: "0.37.1+35195c40cbae"
+  - id: npu-hr-deployed-0.37.1-oci
+    why: "Same for npu (§3.3/§5.1 waits)."
+    run: kubectl get helmrelease intel-device-plugin-npu -n kube-system -o jsonpath='{.status.history[0].chartVersion}'
+    expect_exact: "0.37.1+dbf5a01674bc"
   - id: operator-image-is-0.37.1
     why: "Phase A relies on the 0.37.1 operator NOT adding -prefix=/host while the plugin image moves to 0.37.3."
     run: kubectl get deploy inteldeviceplugins-controller-manager -n kube-system -o jsonpath='{.spec.template.spec.containers[*].image}'
@@ -110,8 +126,7 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/auto-update.md
 generated: "2026-12-04"
-needs_replan: "premise-fail: operator/gpu/npu-chart-is-0.37.1 and gpu-hr-source-is-helmrepo-intel -- flux-oci Stage 3 (2026-12-20) moved all three to chartRef + OCIRepository; retarget the steps to ref.tag + ref.digest"
-needs_replan_since: "2026-12-20"
+# re-planned 2026-12-21: chartRef/OCIRepository shape; PRs #771-#773; chartVersion `+digest12` waits
 ---
 
 # intel-fleet-0.37.3 — Intel device plugins operator / gpu / npu 0.37.1 -> 0.37.3
@@ -138,6 +153,18 @@ versions, `--include-crds`, 2026-12-04), each chart's ONLY diff is one image tag
 | intel-device-plugins-operator | `intel/intel-deviceplugin-operator:0.37.1` -> `:0.37.3` (CRDs identical; metrics Service still `targetPort: https`, so our post-render patch stays valid) |
 | intel-device-plugins-gpu | GpuDevicePlugin `spec.image: intel/intel-gpu-plugin:0.37.1` -> `:0.37.3` |
 | intel-device-plugins-npu | NpuDevicePlugin `spec.image: intel/intel-npu-plugin:0.37.1` -> `:0.37.3` |
+
+**Chart source since 2026-12-20 (re-plan 2026-12-21).** flux-oci-chart-sources Stage 3 replaced the HTTP
+HelmRepository `intel` with one digest-pinned `OCIRepository` per chart
+(`kubernetes/apps/kube-system/intel-device-plugin/{app,gpu,vpu}/ocirepository.yaml`, `spec.ref.tag` + `spec.ref.digest`)
+and the HRs now use `spec.chartRef`; `spec.chart.spec.version` no longer exists, so the bump is a 2-line tag+digest
+edit per file. Re-rendered 2026-12-21 from `oci://ghcr.io/intel/helm-charts/intel-device-plugins-*` 0.37.1 vs
+0.37.3 with our values (`helm template`, gpu `sharedDevNum: 5, nodeFeatureRule: false`; npu `nodeFeatureRule: false`;
+operator `--include-crds`): the ONLY diff per chart is still the one image tag of the table above. (With default
+values the gpu chart's NodeFeatureRule also changes, i915 -> i915|xe; our `nodeFeatureRule: false` renders none.)
+Manifest digests (ghcr `HEAD /v2/.../manifests/<tag>`, 2026-12-21): operator 0.37.3 `sha256:1f5236fc94ef…`, gpu
+`sha256:26ecbc786959…`, npu `sha256:7d26d6be738e…`; 0.37.1 operator `05627de4c164…`, gpu `35195c40cbae…`, npu
+`dbf5a01674bc…` = the live pins. The Renovate PRs carry exactly these digests (§2.1).
 
 Images exist on Docker Hub (2026-12-04): operator `sha256:101d61aa…`, gpu `sha256:020e26fc…`, npu `sha256:47bbafc5…`,
 all pushed 2026-12-01 ~14:45Z.
@@ -190,12 +217,19 @@ still has a transient trap, derived from the code:
 
 - `runbooks/auto-update-policy.yaml` now carries the deny rule `match: "*intel-device-plugin*"`, `lane: plan`
   (added by sweep d27eee11 on 2026-12-04; its reason names this plan and the order trap of §1.3; re-read
-  2026-12-12). It holds #650-#652 out of Step 0 until this plan lands green; its own lift condition is "one chart
+  2026-12-12). It holds the OCI PRs #771-#773 out of Step 0 too: `auto-update.py` `_match_anywhere` tries the glob
+anywhere in the dep path, and `ghcr.io/intel/helm-charts/intel-device-plugins-*` contains `intel-device-plugin`
+(re-read 2026-12-21). It holds them until this plan lands green; its own lift condition is "one chart
   bump lands green WITHOUT a manual DaemonSet recreate", so a run that needs §3.5 does NOT lift it. Lifting it is
   a separate policy commit after gate B, not a step of this plan.
 - Memory `project_intel_device_plugin_operator_stale_ds` is CORRECTED (re-read 2026-12-12): it now says 0.37.2
   always passes `-prefix=/host` and keeps the old mounts, and flags its earlier wording as backwards. Nothing left
   to do.
+- The pre-Stage-3 PRs #650-#652 were autoclosed by Renovate (CONFLICTING, 2026-12-21); do not reopen them.
+- Before 2026-12-21 this plan's revision waits compared `history[0].chartVersion` to a bare `0.37.1`/`0.37.3`. Under
+  an OCI chartRef Flux records `<version>+<digest12>` (live: `0.37.1+35195c40cbae`), so a bare `=0.37.1` wait now
+  times out (measured 2026-12-21: rc=1) — the old §5 rollback blocks would have hung. Any other plan that waits on a
+  bare chartVersion of a migrated release has the same latent defect.
 - Open finding F-1ca1407c ("intel-device-plugins 0.37.2 has no auto-update deny rule", status `new`, last_seen
   2026-12-02) is STALE: the `*intel-device-plugin*` / `lane: plan` deny rule exists, added by commit `0f0ff5f53`
   (`git log -S'*intel-device-plugin*' -- runbooks/auto-update-policy.yaml`, 2026-12-12). Agent-authored findings
@@ -249,39 +283,51 @@ test -n "$R" && test "$R" -ge 50 && { GH_OK=1; echo "PASS gh-quota=$R"; } || { G
 Shown to fail: live 2026-12-12 `R=0` -> `FAIL gh-quota=[0] -> sed route`; empty (gh error) -> `FAIL gh-quota=[]`;
 control `R=4000` -> `PASS gh-quota=4000`. Record the printed line in the window record; `GH_OK` itself does not
 survive this call, so §3.2/§3.4 re-run the quota check inside the merge block. With `GH_OK=0`: skip the loop below,
-do NOT call `gh pr merge` in §3.2/§3.4, use the dry-tested sed fallbacks there (they pin exactly 0.37.3 and do not depend on the PRs), and
-close #650-#652 later once quota is back (`gh pr close <n> --comment "applied by plan intel-fleet-0.37.3"`; Renovate
-would otherwise close them as already-up-to-date on its next run). With `GH_OK=1`:
+do NOT call `gh pr merge` in §3.2/§3.4, use the dry-tested sed fallbacks there (they pin exactly 0.37.3 + the §2.2
+digests and do not depend on the PRs), and close #771-#773 later once quota is back (`gh pr close <n> --comment
+"applied by plan intel-fleet-0.37.3"`; Renovate would otherwise close them as already-up-to-date on its next run).
+With `GH_OK=1`:
 ```bash
-for p in 650 651 652; do
+for p in 771 772 773; do
   gh pr view $p --json number,state,mergeable,mergeStateStatus,files --jq '"\(.number) \(.state) \(.mergeable) \(.mergeStateStatus) \([.files[].path]|join(","))"'
   gh pr diff $p | grep '^[-+] '
 done
 ```
-PASS (as of 2026-12-04; NOT re-read 2026-12-12 because the quota was 0) = each `OPEN MERGEABLE CLEAN`, one file each (`gpu/`, `vpu/`, `app/` helmrelease.yaml),
-diff exactly `-      version: 0.37.1` / `+      version: 0.37.3`. If Renovate has retargeted a PR (e.g. 0.37.4)
-or a PR is closed: do NOT merge it; use the §3.2/§3.4 fallback sed (pins exactly 0.37.3) and close the PRs after.
-If a PR shows a version other than 0.37.3, re-read upstream notes for that version first (re-plan).
+PASS (read 2026-12-21: OPEN, checks SUCCESS; mergeable still `UNKNOWN` minutes after creation, so require it at run
+time) = each `OPEN MERGEABLE CLEAN`, one file each (#771 `gpu/`, #772 `vpu/`, #773 `app/` `ocirepository.yaml`), diff
+exactly four lines `-    tag: "0.37.1"` / `-    digest: sha256:<0.37.1 digest>` / `+    tag: "0.37.3"` /
+`+    digest: sha256:<0.37.3 digest of §2.2>`. Dry-tested 2026-12-21: each PR's `^[-+] ` lines are byte-identical to
+the §3.2/§3.4 sed result on a scratch copy. If Renovate has retargeted a PR (e.g. 0.37.4), its digest differs from
+§2.2, or a PR is closed: do NOT merge it; use the §3.2/§3.4 fallback sed (pins exactly 0.37.3 + §2.2 digests) and
+close the PRs after. If a PR shows a version other than 0.37.3, re-read upstream notes for that version first
+(re-plan).
 
-2.2 Chart + images published:
+2.2 Chart digests (the OCIRepository trust anchor: tag AND digest re-derived from the registry, never from the
+PR alone) + images published:
 ```bash
-curl -sL https://intel.github.io/helm-charts/index.yaml -o /tmp/intel-index.yaml
-python3 -c "
-import yaml
-d=yaml.safe_load(open('/tmp/intel-index.yaml'))
-for n in ['intel-device-plugins-operator','intel-device-plugins-gpu','intel-device-plugins-npu']:
-    print(n, sorted({e['version'] for e in d['entries'][n]})[-3:])
-"
+for c in operator:1f5236fc94efa86c3f01ccb5be01760d04ef21ebb935b882e4185c191042468d gpu:26ecbc786959eb0de8f969f09dda1a3fcd2f00e1bb594e3f6953298a1a62cf8f npu:7d26d6be738e85eeb22c9709ed28a228f9694f0ad018a6aa53b4c77b16d6171f; do
+  n=${c%%:*}; want=sha256:${c#*:}
+  tok=$(curl -s "https://ghcr.io/token?scope=repository:intel/helm-charts/intel-device-plugins-$n:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("token",""))')
+  got=$(curl -sI -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/intel/helm-charts/intel-device-plugins-$n/manifests/0.37.3" | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+  test "$got" = "$want" && echo "PASS chart $n $got" || echo "FAIL chart $n got=[$got] want=[$want]"
+done
 for i in intel-deviceplugin-operator intel-gpu-plugin intel-npu-plugin; do curl -s https://hub.docker.com/v2/repositories/intel/$i/tags/0.37.3 | python3 -c "import sys,json;d=json.load(sys.stdin);print('$i',d.get('name'),d.get('digest'))"; done
 ```
-PASS = each chart list contains `0.37.3`; each image prints `0.37.3 sha256:…` (not `None`).
+PASS = three `PASS chart …` lines; each image prints `0.37.3 sha256:…` (not `None`). The digest read was run live
+2026-12-21 and returned exactly the three wanted values (and the 0.37.1 reads returned the three live pins); a
+moved tag or a token/HTTP error prints `FAIL chart <n> got=[…]` (empty `got` on error). FAIL = abort: a re-pushed
+tag is exactly what the digest pin exists to catch.
 
 2.3 Flux healthy:
 ```bash
 flux get helmreleases -n kube-system | grep -i intel
 flux get kustomizations -n kube-system | grep -i intel
 ```
-PASS = 3 HRs `True` at `0.37.1`, 3 Kustomizations `True`. Any `False`/`Unknown` = abort.
+PASS = 3 HRs Ready `True` at revision `0.37.1+05627de4c164` (operator), `0.37.1+35195c40cbae` (gpu),
+`0.37.1+dbf5a01674bc` (npu); 3 Kustomizations `True`; `kubectl get ocirepository -n kube-system | grep intel` 3x
+`True`. Any `False`/`Unknown` = abort. Known, NOT a FAIL (2026-12-21): the gpu HR reports `Drifted=True`
+("GpuDevicePlugin/intel-gpu-plugin changed (1 additions…)", the operator defaulting a field); drift detection is
+not enabled on these HRs, so Helm does not correct it and it does not affect the upgrade.
 
 2.4 Plugin registration baseline per node (§4 compares against this):
 ```bash
@@ -379,26 +425,28 @@ GPU shards (ci-low priority, never preempt, preempted by production) may run thr
 §2.5/§4.6 and accounted for by §4.4's free-share wait.
 
 2.7 Write the merge-SHA checker that §3.2/§3.4 (record) and §5 (rollback) use. It proves a pasted SHA is a real
-commit that touches exactly the named helmrelease.yaml files and bumps each to `version: 0.37.3`:
+commit that touches exactly the named ocirepository.yaml files and moves each to `tag: "0.37.3"` AND that chart's
+§2.2 digest:
 ```bash
 cat > /tmp/intel-sha-check.sh <<'EOF'
 s=$1; shift
+B=kubernetes/apps/kube-system/intel-device-plugin
+dg() { case $1 in app) echo 1f5236fc94efa86c3f01ccb5be01760d04ef21ebb935b882e4185c191042468d;; gpu) echo 26ecbc786959eb0de8f969f09dda1a3fcd2f00e1bb594e3f6953298a1a62cf8f;; vpu) echo 7d26d6be738e85eeb22c9709ed28a228f9694f0ad018a6aa53b4c77b16d6171f;; esac; }
 r=$(git rev-parse --verify -q "$s^{commit}")
-want=$(for d in "$@"; do echo kubernetes/apps/kube-system/intel-device-plugin/$d/helmrelease.yaml; done | sort | paste -sd ' ' -)
+want=$(for d in "$@"; do echo $B/$d/ocirepository.yaml; done | sort | paste -sd ' ' -)
 got=$(test -n "$r" && git show --format= --name-only "$r" | sort | paste -sd ' ' -)
-n=$(test -n "$r" && git show --format= "$r" | grep -c '^+      version: 0\.37\.3$')
+n=0; for d in "$@"; do test -n "$r" && git show --format= "$r" -- $B/$d/ocirepository.yaml | grep -qx '+    tag: "0.37.3"' && git show --format= "$r" -- $B/$d/ocirepository.yaml | grep -qx "+    digest: sha256:$(dg $d)" && n=$((n+1)); done
 if [ -n "$r" ] && [ "$got" = "$want" ] && [ "$n" = "$#" ]; then echo "PASS sha $r"; else echo "ABORT-no-sha [$s] files=[$got] bumps=[$n]"; fi
 EOF
 ```
 Usage: `sh /tmp/intel-sha-check.sh <sha> gpu vpu` (sed phase A), `… <sha> gpu` / `… <sha> vpu` (gh phase A),
-`… <sha> app` (phase B). Run from the repo root. Dry-tested 2026-12-12 in a scratch git repo holding the three
-current helmrelease.yaml files, with the §3.2/§3.4 sed commits and simulated #650/#651 squash commits:
-PASS on the sed phase-A commit (`gpu vpu`), the phase-B commit (`app`), and each gh-path commit (`gpu`, `vpu`).
-Shown to fail (each prints `ABORT-no-sha […]`): empty SHA; the unsubstituted placeholder `PASTE_SHA_A`; `deadbeef`;
-`88aa03efc` (the real 2026-12-01 revert: 3 files, 0 bumps); `83caa878c` (the real #624 gpu 0.37.2 bump: 1 file,
-0 bumps to 0.37.3); the phase-B SHA checked as `gpu vpu`; the sed phase-A SHA checked as `gpu` only; a gh-path gpu
-SHA checked as `gpu vpu`. A plain `test -n "<sha>"` would PASS the unsubstituted placeholder, which is why the
-checker resolves the commit and its contents instead.
+`… <sha> app` (phase B). Run from the repo root. Dry-tested 2026-12-21 in a scratch git repo holding the three
+current ocirepository.yaml files, with the §3.2 (gpu+vpu) and §3.4 (app) sed commits: PASS on the phase-A commit
+(`gpu vpu`) and the phase-B commit (`app`). Shown to fail (each prints `ABORT-no-sha […]`): empty SHA; the
+unsubstituted placeholder `PASTE_SHA_A`; the base commit (3 files, 0 bumps); the phase-A SHA checked as `gpu` only
+(files mismatch); the phase-B SHA checked as `gpu vpu`; a tag-only commit (`tag: "0.37.3"` without the digest:
+`bumps=[0]`). A plain `test -n "<sha>"` would PASS the unsubstituted placeholder, which is why the checker resolves
+the commit and its contents instead.
 
 ## 3. Steps
 
@@ -412,7 +460,7 @@ check.
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
 ```
 
-3.2 PHASE A — plugin images first (gpu + npu), operator stays 0.37.1. **Do not touch #652 yet.** Pick ONE path;
+3.2 PHASE A — plugin images first (gpu + npu), operator stays 0.37.1. **Do not touch #773 yet.** Pick ONE path;
 write the path taken (`phaseA=gh` or `phaseA=sed`) into the window record.
 
 gh path. The quota check is re-run INSIDE this block, because `GH_OK` from §2.1 is gone; on FAIL it merges nothing
@@ -420,7 +468,7 @@ and you take the sed path:
 ```bash
 R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
 if test -n "$R" && test "$R" -ge 50; then
-  gh pr merge 650 --squash --delete-branch && gh pr merge 651 --squash --delete-branch && git pull --rebase
+  gh pr merge 771 --squash --delete-branch && gh pr merge 772 --squash --delete-branch && git pull --rebase
 else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
 (The `if` was run with `R=0`, `R=` and `R=4000`: the first two print `FAIL gh-quota=[…] -> sed path below`, the
@@ -428,58 +476,58 @@ third takes the merge branch.) After both merges and the pull, record the two SH
 than `git log -2`, because other sessions push to `main` concurrently and the two squash commits need not be the
 newest two:
 ```bash
-git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml
-git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml
+git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
+git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
 ```
-PASS = the subjects read `fix(helm): update intel-device-plugins-gpu ( 0.37.1 → 0.37.3 ) (#650)` and
-`… -npu ( 0.37.1 → 0.37.3 ) (#651)`. Without a PASS (e.g. the 2026-12-01 revert `88aa03efc` still prints, meaning
-a merge did not land), STOP: phase A did not land. Then check each SHA with the §2.7 checker (paste the 40-hex
+PASS = the subjects read `fix(container): update ghcr.io/intel/helm-charts/intel-device-plugins-gpu ( 0.37.1 → 0.37.3 ) (#771)`
+and `… -npu ( 0.37.1 → 0.37.3 ) (#772)`. Without a PASS (e.g. the 2026-12-20 Stage 3 commit `9925a20d2` / `5898814cd`
+still prints, meaning a merge did not land), STOP: phase A did not land. Then check each SHA with the §2.7 checker (paste the 40-hex
 literals): `sh /tmp/intel-sha-check.sh '<SHA_GPU>' gpu` and `sh /tmp/intel-sha-check.sh '<SHA_NPU>' vpu` must
 each print `PASS sha …`. **Write both full 40-hex SHAs LITERALLY into the window record** (`SHA_GPU=…`,
 `SHA_NPU=…`); §5.1 pastes them back.
 
-Partial gh merge (#650 merged, #651 failed: conflict, quota exhausted mid-block, API error). The `&&` chain means
+Partial gh merge (#771 merged, #772 failed: conflict, quota exhausted mid-block, API error). The `&&` chain means
 the reverse case cannot occur, and that `git pull --rebase` did NOT run. gpu/ is then already 0.37.3 on `main`
 (safe on its own under the 0.37.1 operator), so only vpu/ is left. Do not ABORT and do not re-run the gh block:
 ```bash
 git pull --rebase
-git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml   # must be the (#650) subject
-sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml
-printf 'fix(intel-device-plugins): npu 0.37.1 -> 0.37.3 (phase A, sed after #650, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-a2-msg.txt
-git commit --only kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml -F /tmp/intel-a2-msg.txt
+git log -1 --format='SHA_GPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml   # must be the (#771) subject
+sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:dbf5a01674bcd9f914bb5db2e9d5a6aa15329869c476e1acf935f964eb0200a8$/    digest: sha256:7d26d6be738e85eeb22c9709ed28a228f9694f0ad018a6aa53b4c77b16d6171f/' kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
+printf 'fix(intel-device-plugins): npu 0.37.1 -> 0.37.3 (phase A, sed after #771, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-a2-msg.txt
+git commit --only kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml -F /tmp/intel-a2-msg.txt
 git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 1 file (vpu/)
 git push
 ```
-After the push succeeded: `git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml`,
+After the push succeeded: `git log -1 --format='SHA_NPU=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml`,
 then `sh /tmp/intel-sha-check.sh '<SHA_GPU>' gpu` and `sh /tmp/intel-sha-check.sh '<SHA_NPU>' vpu` must each print
 `PASS sha …` — `vpu` alone, NOT `gpu vpu` (the sed commit touches only vpu/; `gpu vpu` prints `ABORT-no-sha`).
-Record `phaseA=gh+sed`, `SHA_GPU=…` (the #650 squash) and `SHA_NPU=…` (the sed commit) LITERALLY; §5.1 then uses
-the **gh** rollback block unchanged (it checks `"$SHA_NPU" vpu` and `"$SHA_GPU" gpu`). Close #651 later with the
-§2.1 comment. Dry-tested 2026-12-12 in a scratch repo holding the three current helmrelease.yaml files with a
-simulated #650 squash: the vpu-only sed gives `12c12`, 1 file; checker `<SHA_GPU> gpu` and `<SHA_NPU> vpu` PASS,
-`<SHA_NPU> gpu vpu` and `<SHA_GPU> gpu vpu` print `ABORT-no-sha`; the §5.1 gh rollback block then produced two
-`Revert` commits (1 file each) and all three files back at `version: 0.37.1`.
+Record `phaseA=gh+sed`, `SHA_GPU=…` (the #771 squash) and `SHA_NPU=…` (the sed commit) LITERALLY; §5.1 then uses
+the **gh** rollback block unchanged (it checks `"$SHA_NPU" vpu` and `"$SHA_GPU" gpu`). Close #772 later with the
+§2.1 comment. The vpu-only sed is the vpu half of the phase-A sed below (dry-tested 2026-12-21: 1 file, 2 lines
+changed, identical to #772's diff); checker `<SHA_NPU> vpu` PASS, `<SHA_NPU> gpu vpu` prints `ABORT-no-sha`.
 
-sed path (if the gh block printed FAIL, or §2.1 failed; dry-tested 2026-12-04 and again 2026-12-12 on scratch
-copies of the current files with BSD sed; each of gpu/, vpu/, app/ gives exactly `12c12` `<       version: 0.37.1` /
-`>       version: 0.37.3`, nothing else):
+sed path (if the gh block printed FAIL, or §2.1 failed; dry-tested 2026-12-21 on scratch copies of the current
+files with BSD sed: each of gpu/, vpu/, app/ changes exactly the two lines `-    tag: "0.37.1"` /
+`-    digest: sha256:<old>` -> `+    tag: "0.37.3"` / `+    digest: sha256:<new>`, byte-identical to #771/#772/#773):
 ```bash
-sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' \
-  kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml \
-  kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml
+sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:35195c40cbae8991d82ed16c0df85414f387a777240e220d61b3f294b6b1eed6$/    digest: sha256:26ecbc786959eb0de8f969f09dda1a3fcd2f00e1bb594e3f6953298a1a62cf8f/' \
+  kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
+sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:dbf5a01674bcd9f914bb5db2e9d5a6aa15329869c476e1acf935f964eb0200a8$/    digest: sha256:7d26d6be738e85eeb22c9709ed28a228f9694f0ad018a6aa53b4c77b16d6171f/' \
+  kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml
+git diff --stat -- kubernetes/apps/kube-system/intel-device-plugin/    # exactly 2 files, 4 insertions(+), 4 deletions(-)
 printf 'fix(intel-device-plugins): gpu+npu 0.37.1 -> 0.37.3 (phase A, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-a-msg.txt
-git commit --only kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml \
-  kubernetes/apps/kube-system/intel-device-plugin/vpu/helmrelease.yaml -F /tmp/intel-a-msg.txt
+git commit --only kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml \
+  kubernetes/apps/kube-system/intel-device-plugin/vpu/ocirepository.yaml -F /tmp/intel-a-msg.txt
 git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 2 files
 git push
 ```
 Only AFTER the push succeeded (a rejected push followed by `git pull --rebase` rewrites the SHA), record it:
 ```bash
 git rev-parse HEAD
-git log -1 --format='SHA_A=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/helmrelease.yaml
+git log -1 --format='SHA_A=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/gpu/ocirepository.yaml
 ```
 PASS = both print the same SHA and the subject is the phase-A subject above; then
-`sh /tmp/intel-sha-check.sh '<SHA_A>' gpu vpu` prints `PASS sha …` (one commit, 2 files, 2 bumps).
+`sh /tmp/intel-sha-check.sh '<SHA_A>' gpu vpu` prints `PASS sha …` (one commit, 2 files, 2 tag+digest bumps).
 **Write `SHA_A=<40 hex>` LITERALLY into the window record**; §5.1 pastes it back. Later steps never read
 `$SHA_*` from the shell: they substitute the recorded literals.
 
@@ -489,8 +537,8 @@ The waits are revision-aware: both HRs are `Ready=True` at 0.37.1 BEFORE the mer
 DS generation. Each `kubectl wait --for=jsonpath` below waits for the NEW value first, and every command exits
 non-zero on timeout, so run them as one `&&` chain:
 ```bash
-kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
-kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3+26ecbc786959 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3+7d26d6be738e --timeout=10m &&
 kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m &&
 kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m &&
 kubectl wait ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-gpu-plugin:0.37.3 --timeout=5m &&
@@ -498,17 +546,20 @@ kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --tim
 kubectl wait ds/intel-npu-plugin-intel-npu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-npu-plugin:0.37.3 --timeout=5m &&
 kubectl rollout status ds/intel-npu-plugin-intel-npu-plugin -n kube-system --timeout=5m &&
 echo "PHASE-A-LIVE" || echo "FAIL phase-A not live (see the timed-out wait above)"
-flux get hr -n kube-system | grep intel        # gpu + npu: "...@0.37.3"; operator: "@0.37.1"
+flux get hr -n kube-system | grep intel        # gpu + npu: "0.37.3+<digest12>"; operator: "0.37.1+05627de4c164"
 kubectl get gpudeviceplugin intel-gpu-plugin -o jsonpath='{.spec.image}{"\n"}'          # intel/intel-gpu-plugin:0.37.3
 kubectl get npudeviceplugin intel-npu-plugin -o jsonpath='{.spec.image}{"\n"}'          # intel/intel-npu-plugin:0.37.3
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 ```
-`.status.history[0]` is the NEWEST Helm release (read live 2026-12-12: gpu `9 0.37.1 deployed`, then
-`8 0.37.2 superseded`; operator `23 0.37.1`, `22 0.37.2`), so the chartVersion wait tracks the revision, and the
-Ready wait after it is then about that revision. Shown to discriminate (live 2026-12-12, all objects at 0.37.1):
-every 0.37.3 jsonpath wait above, with `--timeout=5s`, printed `error: timed out waiting for the condition on
-helmreleases/…` / `daemonsets/…` with rc=1, and the same waits with `0.37.1` printed `condition met` with rc=0.
-Phase-A PASS = `PHASE-A-LIVE`, HR status names chart `@0.37.3`, DS image `intel/intel-gpu-plugin:0.37.3`, volumes
+`.status.history[0]` is the NEWEST Helm release (read live 2026-12-21: gpu `10 0.37.1+35195c40cbae deployed`, then
+`9 0.37.1 superseded`; operator `24 0.37.1+05627de4c164`, `23 0.37.1`; npu `8 0.37.1+dbf5a01674bc`), so the
+chartVersion wait tracks the revision, and the Ready wait after it is then about that revision. Under the OCI
+chartRef the value is `<version>+<first 12 hex of the chart manifest digest>`, so the wait names the exact §2.2
+digest: a re-pushed tag never satisfies it. Shown to discriminate (live 2026-12-21, all at 0.37.1, `--timeout=5s`):
+`=0.37.1+35195c40cbae` printed `condition met` rc=0; `=0.37.3+26ecbc786959` and the bare `=0.37.1` both printed
+`error: timed out waiting for the condition on helmreleases/intel-device-plugin-gpu` rc=1. The DS image waits
+were shown to discriminate on 2026-12-12 (`0.37.3` timed out rc=1, `0.37.1` `condition met`).
+Phase-A PASS = `PHASE-A-LIVE`, HR status names chart `0.37.3+<digest12>`, DS image `intel/intel-gpu-plugin:0.37.3`, volumes
 STILL `/dev/dri /sys/class/drm /var/lib/kubelet/device-plugins /var/run/cdi`, args STILL without `-prefix`, then
 §4.1 (5 5 5 / 1 1 1), §4.2 (`0->5 'i915' resources found` on 3 pods at 0.37.3) and §4.4 (one `PASS probe-NN` per
 node). `FAIL phase-A not live` = gate A FAIL.
@@ -521,7 +572,7 @@ Gate A FAIL -> §5.1 (revert phase A only; no DS delete needed, the layout never
 
 3.4 PHASE B — operator. FIRST re-run the §2.00 etcd gate. Either line FAIL -> do NOT start phase B: stop here
 with phase A in place (gate A proved that state healthy and §5.2 already treats it as a valid resting state;
-#652 stays open and the deny rule keeps holding it), record both values, run §4.1/§4.2/§4.4/§4.5/§4.6 as the
+#773 stays open and the deny rule keeps holding it), record both values, run §4.1/§4.2/§4.4/§4.5/§4.6 as the
 close-out (§4.4 so the resting state has had `Allocate` exercised on every node through the 0.37.3 plugin; skip it
 only if gate A's §4.4 printed three `PASS probe-NN` lines less than 30 min earlier), and re-slot phase B for a
 later attended window. Then ONE path (record `phaseB=gh` or `phaseB=sed`).
@@ -529,23 +580,23 @@ gh path, quota re-checked inside the block (`GH_OK` does not survive):
 ```bash
 R=$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null)
 if test -n "$R" && test "$R" -ge 50; then
-  gh pr merge 652 --squash --delete-branch && git pull --rebase
+  gh pr merge 773 --squash --delete-branch && git pull --rebase
 else echo "FAIL gh-quota=[$R] -> sed path below"; fi
 ```
-sed path (same dry-tested sed; dry-run 2026-12-12 in a scratch repo: 1 file, `12c12`):
+sed path (dry-run 2026-12-21 in a scratch repo: 1 file, 2 lines, identical to #773's diff):
 ```bash
-sed -i '' 's/^      version: 0\.37\.1$/      version: 0.37.3/' kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml
+sed -i '' -e 's/^    tag: "0\.37\.1"$/    tag: "0.37.3"/' -e 's/^    digest: sha256:05627de4c164df42f32f4829d6f3003d64ab5492b16c73deadcf89fd05d04acf$/    digest: sha256:1f5236fc94efa86c3f01ccb5be01760d04ef21ebb935b882e4185c191042468d/' kubernetes/apps/kube-system/intel-device-plugin/app/ocirepository.yaml
 printf 'fix(intel-device-plugins): operator 0.37.1 -> 0.37.3 (phase B, plan intel-fleet-0.37.3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' > /tmp/intel-b-msg.txt
-git commit --only kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml -F /tmp/intel-b-msg.txt
+git commit --only kubernetes/apps/kube-system/intel-device-plugin/app/ocirepository.yaml -F /tmp/intel-b-msg.txt
 git log -1 --format=%s ; git show --stat HEAD     # subject is ours, exactly 1 file
 git push
 ```
 In BOTH paths, after the merge+pull or after the successful push, record the SHA:
 ```bash
 git rev-parse HEAD
-git log -1 --format='SHA_OP=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/app/helmrelease.yaml
+git log -1 --format='SHA_OP=%H %s' -- kubernetes/apps/kube-system/intel-device-plugin/app/ocirepository.yaml
 ```
-PASS = subject `fix(helm): update intel-device-plugins-operator ( 0.37.1 → 0.37.3 ) (#652)` (gh) or the phase-B
+PASS = subject `fix(container): update ghcr.io/intel/helm-charts/intel-device-plugins-operator ( 0.37.1 → 0.37.3 ) (#773)` (gh) or the phase-B
 subject above (sed), and `sh /tmp/intel-sha-check.sh '<SHA_OP>' app` prints `PASS sha …`. The path-limited line is
 authoritative: on the gh path a concurrent push can make `HEAD` someone else's commit. **Write `SHA_OP=<40 hex>`
 LITERALLY into the window record**; §5.2 pastes it back.
@@ -553,14 +604,15 @@ Revision-aware waits (the operator HR is `Ready=True` at 0.37.1 and the Deployme
 `rollout status`, so without these the 3-minute volume loop below can start before the 0.37.3 operator exists and
 time out on Flux latency alone, sending the run to §3.5). The loop starts ONLY after `OPERATOR-0.37.3-LIVE`:
 ```bash
-kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.3+1f5236fc94ef --timeout=10m &&
 kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=condition=Ready --timeout=10m &&
 kubectl wait deploy/inteldeviceplugins-controller-manager -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-deviceplugin-operator:0.37.3 --timeout=10m &&
 kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m &&
 echo "OPERATOR-0.37.3-LIVE" || echo "FAIL operator 0.37.3 not live (see the timed-out wait above)"
 ```
-Shown to discriminate (live 2026-12-12, operator at 0.37.1): the chartVersion wait and the Deployment image wait
-with `0.37.3` and `--timeout=5s` each timed out with rc=1; with `0.37.1` each printed `condition met`, rc=0. The
+Shown to discriminate: the Deployment image wait (live 2026-12-12, operator at 0.37.1) with `0.37.3` and
+`--timeout=5s` timed out rc=1, with `0.37.1` printed `condition met` rc=0; the chartVersion wait (live 2026-12-21)
+`=0.37.1+05627de4c164` printed `condition met` rc=0, so `=0.37.3+1f5236fc94ef` holds until the new revision exists. The
 Deployment has ONE container (`manager`), so `containers[0]` is the operator image. `FAIL operator 0.37.3 not live`
 = do NOT run the loop and do NOT go to §3.5: the operator did not roll (Flux/Helm problem). Run §4.1/§4.2 to
 confirm the gate-A state still holds, then §5.2's FIRST block (revert `SHA_OP`). Before §5.2's second block, read
@@ -570,7 +622,7 @@ so run the second block WITHOUT its delete line (push + waits + reads only); `/d
 /var/run/cdi` = a 0.37.3 operator pod led briefly and migrated it, so run the second block in full.
 Only after `OPERATOR-0.37.3-LIVE`, in the same or a new call:
 ```bash
-flux get hr -n kube-system | grep intel-device-plugin-operator      # "...@0.37.3"
+flux get hr -n kube-system | grep intel-device-plugin-operator      # "0.37.3+1f5236fc94ef"
 # the new operator's processVolumes() should migrate the DS within ~1 min of becoming leader:
 for i in $(seq 1 18); do
   v=$(kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}')
@@ -740,7 +792,7 @@ fail this gate. Any diff line = FAIL (a restart of a consumer, a pod that moved,
 a diff caused by a Step 0 roll that was not settled before §2.5 is a procedure error: re-check that consumer's
 `/dev/dri` with the §4.5 checker before deciding.
 
-4.7 Operator + HR floor: `flux get hr -n kube-system | grep intel` (3x True, `@0.37.3`). Webhook set, EXACT contents:
+4.7 Operator + HR floor: `flux get hr -n kube-system | grep intel` (3x True; revisions `0.37.3+1f5236fc94ef` operator, `0.37.3+26ecbc786959` gpu, `0.37.3+7d26d6be738e` npu). Webhook set, EXACT contents:
 ```bash
 W=$(kubectl get mutatingwebhookconfigurations inteldeviceplugins-mutating-webhook-configuration -o jsonpath='{.webhooks[*].name}')
 test "$W" = "mdsadeviceplugin.kb.io mgpudeviceplugin.kb.io miaadeviceplugin.kb.io mnpudeviceplugin.kb.io mqatdeviceplugin.kb.io msgxdeviceplugin.kb.io" && echo "PASS webhooks" || echo "FAIL webhooks=[$W]"
@@ -772,21 +824,22 @@ gh path (two squash commits):
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
 SHA_NPU='PASTE_SHA_NPU'; SHA_GPU='PASTE_SHA_GPU'
 sh /tmp/intel-sha-check.sh "$SHA_NPU" vpu | grep '^PASS sha' && sh /tmp/intel-sha-check.sh "$SHA_GPU" gpu | grep '^PASS sha' && git revert --no-edit "$SHA_NPU" "$SHA_GPU" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -2 --format=%s ; git show --stat HEAD HEAD~1     # two Revert commits: one vpu/, one gpu/ helmrelease.yaml
+git log -2 --format=%s ; git show --stat HEAD HEAD~1     # two Revert commits: one vpu/, one gpu/ ocirepository.yaml
 ```
 sed path (one commit, 2 files):
 ```bash
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
 SHA_A='PASTE_SHA_A'
 sh /tmp/intel-sha-check.sh "$SHA_A" gpu vpu | grep '^PASS sha' && git revert --no-edit "$SHA_A" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -1 --format=%s ; git show --stat HEAD           # ONE Revert commit: exactly gpu/ and vpu/ helmrelease.yaml
+git log -1 --format=%s ; git show --stat HEAD           # ONE Revert commit: exactly gpu/ and vpu/ ocirepository.yaml
 ```
-Both dry-run 2026-12-12 in a scratch repo: the gh block gave two `Revert "fix(helm): update intel-device-plugins-…"`
-commits of 1 file each; the sed block one `Revert` of exactly gpu/ + vpu/ (2 files). PASS = that stat, then:
+Dry-run 2026-12-21 in a scratch repo: reverting the sed phase-A commit gave one `Revert` of exactly gpu/ + vpu/
+`ocirepository.yaml` (2 files) and both files back at `tag: "0.37.1"` + their 0.37.1 digests; a gh squash commit
+reverts the same way, 1 file each (2026-12-12 shape test). PASS = that stat, then:
 ```bash
 git push
-kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m &&
-kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1+35195c40cbae --timeout=10m &&
+kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1+dbf5a01674bc --timeout=10m &&
 kubectl wait helmrelease/intel-device-plugin-gpu -n kube-system --for=condition=Ready --timeout=10m &&
 kubectl wait helmrelease/intel-device-plugin-npu -n kube-system --for=condition=Ready --timeout=10m &&
 kubectl wait ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-gpu-plugin:0.37.1 --timeout=5m &&
@@ -797,8 +850,9 @@ echo "ROLLBACK-A-LIVE" || echo "FAIL rollback A not live (see the timed-out wait
 kubectl get gpudeviceplugin intel-gpu-plugin -o jsonpath='{.spec.image}{"\n"}'     # intel/intel-gpu-plugin:0.37.1
 ```
 Same revision-aware shape as §3.3 (a bare Ready wait passes on the pre-revert 0.37.3 revision). Discrimination is
-the §3.3 measurement mirrored: on live 0.37.1 objects the `=0.37.1` waits print `condition met` rc=0 and the
-`=0.37.3` waits time out rc=1, so on 0.37.3 objects these `=0.37.1` waits block until the revert lands.
+the §3.3 measurement mirrored: live 2026-12-21 the `=0.37.1+35195c40cbae` / `=0.37.1+dbf5a01674bc` waits printed
+`condition met` rc=0, so on 0.37.3 objects they block until the reverted revision is deployed. Do NOT shorten them
+to a bare `=0.37.1`: under the OCI chartRef that value never appears and the wait times out (rc=1, measured).
 `FAIL rollback A not live` -> wait one more Flux interval and re-run the block; if it fails again, escalate to the
 operator with the printed wait (Flux/Helm problem, not a plugin one).
 Back-to-baseline proof: §4.1 5 5 5 / 1 1 1, §4.2 `0->5 'i915' resources found` on 3 pods at 0.37.1, §2.5 output
@@ -811,12 +865,12 @@ volumes, so after the revert it strips `-prefix` but KEEPS `/host/dev`, and the 
 cd /Users/mu/code/cberg-home-nextgen && git pull --rebase
 SHA_OP='PASTE_SHA_OP'                                   # literal from the window record (§3.4), either path
 sh /tmp/intel-sha-check.sh "$SHA_OP" app | grep '^PASS sha' && git revert --no-edit "$SHA_OP" || echo "ABORT-no-sha: check or revert failed, do NOT push"
-git log -1 --format=%s ; git show --stat HEAD     # only app/helmrelease.yaml (dry-run 2026-12-12: 1 file)
+git log -1 --format=%s ; git show --stat HEAD     # only app/ocirepository.yaml (dry-run 2026-12-21: 1 file)
 ```
-PASS = one `Revert` commit touching exactly `app/helmrelease.yaml`; only then, in a NEW call:
+PASS = one `Revert` commit touching exactly `app/ocirepository.yaml`; only then, in a NEW call:
 ```bash
 git push
-kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1 --timeout=10m
+kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=jsonpath='{.status.history[0].chartVersion}'=0.37.1+05627de4c164 --timeout=10m
 kubectl wait helmrelease/intel-device-plugin-operator -n kube-system --for=condition=Ready --timeout=10m
 kubectl wait deploy/inteldeviceplugins-controller-manager -n kube-system --for=jsonpath='{.spec.template.spec.containers[0].image}'=intel/intel-deviceplugin-operator:0.37.1 --timeout=10m
 kubectl rollout status deploy/inteldeviceplugins-controller-manager -n kube-system --timeout=5m
@@ -825,8 +879,8 @@ test "$IMG" = "intel/intel-deviceplugin-operator:0.37.1" && kubectl delete ds in
 kubectl rollout status ds/intel-gpu-plugin-intel-gpu-plugin -n kube-system --timeout=5m
 kubectl get ds intel-gpu-plugin-intel-gpu-plugin -n kube-system -o jsonpath='{.spec.template.spec.volumes[*].hostPath.path}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
 ```
-The chartVersion=0.37.1 and Deployment-image=0.37.1 waits (shown live 2026-12-12 to discriminate: `=0.37.3` on
-the current 0.37.1 objects times out rc=1, `=0.37.1` prints `condition met` rc=0) hold the block until the
+The chartVersion=0.37.1+05627de4c164 (live 2026-12-21: `condition met` rc=0 on the current objects) and
+Deployment-image=0.37.1 waits (2026-12-12: `=0.37.3` times out rc=1, `=0.37.1` prints `condition met` rc=0) hold the block until the
 reverted operator actually exists, so the IMG guard normally reads `:0.37.1` instead of routinely ABORTing on the
 pre-revert generation. They are deliberately not `&&`-chained into the delete: if one times out, the IMG guard is
 still the last word and prints `ABORT-delete`.
@@ -848,11 +902,11 @@ re-opens equivalents of reverted PRs, close them (`gh pr close <n> --comment "re
 - Shared surface: `gpu.intel.com/i915` on all 3 nodes. Each GPU-DaemonSet roll (phase A, phase B, and any §3.5/§5
   recreate) removes the plugin from one node at a time (maxUnavailable 1, maxSurge 0) — for ~30 s per node no new
   i915 pod schedules there. Running pods keep their devices (kubelet checkpoint), proven 2026-12-01.
-- Merge ORDER is the safety mechanism: gpu/npu (#650, #651) BEFORE the operator (#652). Never merge all three at
-  once and never #652 first (§1.3).
-- `conflicts_with`: flux-oci-chart-sources (same three helmrelease.yaml files and HRs; its Stage 3 is vetted and
-  windowed sun-attended:2026-12-20 — this plan must run in a different window, before or after, and whichever runs
-  second must re-read live versions; flux-oci already re-reads VER live), helm-drift-detection (rewrites this DS),
+- Merge ORDER is the safety mechanism: gpu/npu (#771, #772) BEFORE the operator (#773). Never merge all three at
+  once and never #773 first (§1.3).
+- `conflicts_with`: (flux-oci-chart-sources removed 2026-12-21: its Stage 3 already migrated these three releases
+  on 2026-12-20 and only falco is left; it still lists this plan reciprocally — its re-plan should drop that entry),
+  helm-drift-detection (rewrites this DS),
   frigate-reolink-go2rtc-flv, plex-1.43.6.11212 and makemkv-26.12.2 (i915 consumers that would roll into our gaps;
   plex and makemkv list this plan reciprocally), talos-power-tuning-ab and talos-linux-1.14.6 (node/iGPU work),
   etcd-timeouts-5000-500 (etcd/apiserver restarts under phase B's leader election), redis-fleet-8.12.2 (touches
