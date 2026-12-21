@@ -2,13 +2,13 @@
 plan_id: nextcloud-notify-push-35.0.4
 component: nextcloud-notify-push      # coverage group id `nextcloud-notify-push-35.0.4` (3 members). The plan moves the nextcloud SERVER
                                       # image too: app + worker + cron + notify-push are ONE lockstep pin. See 1.1 for the member that is EXCLUDED.
-pr: 731                               # Renovate `fix(container): update nextcloud ( 35.0.3 → 35.0.4 )`, OPEN, 2 files / 3 lines, digest f5c16074
+pr: 731                               # Renovate `fix(container): update nextcloud ( 35.0.3 → 35.0.4 )`, OPEN, 2 files / 3 lines, digest 5595ae23 (re-pointed after the upstream 2026-12-19 rebuild)
                                       # (gh pr diff 731, 2026-12-14). This plan lands those 3 lines + temporary probe/remediation values in ONE
                                       # commit and closes #731; merging #731 alone would roll without the startup budget (trap 2 in 1.4).
 kind: image
 current: "nextcloud:35.0.3@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f (app, worker, cron, notify-push); chart 9.4.6"
-target: "nextcloud:35.0.4@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0 (app, worker, cron, notify-push); chart 9.4.6 unchanged"
-update_type: patch                    # server 35.0.3 -> 35.0.4, same PHP 8.5.13; no chart exists for 35.0.4 (newest 9.4.6 = appVersion 35.0.3)
+target: "nextcloud:35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc (app, worker, cron, notify-push); chart 9.4.7 (folded from nextcloud-9.4.7, step 3.6)"
+update_type: patch                    # server 35.0.3 -> 35.0.4, PHP 8.5.13 -> 8.5.14 (upstream rebuild 2026-12-19); chart 9.4.6 -> 9.4.7 (label-only) folded in 3.6
 risk: medium                          # patch, rehearsed shape (executed green as nextcloud-9.4.3 on 2026-11-19), but `occ upgrade` is forward-only
                                       # on the household file/mail/calendar server and the app pre-drain carries one app MAJOR (integration_openai
                                       # 5.0.0 -> 6.0.1, 1.4). Rollback is backup-restore, which keeps it human-gated whatever the risk word says.
@@ -21,7 +21,8 @@ needs_reboot: false
 touches:
   namespaces: [office, storage]       # storage: two Longhorn Snapshot objects created in 2.6 (backup artifacts only)
   resources:
-    - helmrelease/nextcloud                    # values.image.tag, worker sidecar image, TEMPORARY remediation + startupProbe values (3.3 -> 3.6)
+    - helmrelease/nextcloud                    # values.image.tag, worker sidecar image, TEMPORARY remediation + startupProbe values (3.3 -> 3.6),
+                                               # chart.spec.version 9.4.6 -> 9.4.7 (3.6, folded)
     - deployment/nextcloud                     # Recreate; restarted TWICE (bump commit, close-out commit). ~8-15 min outage, then ~4
     - deployment/nextcloud-notify-push         # image line; RollingUpdate. Also its BINARY moves 1.4.2 -> 1.5.1 via the app pre-drain (1.4)
     - cronjob/nextcloud-cron                   # image from values.image.tag
@@ -55,11 +56,11 @@ capability_change: false              # same-behaviour server patch. The appstor
                                       # "always take app updates" rule; this plan adds no route, permission, API or exposure of its own
 rollback_class: backup-restore        # entrypoint refuses an older image on newer data (live /entrypoint.sh lines 184-186); DB migrations are
                                       # forward-only. No backup_gate named => HUMAN-GATED, which is what the *nextcloud* deny rule asks for
-finding_refs: [F-9f9abd34, F-4a9d6631]   # open version rows nextcloud 35.0.3 -> 35.0.4 (F-9f9abd34 app image, F-4a9d6631 nextcloud-notify-push),
+finding_refs: [F-9f9abd34, F-4a9d6631, F-45b00114]   # open version rows nextcloud 35.0.3 -> 35.0.4 (F-9f9abd34 app image, F-4a9d6631 nextcloud-notify-push),
                                       # both first seen 2026-12-14 (sweep_findings, read 2026-12-14). The mariadb rows F-46ece679/F-8a63e22f belong
                                       # to bitnamilegacy-exit-nextcloud-db, NOT here.
-review: needs-fix@2026-12-14   # plan-reviewer 2026-12-14: needs-fix (see status note)
-status: draft   # 2026-12-14 final scheduler: NEEDS-FIX (premises 10/10 PASS): the only blocker (vulnerability detail in the security_ref comment) was reduced to the F-id by the scheduler 2026-12-14; needs a reviewer confirmation pass. 85m > sat budget 70 and conflicts flux-oci-chart-sources -> earliest sun-attended 2027-01-03
+review: ready-for-go@2026-12-21   # plan-reviewer 2026-12-21: needs-fix (G4 positive control blind on an old pod) -> fixed -> ready-for-go, no blocker
+status: vetted   # 2026-12-21: amended (section 0: chart 9.4.7 folded, 35.0.4 rebuild digest 5595ae23) + reviewer ready-for-go. HUMAN-GATED: runs only on a recorded operator GO
 window: null   # 2026-12-14: needs-fix, not slotted
 sops_refs:
   - docs/sops/application-update.md
@@ -119,6 +120,22 @@ premises:
 
 # nextcloud-notify-push-35.0.4 - Nextcloud server 35.0.3 -> 35.0.4 (app, worker, cron, notify-push) in lockstep
 
+## 0. Amendment 2026-12-21 (on-demand NOW run, operator-requested) - lockstep fold + rebuilt digest
+
+Three facts changed since this plan was written; all are handled IN this plan:
+1. **Chart 9.4.7 exists** (`nextcloud.github.io/helm/index.yaml` newest entry, appVersion 35.0.4, created 2026-12-18; Renovate PR #764). Pre-check
+   2.2's own rule ("if 35.0.4, re-plan to take chart and image in lockstep") fired. Plan `nextcloud-9.4.7` measured the 9.4.6 -> 9.4.7 chart diff as
+   Chart.yaml `version` + `appVersion` only; with our values the render differs ONLY in 28 top-level `metadata.labels` lines on 7 objects (no pod
+   template, image, ConfigMap data or selector; the server image is pinned in values). It is therefore FOLDED into the 3.6 close-out commit (which
+   rolls the app pod anyway for the probe restore): one line `version: 9.4.6 -> 9.4.7`, gated by that plan's label-count contents check.
+   `nextcloud-9.4.7` is superseded by this plan. Premise `chart-is-9.4.6` still guards the PRE-state.
+2. **Upstream rebuilt the 35.0.4 tag** on 2026-12-19: index digest `sha256:5595ae23...` (amd64 `sha256:83198f89...`), config blob
+   `NEXTCLOUD_VERSION=35.0.4`, `PHP_VERSION=8.5.14` (8.5.13 in the earlier f5c16074 build), entrypoint/cmd unchanged; 35.0.5 = 404. Per 2.2's
+   "prefer the newer digest" rule it is the target, and Renovate re-pointed PR #731 to the same digest. Section 1.2 measurements were taken on
+   the earlier build; the digest is replaced throughout the executable steps.
+3. Pending app updates re-read 2026-12-21: spreed 25.0.10, richdocuments 12.0.4, calendar 6.7.1, richdocumentscode 26.4.603, integration_openai
+   6.0.1, integration_overleaf 2.1.0 (new in the list), mail 5.13.7, contacts 8.10.2, assistant 4.3.0, notify_push 1.5.1. Same shape as 1.4.
+
 ## 1. Summary & why held
 
 ### 1.1 What moves, and the group member that does NOT
@@ -174,7 +191,7 @@ legacy `utf8` installs and surfaces errors to the output; on this DB (`mysql.utf
 measured **0 tables and 0 columns** (`information_schema`, 215 tables), so the repair is a no-op here and no table is rebuilt during the upgrade.
 Pre-check 2.1 re-measures it (a non-zero count would mean an ALTER of a possibly large table inside `occ upgrade`).
 
-### 1.3 Chart: none to take
+### 1.3 Chart (2026-12-14 text, superseded by section 0: 9.4.7 is folded into 3.6)
 9.4.6 is live (Renovate #526, 5d2a5179b) and newest. `helm template` of chart 9.4.6 with today's values vs the 3.3-edited values (2026-12-14): both 1459
 lines, rc 0; the diff is exactly 3 image lines (app `docker.io/nextcloud:35.0.4@...`, worker, cron) and `failureThreshold: 10 -> 50`. Nothing else renders
 differently.
@@ -242,30 +259,38 @@ kubectl exec nextcloud-mariadb-0 -n office -c mariadb -- sh -c 'mariadb -uroot -
 #   Second column > 0 => 35.0.4's collation repair will ALTER those tables inside occ upgrade: list them and let the operator decide.
 #   (Shown to fail: comparing against "utf8mb4_general_ci" instead prints `215<TAB>215`.) First column != 215 => a table appeared/vanished: re-check 2.5.
 ```
+G1 known-bad baseline (the instrument must read the OLD state before it is trusted on the new one):
+```sh
+kubectl get pods -n office -l app.kubernetes.io/name=nextcloud,app.kubernetes.io/component=app -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}' > $X/imageids-pre.txt
+kubectl get pods -n office -l app=nextcloud-notify-push -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}' >> $X/imageids-pre.txt
+grep -o 'sha256:5595ae23' $X/imageids-pre.txt | wc -l    # EXPECT 0
+grep -o 'sha256:8b59ac6b' $X/imageids-pre.txt | wc -l    # EXPECT 3
+```
 ABORT on maintenance true, needsDbUpgrade true, any cron pod in `Error`, or a dirty file.
 
 **2.2 Upstream target still what section 1 measured** (network reads; deliberately not premises).
 ```sh
 curl -s --max-time 30 https://nextcloud.github.io/helm/index.yaml | grep -m1 -E '^    version: '
-#   EXPECT '    version: 9.4.6' (the newest entry; measured 2026-12-14). ANY other value = a newer chart: read its appVersion; if 35.0.4, re-plan to take
+#   EXPECT '    version: 9.4.7' (newest, appVersion 35.0.4; measured 2026-12-21, folded in 3.6 - section 0). 9.4.8+ = newer chart: re-plan.
+#   (2026-12-14 rule, now applied:) if a chart carries 35.0.4, re-plan to take
 #   chart and image in lockstep. Shown to fail: a synthetic index whose first entry is 9.4.7 prints '    version: 9.4.7'. Empty output = fetch failed: re-run.
 # Registry reads (NOT hub.docker.com/v2: it answered `Rate limit exceeded` on 2026-12-14, which raised KeyError on the digest line and made a
 # `grep -c 'not found'` print 0 = a false "35.0.5 exists").
 T=$(curl -s --max-time 20 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/nextcloud:pull' | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
 for tag in 35.0.4 35.0.5; do echo "== $tag"; curl -sI --max-time 20 -H "Authorization: Bearer $T" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' https://registry-1.docker.io/v2/library/nextcloud/manifests/$tag | grep -i -E '^HTTP|docker-content-digest'; done
-#   EXPECT  == 35.0.4 / HTTP/2 200 / docker-content-digest: sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
+#   EXPECT  == 35.0.4 / HTTP/2 200 / docker-content-digest: sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
 #           == 35.0.5 / HTTP/2 404                    (both measured 2026-12-14)
 #   35.0.5 -> 200 = a newer patch exists: re-plan to the newest. HTTP/2 401 on either = the token line failed (measured: the same read without
 #   the Bearer header prints 401): re-run, never read a 401 as "absent". No HTTP line at all = network failure: re-run.
-#   35.0.4 with a NEWER digest than f5c16074: PREFER IT (an upstream rebuild may carry the fixed base packages that F-28a97f50 is about), after the
+#   35.0.4 with a digest OTHER than 5595ae23 (itself the 2026-12-19 rebuild of f5c16074): PREFER IT (an upstream rebuild may carry the fixed base packages that F-28a97f50 is about), after the
 #   config-blob check below.
 gh pr view 731 --json state,title,files --jq '.state, .title, ([.files[].path]|join(" "))'
 #   EXPECT OPEN / fix(container): update nextcloud ( 35.0.3 → 35.0.4 ) / .../helmrelease.yaml .../notify-push.yaml
-gh pr diff 731 | grep -c '^+.*35\.0\.4@sha256:f5c16074'                       # EXPECT 3
+gh pr diff 731 | grep -c '^+.*35\.0\.4@sha256:5595ae23'                       # EXPECT 3
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update --showonly | grep -i integration_openai
 #   EXPECT "integration_openai new version available: 6.0.1" (or newer 6.0.x). 6.0.0 => STOP: that is the release whose 5.x migration fails
 ```
-If the 35.0.4 tag now resolves to a NEWER digest than f5c16074 (upstream rebuilt it, as happened with 35.0.2 and 35.0.3): **prefer it** - an upstream
+If the 35.0.4 tag now resolves to a digest OTHER than 5595ae23 (upstream rebuilt it, as happened with 35.0.2 and 35.0.3): **prefer it** - an upstream
 rebuild may carry the fixed Debian base packages - and use it in 3.3 (`NEW=`) and G1 (first 8 hex chars), after confirming its config blob still says
 `NEXTCLOUD_VERSION=35.0.4` (same `$T`; re-run 2026-12-14: f5c16074 -> amd64 `sha256:8f6f90db...` -> `['NEXTCLOUD_VERSION=35.0.4']`; CONTROL the
 `35.0.3` tag prints `['NEXTCLOUD_VERSION=35.0.3']`, so the reader discriminates):
@@ -431,8 +456,9 @@ not dry-run by me (it writes to Alertmanager).
 GitOps path (no ConfigMap or repo file projects `custom_apps/<appstore app>`), so in-pod `occ` is the only route; 2.5/2.6 cover it and were taken first.
 ```sh
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update --showonly        # EXPECT the 9 apps in 1.4 (drift is fine). EMPTY => already drained, go to the gate
+date -u +%Y-%m-%dT%H:%M:%SZ > $X/gate-start.txt          # G4 log window for the pre-drain gate
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update --all > $X/predrain.txt 2>&1; echo "app:update rc=$?"; cat $X/predrain.txt
-kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update --showonly | wc -l  # EXPECT 0 lines left
+kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ app:update --showonly > $X/left.txt; echo "rc=$? left=$(wc -l < $X/left.txt)"  # EXPECT rc=0 left=0 (rc!=0 = the read failed, not "drained")
 nc_snap $X/predrain; python3 $X/nc_gate.py $X/pre $X/predrain 35.0.3; echo "predrain gate rc=$?"
 grep -c -i -e 'integration_openai' -e 'exception' -e 'error' $X/predrain.txt                    # report: any line naming an error is read by the executor before going on
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ config:app:get integration_openai installed_version   # EXPECT 6.0.1 (or the 6.0.x 2.2 saw). 5.0.0 = its migration did not complete
@@ -453,7 +479,7 @@ failed cron Job => recover with 5.1 ON 35.0.3 (nothing core-side is migrated yet
 ```sh
 cd /Users/mu/code/cberg-home-nextgen
 git fetch origin main; git merge --ff-only origin/main
-NEW='35.0.4@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0'     # or the digest re-resolved in 2.2
+NEW='35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc'     # or the digest re-resolved in 2.2
 sed -i '' -E "s|^      tag: 35\.0\.3@sha256:[0-9a-f]{64}$|      tag: $NEW|" kubernetes/apps/office/nextcloud/app/helmrelease.yaml
 sed -i '' -E "s|^          image: nextcloud:35\.0\.3@sha256:[0-9a-f]{64}$|          image: nextcloud:$NEW|" kubernetes/apps/office/nextcloud/app/helmrelease.yaml kubernetes/apps/office/nextcloud/app/notify-push.yaml
 python3 - <<'PY'
@@ -478,24 +504,24 @@ EXPECT exactly (dry-run on scratch copies of today's two files with BSD sed on m
 +      retries: 0                 # TEMPORARY (plan nextcloud-notify-push-35.0.4 step 3.3) - restore 3 in step 3.6
 +      remediateLastFailure: false
 -      tag: 35.0.3@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
-+      tag: 35.0.4@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
++      tag: 35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
 -          image: nextcloud:35.0.3@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
-+          image: nextcloud:35.0.4@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
++          image: nextcloud:35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
 -      failureThreshold: 10
 +      failureThreshold: 50               # TEMPORARY (plan nextcloud-notify-push-35.0.4 step 3.3) - restore 10 in step 3.6
 -          image: nextcloud:35.0.3@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f
-+          image: nextcloud:35.0.4@sha256:f5c16074b7ddf0b82f2a66083470067198480dfdf20eb3026b832cb0b70922f0
++          image: nextcloud:35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
 ```
-(`helm template` of chart 9.4.6 with the edited values: rc 0, 3 rendered `nextcloud:35.0.4@sha256:f5c16074` lines (app, worker, cron), `failureThreshold: 50`;
+(`helm template` of chart 9.4.6 with the edited values (2026-12-14, f5c16074 build; same shape with 5595ae23): rc 0, 3 rendered `nextcloud:35.0.4@sha256:...` lines (app, worker, cron), `failureThreshold: 50`;
 no other rendered difference - 1.3.) A different diff => `git checkout -- <both files>` and stop. Then:
 ```sh
 grep -c -e '35\.0\.3@sha256' kubernetes/apps/office/nextcloud/app/helmrelease.yaml kubernetes/apps/office/nextcloud/app/notify-push.yaml    # EXPECT :0 and :0
 printf '%s\n\n%s\n\n%s\n%s\n\n%s\n' 'feat(nextcloud): 35.0.3 -> 35.0.4 lockstep app/worker/cron/notify-push (plan nextcloud-notify-push-35.0.4)' \
-  'Chart stays 9.4.6 (no chart carries 35.0.4). Supersedes Renovate PR #731. TEMPORARY for this rollout: upgrade.remediation.retries 0 and startupProbe.failureThreshold 50; both restored in the follow-up commit. MariaDB sidecar untouched (bitnamilegacy-exit-nextcloud-db).' \
-  'finding_refs: F-9f9abd34 F-4a9d6631' 'security_ref: F-28a97f50 (not cleared by this digest)' 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $X/msg-bump.txt
+  'Chart 9.4.6 -> 9.4.7 follows in the close-out commit (step 3.6, lockstep fold of plan nextcloud-9.4.7). Supersedes Renovate PR #731. TEMPORARY for this rollout: upgrade.remediation.retries 0 and startupProbe.failureThreshold 50; both restored in the follow-up commit. MariaDB sidecar untouched (bitnamilegacy-exit-nextcloud-db).' \
+  'finding_refs: F-9f9abd34 F-4a9d6631 F-45b00114 (chart, lands in the close-out commit)' 'security_ref: F-28a97f50 (not cleared by this digest)' 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $X/msg-bump.txt
 git commit --only kubernetes/apps/office/nextcloud/app/helmrelease.yaml kubernetes/apps/office/nextcloud/app/notify-push.yaml -F $X/msg-bump.txt
 git show --stat HEAD; git log -1 --format=%s        # ONLY the two files; the subject must be THIS one (amend before push if not)
-git rev-parse HEAD > $X/bump-sha.txt; git push origin main
+git rev-parse HEAD > $X/bump-sha.txt; date -u +%Y-%m-%dT%H:%M:%SZ > $X/gate-start.txt; git push origin main
 gh pr close 731 --comment "Superseded by $(cat $X/bump-sha.txt) (plan nextcloud-notify-push-35.0.4: same three lines + temporary rollout values)"
 gh pr view 731 --json state --jq .state            # EXPECT CLOSED
 ```
@@ -530,17 +556,28 @@ a = ("      retries: 0                 # TEMPORARY (plan nextcloud-notify-push-3
      "      remediateLastFailure: false\n")
 c = "      failureThreshold: 50               # TEMPORARY (plan nextcloud-notify-push-35.0.4 step 3.3) - restore 10 in step 3.6\n"
 assert s.count(a) == 1 and s.count(c) == 1, "temporary blocks not found - check by hand"
-open(p, "w").write(s.replace(a, "      retries: 3\n", 1).replace(c, "      failureThreshold: 10\n", 1)); print("restored retries 3 + startup failureThreshold 10")
+v = "      version: 9.4.6\n"
+assert s.count(v) == 1, "chart pin 9.4.6 not found exactly once - check by hand"
+open(p, "w").write(s.replace(a, "      retries: 3\n", 1).replace(c, "      failureThreshold: 10\n", 1).replace(v, "      version: 9.4.7\n", 1)); print("restored retries 3 + startup failureThreshold 10; chart 9.4.6 -> 9.4.7")
 PY
 grep -c 'TEMPORARY (plan' kubernetes/apps/office/nextcloud/app/helmrelease.yaml          # EXPECT 0
-git diff -- kubernetes/apps/office/nextcloud/app/helmrelease.yaml | grep -c '^[-+] '      # EXPECT 5 (3 removed + 2 added)
-printf '%s\n\n%s\n' 'chore(nextcloud): restore remediation retries 3 + startupProbe 10 after the 35.0.4 rollout (plan nextcloud-notify-push-35.0.4 step 3.6)' 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $X/msg-close.txt
+grep -c -e '^      version: 9\.4\.7$' kubernetes/apps/office/nextcloud/app/helmrelease.yaml   # EXPECT 1 (the folded chart line, section 0)
+git diff -- kubernetes/apps/office/nextcloud/app/helmrelease.yaml | grep -c '^[-+] '      # EXPECT 7 (4 removed + 3 added)
+printf '%s\n\n%s\n\n%s\n' 'chore(nextcloud): chart 9.4.7 + restore remediation retries 3 / startupProbe 10 after the 35.0.4 rollout (plan nextcloud-notify-push-35.0.4 step 3.6)' 'Folds plan nextcloud-9.4.7 (label-only chart patch, appVersion 35.0.4). Supersedes Renovate PR #764.' 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>' > $X/msg-close.txt
 git commit --only kubernetes/apps/office/nextcloud/app/helmrelease.yaml -F $X/msg-close.txt
 git show --stat HEAD; git log -1 --format=%s; git push origin main
+gh pr close 764 --comment "Folded into $(git rev-parse HEAD) (plan nextcloud-notify-push-35.0.4 step 3.6)"   # Renovate would also close it once main has 9.4.7
 ```
 (3.3 edit -> commit -> this restore -> commit was dry-run in a scratch git repo seeded with today's files on 2026-12-14: printed `restored retries 3 +
 startup failureThreshold 10`, TEMPORARY count 0, diff count 5.) This commit changes the pod template, so the app pod rolls once more: a plain 35.0.4 ->
-35.0.4 restart (no rsync, no `occ upgrade`, ~4 min). After it is Ready re-run **G1, G2 and G4**, then:
+35.0.4 restart (no rsync, no `occ upgrade`, ~4 min). After it is Ready re-run **G1 (chart now EXPECT `9.4.7 deployed`), G2 and G4**, plus the folded chart's
+contents gate (plan nextcloud-9.4.7 G3):
+```sh
+kubectl get deploy,svc,cm,cronjob -n office -l helm.sh/chart=nextcloud-9.4.7 -o name | wc -l       # EXPECT 7
+kubectl get deploy,svc,cm,cronjob -n office -l helm.sh/chart=nextcloud-9.4.6 -o name | wc -l       # EXPECT 0 (CONTROL: reads 7 before 3.6)
+kubectl get statefulset nextcloud-mariadb -n office -o jsonpath='{.metadata.labels.helm\.sh/chart} {.metadata.generation}{"\n"}'   # EXPECT `mariadb-20.5.5 3` (read live 2026-12-21; DB StatefulSet not touched)
+```
+then:
 ```sh
 runbooks/update-marker.sh clear nextcloud
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-alertmanager 19093:9093 >/dev/null 2>&1 & PF=$!; sleep 3
@@ -548,7 +585,7 @@ curl -s -X DELETE "http://localhost:19093/api/v2/silence/$(python3 -c "import js
 kill $PF 2>/dev/null
 kubectl delete snapshots.longhorn.io nextcloud-config-pre-35-0-4 nextcloud-mariadb-pre-35-0-4 -n storage     # only after G9 is green; the plan's own objects
 ```
-Version rows F-9f9abd34 / F-4a9d6631 ONLY: first confirm the live pin moved -
+Version rows F-9f9abd34 / F-4a9d6631 and the folded chart row F-45b00114 (only once HR history[0] reads `9.4.7 deployed`) ONLY: first confirm the live pin moved -
 ```sh
 kubectl get deploy nextcloud -n office -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -c 'nextcloud:35\.0\.4@sha256:'   # EXPECT 1 (prints 0 on 35.0.3, measured 2026-12-14)
 ```
@@ -569,13 +606,12 @@ is dropped, today's `8b99fc685` matched by chance).
 kubectl get pods -n office -l app.kubernetes.io/name=nextcloud,app.kubernetes.io/component=app -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}' > $X/imageids.txt
 kubectl get pods -n office -l app=nextcloud-notify-push -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}' >> $X/imageids.txt
 wc -l < $X/imageids.txt                                  # EXPECT 2 (one app pod, one notify-push pod; 3+ = an old pod still terminating: re-read)
-grep -o 'sha256:f5c16074' $X/imageids.txt | wc -l        # EXPECT 3 (main + worker in one pod, notify-push). If 2.2 re-resolved the digest, use its first 8 hex chars
+grep -o 'sha256:5595ae23' $X/imageids.txt | wc -l        # EXPECT 3 (main + worker in one pod, notify-push). If 2.2 re-resolved the digest, use its first 8 hex chars
 grep -o 'sha256:8b59ac6b' $X/imageids.txt | wc -l        # EXPECT 0. >=1 = the old generation still serves or a pull failed
-grep -c 'sha256:3f05f4d5' $X/imageids.txt                # CONTROL: EXPECT 0 (a digest that can never match: proves the grep discriminates)
-kubectl get helmrelease nextcloud -n office -o jsonpath='{.status.history[0].chartVersion} {.status.history[0].status}'     # EXPECT 9.4.6 deployed
+kubectl get helmrelease nextcloud -n office -o jsonpath='{.status.history[0].chartVersion} {.status.history[0].status}'     # EXPECT 9.4.6 deployed after 3.3; 9.4.7 deployed after 3.6
 ```
-Known-bad baseline (measured live 2026-12-14 on the 35.0.3 pods with exactly these two commands): `wc -l` 2, `f5c16074` count **0**, `8b59ac6b` count
-**3** - i.e. run before the bump, the EXPECT 3 and EXPECT 0 lines both fail. Run them once in 2.1 to see that baseline before trusting a post-bump PASS.
+Known-bad baseline (measured live 2026-12-14 on the 35.0.3 pods with exactly these two commands): `wc -l` 2, `5595ae23` (then `f5c16074`) count **0**, `8b59ac6b` count
+**3** - i.e. run before the bump, the EXPECT 3 and EXPECT 0 lines both fail. They are run in 2.1 (known-bad baseline) before the bump; a post-bump PASS is only trusted after that baseline read 0 / 3.
 
 **G2 - CONTENTS ASSERTION: the instance is Nextcloud 35.0.4, fully migrated, out of maintenance, with its data.**
 ```sh
@@ -612,11 +648,12 @@ kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ mail:account:dia
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ mail:account:sync 1; echo "sync1 rc=$?"                                # EXPECT rc=0
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ mail:account:sync 999; echo "CONTROL sync999 rc=$?"                    # CONTROL: EXPECT "does not exist", rc=1
 kubectl exec deploy/nextcloud -n office -c nextcloud -- php occ mail:account:sync 3; echo "sync3 rc=$?"                                # EXPECT rc=0 (second provider)
-kubectl logs deploy/nextcloud -n office -c nextcloud > $X/g4-log.txt; echo "logs rc=$? lines=$(wc -l < $X/g4-log.txt)"     # EXPECT rc=0, lines > 0
-grep -c -i -e 'custom_apps/mail' -e 'Failed opening required' $X/g4-log.txt                       # EXPECT 0
-grep -c -i -e 'resuming normal operations' $X/g4-log.txt                                          # POSITIVE CONTROL (every pod): EXPECT >= 1 (Apache start line)
+kubectl logs deploy/nextcloud -n office -c nextcloud --since-time="$(cat $X/gate-start.txt)" > $X/g4-log.txt; echo "logs rc=$? lines=$(wc -l < $X/g4-log.txt)"     # EXPECT rc=0, lines > 0
+#   $X/gate-start.txt = the timestamp written right before the change this G4 run judges (3.2: before app:update --all; post-bump: before 3.3's push)
+grep -v -E '" [0-9]{3} [0-9-]+ "' $X/g4-log.txt | grep -c -i -e 'custom_apps/mail' -e 'Failed opening required'   # EXPECT 0 (access-log lines dropped first: browsing Mail requests /custom_apps/mail/js/... - reviewer 2026-12-21)
+grep -c 'GET /status.php' $X/g4-log.txt                                                           # POSITIVE CONTROL (pod of any age): EXPECT >= 1 (probe/exporter traffic; measured 7542 on 2026-12-21)
 printf '%s\n' "PHP Fatal error:  Uncaught Error: Failed opening required '/var/www/html/custom_apps/mail/vendor/autoload.php'" > $X/g4-replay.txt
-grep -c -i -e 'custom_apps/mail' -e 'Failed opening required' $X/g4-replay.txt                    # REPLAY: EXPECT 1 (the grep detects the failure string)
+grep -v -E '" [0-9]{3} [0-9-]+ "' $X/g4-replay.txt | grep -c -i -e 'custom_apps/mail' -e 'Failed opening required'   # REPLAY: EXPECT 1 (the filtered grep still detects the failure string)
 ```
 The container stream carries the entrypoint/`occ upgrade` output and Apache's error log; it does NOT carry `kubectl exec ... occ` stderr (those surface in the
 autoload and `mail:account:sync` lines) nor `data/nextcloud.log`. The autoload line, not the log grep, is the primary Mail code gate. Not gates (known, benign):

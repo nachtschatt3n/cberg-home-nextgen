@@ -45,7 +45,9 @@ finding_refs: [F-45b00114]            # version row "nextcloud: chart 9.4.6 → 
                                       # bitnamilegacy-exit-nextcloud-db), F-9f9abd34 / F-4a9d6631 / F-28a97f50 (35.0.4 image rows, owned by
                                       # nextcloud-notify-push-35.0.4).
 review: null
-status: draft
+status: superseded                    # 2026-12-21: FOLDED into nextcloud-notify-push-35.0.4 step 3.6 (one line, its close-out commit), the
+                                      # preferred path of 1.3. Label-only claim re-verified by plan-reviewer 2026-12-21 (helm template diff = 28 label lines, 7 objects).
+superseded_by: nextcloud-notify-push-35.0.4
 window: null                          # requested: the SAME attended window as nextcloud-notify-push-35.0.4, immediately after it (or folded
                                       # into it, 1.3). Standalone it is nightly-compatible: no restart, no interruption, git-revert.
 sops_refs:
