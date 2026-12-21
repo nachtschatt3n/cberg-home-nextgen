@@ -68,6 +68,8 @@ premises:
     expect_exact: "ee6e1c58c"
 sops_refs: [docs/sops/monitoring.md, docs/sops/alertmanager-config-routing.md]
 generated: "2026-12-19"
+needs_replan: "premise-fail: values-pin: got 'ac1df5ab1', want exactly 'ee6e1c58c'"
+needs_replan_since: "2026-12-21"
 ---
 
 # Alerting that survives a dead node: Alertmanager HA + an external dead man's switch

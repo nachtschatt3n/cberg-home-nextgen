@@ -31,7 +31,6 @@ touches:
                                                # 4.6 reads the app through the public Gateway (no gateway object changed).
 depends_on: []
 conflicts_with:
-  - phonon-tts-0.10.0                 # (c) 4.7 Read Aloud goes through phonon-tts; cannot be judged mid-phonon-upgrade (was phonon-tts-0.9.0, superseded)
   - helm-drift-detection              # (a) same helmrelease/open-webui gains spec.driftDetection; (c) its no-upgrade gate cannot be judged during this upgrade
   # Window-level conflicts only (narrowed rule 2026-12-14). Read-only overlaps are in touches.shared.
   - flux-oci-chart-sources              # (a) re-sources helmrelease/open-webui (same object) and rolls statefulset/open-webui
@@ -44,6 +43,7 @@ conflicts_with:
   - etcd-timeouts-5000-500              # (b)+(c) restarts etcd; the 2.9 ETCD_GATE cannot be judged during or just after it
   - envoy-gateway-1.10.1                # (b)+(c) rolls the gateway layer; 4.6 reads open-webui through envoy-external
   - cilium-1.20.6                       # (b) CNI swap under the pod <-> redis / Ollama paths that 4.5/4.6 assert
+  # plan-refine 2026-12-21: dead ref(s) phonon-tts-0.10.0 pruned
 exclusive: false
 security_ref: F-4030f552              # detail lives in the DB only (docs/sops/vulnerability-disclosure.md)
 capability_change: true               # user-visible behaviour/capability changes (1.5): forced re-login + cookie-only browser sessions,
@@ -135,6 +135,8 @@ premises:
       runner refuses python3.
     run: kubectl get backups.longhorn.io -n storage -o jsonpath='{.items[?(@.status.volumeName=="open-webui-20g")].status.state}'
     expect_contains: Completed
+needs_replan: "premise-fail: app-image-current: got 'ghcr.io/open-webui/open-webui:v0.14.3', want exactly 'ghcr.io/open-webui/open-webui:v; chart-current: got '19.3.0', want exactly '18.5.0'; helmchart-artifact-current: got '19.3.0', want exactly '18.5.0'"
+needs_replan_since: "2026-12-21"
 ---
 
 # open-webui app v0.13.5 -> v0.14.3 + chart 18.5.0 -> 19.3.0 (one commit, fifteen migrations, one roll)

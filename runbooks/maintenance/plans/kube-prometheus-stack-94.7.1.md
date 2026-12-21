@@ -169,6 +169,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-12"            # re-planned in place 2026-12-16 after premise-fail values-unchanged-since-render
                                    # (ee6e1c58c); re-rendered with the current values, target 94.7.1 unchanged
+needs_replan: "premise-fail: values-unchanged-since-render: got 'ac1df5ab1', want exactly 'ee6e1c58c'"
+needs_replan_since: "2026-12-21"
 ---
 
 # kube-prometheus-stack chart 94.4.0 -> 94.7.1 (stage 1 of 2)

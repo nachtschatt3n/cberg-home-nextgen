@@ -55,6 +55,8 @@ sops_refs:
   - docs/sops/application-update.md
   - docs/sops/longhorn-rwo-multi-attach.md
 generated: "2026-12-18"
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 2026.12.2 is the stable-channel head"
+needs_replan_since: "2026-12-21"
 ---
 
 # esphome 2026.11.1 -> 2026.12.1

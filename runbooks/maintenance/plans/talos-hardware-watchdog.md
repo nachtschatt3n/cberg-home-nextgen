@@ -27,7 +27,7 @@ touches:
     - file/docs/sops/talos-upgrade.md                          # §4 docs
   shared: [node-reboot, etcd, longhorn-storage, control-plane-vip]
 depends_on: []
-conflicts_with: [talos-linux-1.14.6, talos-power-tuning-ab, etcd-timeouts-5000-500, nuc14-nic-link-hardening]   # all four render + apply the same machine config; never in the same slot
+conflicts_with: [talos-linux-1.14.6, talos-power-tuning-ab, etcd-timeouts-5000-500]   # plan-refine 2026-12-21: dead ref(s) nuc14-nic-link-hardening pruned
 security_ref: null
 capability_change: true               # nodes gain self-reset on a hard hang
 rollback_class: git-revert            # remove the patch line + hot apply (§5); no data state to restore

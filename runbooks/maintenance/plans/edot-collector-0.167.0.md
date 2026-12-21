@@ -110,6 +110,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md           # why strategy Recreate is load-bearing
   - docs/troubleshooting/node-reboot-observability.md  # kmsg-sender stall after a collector roll
 generated: "2026-12-14"
+needs_replan: "premise-fail: config-is-the-one-validated-on-0.167.0: got 'ca5e51906', want match /^81df4d2b/"
+needs_replan_since: "2026-12-21"
 ---
 
 # edot-collector: image 0.166.0 → 0.167.0 (0.x release-line move) — config-compatible, one ES document-shape change
