@@ -22,7 +22,11 @@ sources:
   #   bands (1m / 3m / 1y / 3y) via the step=2 PLZ-encoded URL.
   heizpellets24:        { enabled: true,  cadence: every_run, authority: 5 }
   heizpellets24_offers: { enabled: true,  cadence: every_run, authority: 5 }
-  esyoil:               { enabled: true,  cadence: every_run, authority: 4 }
+  # esyoil DISABLED 2026-12-22: the page now serves a generic national landing
+  # page (PLZ/menge params ignored, results are client-rendered), so the
+  # "lowest price on the page" heuristic picked an unrelated Stuttgart table row
+  # (420.86) and the quote sat frozen for 49 runs.
+  esyoil:               { enabled: false, cadence: every_run, authority: 4 }
   baywa_pellets:        { enabled: true,  cadence: every_run, authority: 4 }
   holzpellets_net:      { enabled: true,  cadence: daily,     authority: 4 }
 
@@ -63,7 +67,10 @@ sources:
 
   # --- v1: NEWS ------------------------------------------------------------
   agrarheute:       { enabled: true,  cadence: daily,     authority: 5 }
-  holzkurier:       { enabled: true,  cadence: daily,     authority: 5 }
+  # holzkurier DISABLED 2026-12-22: the feed is now a year-index listing
+  # ("2026", "2025", ...); newest real article 2025-12-29. It re-yielded the same
+  # 26 rows every run and read green (false OK).
+  holzkurier:       { enabled: false, cadence: daily,     authority: 5 }
   depv_press:       { enabled: true,  cadence: weekly,    authority: 5 }
 
   # --- v1: BORKENKÄFER -----------------------------------------------------

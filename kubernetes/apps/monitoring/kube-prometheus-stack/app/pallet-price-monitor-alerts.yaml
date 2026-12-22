@@ -114,10 +114,12 @@ spec:
         # F-45267d28 (image sha-27bd472): a fetch error is now a source FAILURE and no
         # longer moves last_success, so the branch above cannot see a broken page.
         # A weekly source that FAILED in the last 36h and wrote nothing is stale too.
+        # destatis_epi_* are monthly but fetch-fail is never normal: a host redirect
+        # killed both silently for 27 days (2026-11-25), so a failure alerts here too.
         label_replace(label_replace(
-          max by (source) (max_over_time(pellet_source_last_failure_timestamp_seconds{source=~"hessen_forst|fva_bw_kaefer"}[36h]))
+          max by (source) (max_over_time(pellet_source_last_failure_timestamp_seconds{source=~"hessen_forst|fva_bw_kaefer|destatis_epi_pellets|destatis_epi_sawdust"}[36h]))
           unless on (source)
-          max by (source) (max_over_time(pellet_source_last_write_timestamp_seconds{source=~"hessen_forst|fva_bw_kaefer"}[36h])),
+          max by (source) (max_over_time(pellet_source_last_write_timestamp_seconds{source=~"hessen_forst|fva_bw_kaefer|destatis_epi_pellets|destatis_epi_sawdust"}[36h])),
         "cadence", "weekly", "", ""), "window", "36h (fetch failed)", "", "")
       for: 30m
       labels:
