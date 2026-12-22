@@ -3,8 +3,8 @@
 > Standard Operating Procedures for cluster backup management.
 > Covers Longhorn volume backups and external backup integrations.
 > Description: Running, validating, and restoring Longhorn/iCloud backup workflows.
-> Version: `2026.11.17`
-> Last Updated: `2026-11-17`
+> Version: `2026.12.22`
+> Last Updated: `2026-12-22`
 > Owner: `Platform`
 
 ---
@@ -780,6 +780,51 @@ CronJob, ConfigMap, PVC and StorageClass. The StorageClass is `Retain`, so the N
 data stays. Remove the `/src/1/unifi` include only if the directory is also
 removed (a missing include path makes restic report a read error).
 
+## Longhorn Restore Proof for a SQLite App (Splitfairy, 2026-12-22)
+
+`runbooks/backup-restore-proof.py` boots Postgres only. This drill did the same
+by hand for an app that keeps SQLite and attachments on one volume. The source
+was the Longhorn backup on the backup target, not a snapshot on the volume.
+
+| Item | Result |
+|---|---|
+| Backup | newest Completed, taken 2026-12-21 23:07 UTC, 13.7 h old |
+| Image | the released v0.21.0 by digest |
+| Volume restored | 22 s (5 GiB volume, 1 replica) |
+| Restore start to ready app | 1 min 51 s, including a read-only check of the data before the app started |
+| Clean-up | 7 s |
+| Database | integrity check ok, no foreign key problems, ledger and allocation hashes equal to the live app |
+| Attachments | all files present, combined SHA-256 equal to the live volume |
+| Access | trips, settlements, receipts, photos and files: member 200, outsider 403, anonymous 401 |
+| Isolation | DNS, AI host, internet, cluster API and ingress all blocked; the same targets were reachable from the live pod |
+| Live volume, PV, PVC, backups | identical before and after |
+
+Not covered: loss of the NAS itself (see the off-site restic section) and moving
+production onto the restored volume (Case B above).
+
+**Repeat it** (direct `kubectl`, so it needs the operator's yes for the named objects):
+
+1. Record the UIDs of the live volume, PV and PVC and the list of its backups.
+   Stop if a drill object or another restore proof exists (label `restore-proof=true`).
+2. Create a NetworkPolicy in namespace `backup` that selects the drill label and
+   denies ingress and egress. Do this before any pod.
+3. Create a Longhorn Volume under a new name with `fromBackup`, one replica and
+   `restoreVolumeRecurringJob: disabled`. It is restored when `state` is
+   `detached` and `restoreRequired` is `false`.
+4. Create a `Retain` PV and a PVC for it. Mount it read-only in a pod first, copy
+   the database and its `-wal` file to an emptyDir and compare hashes there: the
+   app changes the database when it starts.
+5. Start the app without production secrets: random `AUTH_SECRET`, dummy
+   `ADMIN_EMAIL` and `PUBLIC_URL`, `SMTP_HOST=127.0.0.1`, no `OLLAMA_URL`. Prove the
+   isolation from inside the pod and run the same test from the live pod as a control.
+6. Delete by exact name, after checking label, driver, `volumeHandle` and `Retain`:
+   pods, PVC, PV, Longhorn volume, NetworkPolicy. Compare with step 1.
+
+Finish before 22:00 UTC. Longhorn puts every new volume into the `default`
+recurring group, so a drill volume that is still there at night gets trimmed and
+backed up. A `backup_overdue` log line from the drill app is expected, because the
+newest app snapshot inside the backup is older than 26 hours.
+
 ## Database Dumps (nightly logical dumps, 14 instances)
 
 Since 2026-11-17. Longhorn volume backups are the only other copy of the
@@ -1087,6 +1132,8 @@ Rollback validation:
 
 ## Version History
 
+- `2026.12.22`: Longhorn restore proof for a SQLite app (Splitfairy): result and
+  repeatable steps, isolated app start included.
 - `2026.11.17`: Database Dumps section: nightly logical dumps (pg_dump -Fc +
   globals, mariadb-dump) of 14 instances to the NAS `db-dumps` directory, carried
   off-site by the core job; restore commands and a scratch-restore proof.
