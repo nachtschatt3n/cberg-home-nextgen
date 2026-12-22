@@ -111,7 +111,7 @@ finding_refs: [F-2ce7475a, F-abc2af59, F-2d3724bc, F-f3e4efda, F-2ef6f82a, F-1bd
                                        #   does not clear it (security_ref comment, section 6.4).
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
 status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "nightly:2026-12-22"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): NIGHTLY, no GO needed: AUTO-NIGHT + SD-11 interruption-tolerant pre-approved (git-revert; backup gate 2.6 pg_dump). Moved off sat-attended:2027-01-30. Alone in the night. PREREQUISITE: the 2.0 restore proofs must be run in the ops console on Mon 2026-12-21 after 03:30 CET (< 24h before start, after that night's Longhorn backup completed); no pass record at 2.0b = DEFER. Not 12-19..12-21: conflicts helm-drift-detection (12-19) and flux-oci-chart-sources (12-20), and the proofs should not run on the flux-oci day.
+window: "nightly:2026-12-23"   # 2026-12-22 nightly DEFERRED (nothing applied): 2.0b RESTORE-RECORD FAIL, no pass record on disk (the 2.0 proofs were never run). Moved one night. NIGHTLY, no GO needed: AUTO-NIGHT + SD-11 (git-revert; backup gate 2.6 pg_dump). Alone in the night. PREREQUISITE: run the 2.0 restore proofs in the ops console on Tue 2026-12-22 between 05:00 and 23:30 CET (< 24h before start, outside the 00:00-00:45 CET Longhorn backup run); no pass record at 2.0b = DEFER again.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/immutable-job-image-bumps.md
