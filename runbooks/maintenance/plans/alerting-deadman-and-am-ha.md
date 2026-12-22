@@ -32,19 +32,19 @@ touches:
     - file/runbooks/alert-watcher/claude-watch-webhook.yaml    # ephemeral copy: comment only
     - file/docs/sops/monitoring.md
     - file/docs/sops/alertmanager-config-routing.md
-depends_on: [kube-prometheus-stack-94.7.1]   # vetted for sat-attended:2026-12-26 with premise values-unchanged-since-render
-                                             # (ee6e1c58c); a helmvalues commit from THIS plan first would invalidate it. Run after it.
-conflicts_with: [kube-prometheus-stack-94.7.1]
+depends_on: [kube-prometheus-stack-94.7.1]   # slotted sat-attended:2026-12-26; its premise values-unchanged-since-render pins the
+                                             # helmvalues.yaml commit, so a values commit from THIS plan first would invalidate it. Run after it.
+conflicts_with: [kube-prometheus-stack-94.7.1]   # (a) same HelmRelease and CRs; it is exclusive, so never the same window
 security_ref: null
 capability_change: true               # new out-of-cluster alarm path + AM HA
 rollback_class: git-revert
 restore_proof: "git revert of the plan commits restores replicas 1 / 4h route / old §41 / stock rule; launchctl bootout gui/$UID/com.cberg.alert-deadman removes the checker. AM-0 keeps its static PV; sts persistentVolumeClaimRetentionPolicy is {whenDeleted: Retain, whenScaled: Retain} (measured 2026-12-19), so scale-in keeps PVCs -1/-2, deleted by hand afterwards (dynamic longhorn, not CIFS)."
 backup_gate: "§2.6: active silences exported to $W/silences.json and counted; firing groups per receiver recorded to $W/groups.txt; operator ack when any silence is active (new replicas start with an empty silence/nflog state until gossip merges)"
 finding_refs: [F-8a477d41]   # the 2026-12-18 nuc14-02 hard hang this plan answers
-review: ready-for-go@2026-12-19   # 3 rounds by plan-reviewer-agent (r1: 9 blockers, r2: 3, r3: none; wording notes applied by coordinator)
-status: vetted   # HUMAN-GATED attended: operator GO records the §1.2 (a)/(b) choice and confirms the §3.4.4 Telegram test; after kube-prometheus-stack-94.7.1
+status: draft   # 2026-12-22 re-planned in place (values-pin only, see the §1 note), awaiting review. HUMAN-GATED attended: operator GO records the §1.2 (a)/(b) choice and confirms the §3.4.4 Telegram test; after kube-prometheus-stack-94.7.1
 window: null                          # ATTENDED (sat-attended): §3.4 needs the operator to confirm a Telegram message on the phone.
-                                      # After kube-prometheus-stack-94.7.1 (2026-12-26). Run BEFORE talos-hardware-watchdog's hang test.
+                                      # After kube-prometheus-stack-94.7.1 (2026-12-26); sun 2026-12-27 is taken by the exclusive
+                                      # longhorn-priority-class-critical, so the earliest slot is sat 2027-01-02. Run BEFORE talos-hardware-watchdog's hang test.
 premises:
   - id: am-replicas-1
     why: "§3.1 scales 1 -> 3; a different count means someone changed AM already - re-plan."
@@ -63,18 +63,26 @@ premises:
     run: kubectl get networkpolicy -n monitoring -o name
     expect_exact: "networkpolicy.networking.k8s.io/otel-operator-daemon-collector-networkpolicy"
   - id: values-pin
-    why: "this plan's edits were written against this helmvalues revision."
+    why: "the §3.1 edits were re-rendered against this helmvalues revision on 2026-12-22 (94.4.0 and 94.7.1)."
     run: git log -1 --format=%h -- kubernetes/apps/monitoring/kube-prometheus-stack/app/helmvalues.yaml
-    expect_exact: "ee6e1c58c"
+    expect_exact: "ac1df5ab1"
 sops_refs: [docs/sops/monitoring.md, docs/sops/alertmanager-config-routing.md]
 generated: "2026-12-19"
-needs_replan: "premise-fail: values-pin: got 'ac1df5ab1', want exactly 'ee6e1c58c'"
-needs_replan_since: "2026-12-21"
 ---
 
 # Alerting that survives a dead node: Alertmanager HA + an external dead man's switch
 
 ## 1. Summary & why
+
+**Re-plan 2026-12-22 (premise values-pin only; steps unchanged).** ac1df5ab1 changed two fields of the Frigate
+ServiceMonitor in helmvalues.yaml (selector label, metrics path) and registered `frigate-alerts.yaml`. It touches no
+Alertmanager, `defaultRules` or claude-route setting. Re-rendered on 94.4.0 and 94.7.1 from the current values:
+- §3.1 step 1 still changes only the Alertmanager CR's `replicas` and `podAntiAffinity`;
+- option (b) still removes only the stock `AlertmanagerFailedToSendAlerts` (1 rule) and
+  `AlertmanagerClusterFailedToSendAlerts` (2 variants).
+
+The live re-check changed one line: §2.4 used an 85 % limit that nuc14-03 already exceeds, although Longhorn can
+place both volumes. It now tests real headroom. One silence is active today, so §2.7 needs the operator's ack.
 
 On 2026-12-18 nuc14-02 hung with **both** Prometheus-0 and Alertmanager-0 on it. Nothing paged for
 about 12 h. The only signal was the window agent at 03:30.
@@ -151,12 +159,27 @@ W=/private/tmp/claude-501/dm-$(date +%Y%m%d); mkdir -p $W     # fixed path: surv
 ```
 
 1. `.venv/bin/python3 runbooks/plan-premises.py alerting-deadman-and-am-ha --require-premises` prints PASS.
-   Both premises hold before AND after kube-prometheus-stack-94.7.1: it edits only helmrelease.yaml, and the
+   The premises hold before AND after kube-prometheus-stack-94.7.1: it edits only helmrelease.yaml, and the
    §3.1 keys render identically on 94.4.0 and 94.7.1.
 2. The AM pod is 2/2 Ready. `kubectl -n monitoring get ciliumnetworkpolicy -o name` returns only
    `edot-collector-ingress`. `kubectl get ccnp -o name` is empty.
 3. `curl -s localhost:8788/`: note `last_watchdog_age_s`, the 4h-route baseline.
-4. Longhorn: two new 1Gi volumes x 2 replicas. Confirm no node is past 85 % scheduled.
+4. Longhorn: two new 1Gi volumes x 2 replicas. At least 2 nodes must print `OK`; fewer: STOP. The limits are
+   Longhorn's own (over-provisioning 100 %, minimal available 25 %, both measured 2026-12-22).
+   ```bash
+   kubectl get nodes.longhorn.io -n storage -o json | python3 -c '
+   import sys, json
+   G = 2**30; n = 0
+   for i in json.load(sys.stdin)["items"]:
+       ready = i["spec"]["allowScheduling"] and all(c["status"] == "True" for c in i["status"]["conditions"] if c["type"] in ("Ready", "Schedulable"))
+       for k, d in (i["status"].get("diskStatus") or {}).items():
+           s = i["spec"]["disks"][k]; m = d["storageMaximum"]
+           free = (m - s["storageReserved"] - d["storageScheduled"]) / G; avail = 100 * d["storageAvailable"] / m
+           ok = bool(ready and s["allowScheduling"] and free >= 2 and avail > 25); n += ok
+           print(i["metadata"]["name"], "OK" if ok else "NO", f"headroom={free:.0f}Gi avail={avail:.0f}%")
+   sys.exit(0 if n >= 2 else 1)'
+   ```
+   Measured 2026-12-22: all three `OK`, headroom 159 / 692 / 21 Gi (nuc14-01 / -02 / -03).
 5. In the same shell, port-forward and export:
    ```bash
    kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093 >/dev/null 2>&1 &
@@ -384,13 +407,14 @@ git push
 
 ## 6. Interference notes
 
-- **kube-prometheus-stack-94.7.1** (vetted, sat-attended:2026-12-26) is the same HelmRelease and
-  values, with premise `values-unchanged-since-render` = ee6e1c58c. This plan runs AFTER it (`depends_on`).
-  This plan's premises accept 94.4.0 or 94.7.1, and 94.7.1 does not touch helmvalues.yaml, so no re-plan is needed.
-- **longhorn-priority-class-critical** (vetted, sun 12-27, exclusive) pauses and edits the same
-  Alertmanager CR, with its inventory computed at run time. Exclusivity separates them. After this plan
-  it will detach and reattach 3 AM volumes instead of 1.
-- **talos-hardware-watchdog** (draft, exclusive, reboot): complementary.
+- **kube-prometheus-stack-94.7.1** (slotted sat-attended:2026-12-26, exclusive; up for re-plan over
+  the same values commit since 2026-12-21) is the same HelmRelease and values. Its premise `values-unchanged-since-render` pins
+  the helmvalues.yaml commit. This plan runs AFTER it, in a later window (`depends_on`). This plan's premises accept
+  94.4.0 or 94.7.1, and 94.7.1 does not touch helmvalues.yaml, so it causes no re-plan here.
+- **longhorn-priority-class-critical** (vetted, sun-attended:2026-12-27, exclusive) pauses the same Alertmanager CR
+  and un-pauses it, without editing helmvalues.yaml. By the current slots it runs BEFORE this plan. If it slips
+  behind, its run-time inventory will detach and reattach 3 AM volumes instead of 1.
+- **talos-hardware-watchdog** (vetted, no window yet, exclusive, reboot): complementary.
   - With hard anti-affinity, the AM on the hung node stays Pending until the node returns, which is expected.
   - Its forced-hang test is the live proof of this plan: alerts must still come from the other two AMs.
   - Run this plan first.

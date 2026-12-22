@@ -4,20 +4,21 @@ component: edot-collector
 pr: 733                           # Renovate "feat(container): update otel/opentelemetry-collector-contrib
                                   # ( 0.166.0 → 0.167.0 )", branch renovate/otel-opentelemetry-collector-contrib-0.x,
                                   # created 2026-12-11T23:57Z. OPEN, MERGEABLE, mergeState CLEAN, 3 checks SUCCESS incl.
-                                  # Flate Render Gate (measured 2026-12-14). Diff = exactly ONE line in
+                                  # Flate Render Gate (re-measured 2026-12-22). Diff = exactly ONE line in
                                   # kubernetes/apps/monitoring/edot-collector/app/deployment.yaml (the image tag).
-                                  # Unlike 0.165.0, NO config edit is needed: the live config validates on the 0.167.0
+                                  # Unlike 0.165.0, NO config edit is needed: the live config (ca5e51906) validates on the 0.167.0
                                   # binary (section 1.3). Merging the PR as-is is the whole change.
 kind: image
-current: "0.166.0"                # MEASURED 2026-12-14: deployment/edot-collector image
-                                  # otel/opentelemetry-collector-contrib:0.166.0, strategy Recreate, pod
-                                  # edot-collector-6dc54f5c45-kmxgj (start 2026-12-12T12:04Z, 0 restarts), imageID
+current: "0.166.0"                # RE-MEASURED 2026-12-22: deployment/edot-collector image
+                                  # otel/opentelemetry-collector-contrib:0.166.0, strategy Recreate, memory limit 1Gi
+                                  # (512Mi until ca5e51906), pod edot-collector-85df9d576-sw9tr (start
+                                  # 2026-12-20T17:21Z, 0 restarts), imageID
                                   # ...@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
 target: "0.167.0"                 # Docker Hub multi-arch MANIFEST LIST, digest
                                   # sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0, 7 linux
-                                  # platforms incl. amd64, pushed 2026-12-11T03:21Z (measured 2026-12-14). releases-repo
+                                  # platforms incl. amd64, pushed 2026-12-11T03:21Z (digest re-measured 2026-12-22, same). releases-repo
                                   # v0.167.0 2026-12-11 = core v0.167.0 (2026-12-09) + contrib v0.167.0 (2026-12-10).
-                                  # Tags 0.167.1 and 0.168.0 are HTTP 404 today.
+                                  # Tags 0.167.1 and 0.168.0 are HTTP 404 on 2026-12-22.
 update_type: minor                # 0.x line: the MINOR digit is the breaking axis
 risk: medium                      # The release itself is benign for OUR config (validated + started on the real binary,
                                   # section 1.3); the rating is blast radius + failure mode: one replica, the sole OTLP path
@@ -26,14 +27,15 @@ risk: medium                      # The release itself is benign for OUR config 
                                   # real behaviour change lands in ES (sum documents split from gauges, section 1.2 row S).
 est_duration_min: 50              # 10 pre-checks + 3 silence/marker + 3 merge + 8 settle + 2 startup gate + 4 heartbeat
                                   # kick + 15 settle (every [15m] window in section 4 must lie after the roll) + 5 verification.
-                                  # risk: medium is NOT nightly-eligible (the unattended dispatcher applies LOW only;
-                                  # snapshot preapproval: "risk medium (needs low)") -> sat-/sun-attended with operator GO.
+                                  # Execution class (tested 2026-12-22): HUMAN-GATED because touches.shared names
+                                  # `gateway/envoy`; `flux` there also blocks SD-11. Not because of risk: medium.
+                                  # -> sat-/sun-attended with operator GO.
 needs_reboot: false
 touches:
   namespaces: [monitoring]
-  resources:                      # every object below verified to EXIST live 2026-12-14
+  resources:                      # every object below verified to EXIST live 2026-12-14; deploy/ds/pvc again 2026-12-22
     - deployment/edot-collector               # image tag -> one pod roll; strategy Recreate (measured)
-    - configmap/edot-collector-config         # READ-ONLY here (not edited); validated unchanged on 0.167.0
+    - configmap/edot-collector-config         # READ-ONLY here (not edited); ca5e51906 content validated on 0.167.0
     - daemonset/kmsg-heartbeat                # pod-template annotation only (section 3 step 5): restarts the 3 heartbeat pods
     - pvc/edot-collector-queue                # RWO longhorn-static, Bound; bbolt persistent sending queue; detach/attach on roll
     - service/edot-collector                  # ClusterIP 4317/4318/8888/8889 — every OTLP producer's target
@@ -68,11 +70,12 @@ finding_refs: [F-cb9182ca]        # open version finding "edot-collector: image 
                                   # 0.166.0 → 0.167.0 (minor)", status new, first_seen 2026-12-14 (sweep_findings, verified).
                                   # NOT referenced (baselines this plan neither fixes nor may be blamed for): F-405b2e70,
                                   # F-76387378 (section 2.4), F-13186e20 (section 1.2 repo correction).
-review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sun-attended:2027-01-03"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED: touches flux). Run order 01-03: otbr-thread-rcp-recovery FIRST, edot SECOND after otbr's gates are green; 180/220 min, risk 4/10; overlap only monitoring = SERIALIZE note.
+status: draft                     # 2026-12-22 re-planned in place (config moved to ca5e51906): needs a fresh review
+window: null                      # was sun-attended:2027-01-03; a draft holds no slot. SUGGESTED after review: the same
+                                  # sun-attended:2027-01-03, run order otbr-thread-rcp-recovery FIRST, edot SECOND once
+                                  # otbr's gates are green (130 + 50 = 180 min).
 premises:
-  # Re-checked at EXECUTION time. All RUN on 2026-12-14 while writing this plan.
+  # Re-checked at EXECUTION time. All RUN on 2026-12-22 while re-planning.
   - id: image-is-still-0.166.0
     why: >-
       `current:` claims 0.166.0. If PR #733 was merged by anything else the bump already happened: go to section 4 and
@@ -81,26 +84,26 @@ premises:
     expect_exact: "otel/opentelemetry-collector-contrib:0.166.0"
   - id: config-is-the-one-validated-on-0.167.0
     why: >-
-      Section 1.3's validate/startup evidence holds for the config committed in 81df4d2b7 (last commit touching
-      configmap.yaml; live otel.yml sha256 ceb5800e..3944, 27,005 bytes, 2026-12-14). If it moved, re-run section 2.3.
+      Section 1.3's validate/startup evidence holds for the config committed in ca5e51906 (last commit touching
+      configmap.yaml; live otel.yml sha256 37ca381e..e1b8, 27,392 bytes, 2026-12-22). If it moved, re-run section 2.3.
       Prefix match: git may lengthen %h.
     run: git log -1 --format=%h -- kubernetes/apps/monitoring/edot-collector/app/configmap.yaml
-    expect_matches: "^81df4d2b"
+    expect_matches: "^ca5e5190"
   - id: elasticsearch-is-8.19-green
     why: >-
       Section 1.2's verdicts (cumulative histograms still dropped below ES 9.5.0; `temporality` unmapped under
-      dynamic:false; exemplars gated on ES >= 9.6.0) hold only on the 8.19 line. Measured `8.19.20 green` 2026-12-14.
+      dynamic:false; exemplars gated on ES >= 9.6.0) hold only on the 8.19 line. Re-measured by this premise 2026-12-22.
     run: kubectl get elasticsearch elasticsearch -n monitoring -o jsonpath='{.spec.version} {.status.health}'
     expect_matches: '^8\.19\.\d+ green$'
   - id: kmsg-heartbeat-daemonset-ready-on-all-nodes
     why: >-
       Section 4.4's per-node gate needs one heartbeat pod per node. Fewer than 3 would read a missing heartbeat POD as a
-      stalled kmsg SENDER. Measured 3 on 2026-12-14.
+      stalled kmsg SENDER. Measured 3 on 2026-12-22 (after the busybox digest roll 6f043f465).
     run: kubectl get ds kmsg-heartbeat -n monitoring -o jsonpath='{.status.numberReady}'
     expect_exact: "3"
   - id: queue-pvc-bound
     why: >-
-      The persistent sending queue must be Bound before a Recreate roll re-attaches it. Measured `Bound` 2026-12-14.
+      The persistent sending queue must be Bound before a Recreate roll re-attaches it. Measured `Bound` 2026-12-22.
     run: kubectl get pvc edot-collector-queue -n monitoring -o jsonpath='{.status.phase}'
     expect_exact: "Bound"
 sops_refs:
@@ -109,14 +112,17 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/longhorn-rwo-multi-attach.md           # why strategy Recreate is load-bearing
   - docs/troubleshooting/node-reboot-observability.md  # kmsg-sender stall after a collector roll
-generated: "2026-12-14"
-needs_replan: "premise-fail: config-is-the-one-validated-on-0.167.0: got 'ca5e51906', want match /^81df4d2b/"
-needs_replan_since: "2026-12-21"
+generated: "2026-12-14"           # re-planned in place 2026-12-22
 ---
 
 # edot-collector: image 0.166.0 → 0.167.0 (0.x release-line move) — config-compatible, one ES document-shape change
 
 ## 1) Summary & why held
+
+**Re-plan 2026-12-22.** Commit ca5e51906 (2026-12-20) added `cleanup_on_start: true` to the `file_storage/queue` compaction
+block and raised the collector memory limit from 512Mi to 1Gi (F-910546c1, F-42f6a590). The new config was re-validated and
+re-rehearsed on both real binaries (section 1.3); the verdict is unchanged: PR #733 merges as-is, no config edit. New in this
+version: the queue hand-over is now tested in both directions, and steps 2.2, 2.4 and 3.4 gained or changed a gate.
 
 ### 1.1 Why it was held
 
@@ -126,7 +132,7 @@ Two independent holds (snapshot 2026-12-14 09:03):
    `match: "otel/opentelemetry-collector-contrib"` in `runbooks/auto-update-policy.yaml` (written 2026-11-09 after
    PR #500 / 0.165.0 crash-looped on the exporter `mapping:` blocks). The rule's own text says *"REMOVE THIS RULE once that
    plan has executed and the config no longer carries `mapping:`"*; `grep -cE '^[[:space:]]*mapping:'
-   kubernetes/apps/monitoring/edot-collector/app/configmap.yaml` = **0** on 2026-12-14, so the rule is **stale** (repo
+   kubernetes/apps/monitoring/edot-collector/app/configmap.yaml` = **0** on 2026-12-14 (live config 2026-12-22: also 0), so the rule is **stale** (repo
    correction for the operator, section 6; this plan does not edit the policy file).
 2. **`runbooks/coverage.py`** routes every 0.x minor move to the PLAN lane (*"0.x release-line move (0.166 -> 0.167) — at
    major 0 the minor IS the breaking axis"*).
@@ -153,9 +159,10 @@ connector `count/hwerrors`; extensions `health_check`, `file_storage/queue`; Pro
 | 0.167.0 entry | reaches us? | assessment |
 |---|---|---|
 | contrib BREAKING `processor/filter`: remove legacy `include`/`exclude` (`spans`, `metrics.include/exclude/regexp`, `logs.include/exclude`) (#47233) | **checked: no** | All three filters use OTTL condition keys only. Proven on the binary: live config validates exit 0; the same config with a legacy `metrics.include` injected into `filter/drop-envoy-cluster-metrics` fails on 0.167.0 with `'metrics' has invalid keys: include` (section 1.3). `cumulative_to_delta`'s own `include: match_type: regexp` is a different component and is unaffected (validate passes, startup passes). |
-| core BREAKING `pkg/exporterhelper`: remove migration of the legacy persistent-queue metadata format (`ri`/`wi`/`di`) (#15640) | **checked: no** | Consolidated format is written since v0.130.0; our queues were created 2026-08-16 (collector ~0.157) and the syslog queue 2026-11-25. Live 0.166.0 startup log (2026-12-12) shows only `elasticsearch/traces` taking the "legacy format not found -> initializing new -> migrated to consolidated" path, i.e. an EMPTY queue; the three data-bearing queues logged nothing, i.e. already consolidated. Worst case per upstream note is "start empty", never a crash. |
+| core BREAKING `pkg/exporterhelper`: remove migration of the legacy persistent-queue metadata format (`ri`/`wi`/`di`) (#15640) | **checked: no** | Consolidated format is written since v0.130.0. The live pod's start on 2026-12-20T17:22Z logged `Initializing new persistent queue` + `Successfully migrated to consolidated metadata format` for ALL FOUR exporters, so every current queue was initialised by 0.166.0 in the consolidated format (this replaces the 2026-12-14 reading, when only `elasticsearch/traces` logged it). Proven on the binaries: 0.167.0 opened a queue written by 0.166.0 and delivered all 50 undelivered records (section 1.3). |
+| **`file_storage` compaction incl. `cleanup_on_start`** (our setting since ca5e51906; no 0.167.0 changelog entry) | **checked: unchanged** | `extension/storage/filestorage/{config,extension,client,factory}.go` are byte-identical between v0.166.0 and v0.167.0. At start, before the exporters open their queues, it deletes only files matching `tempdb*` in the compaction directory; the queue files are named `exporter_elasticsearch_*` and are not matched. Proven on the binary with a control (section 1.3). |
 | core BREAKING `pkg/configtls`: reject server TLS with `ca_file` but no `client_ca_file` (#16445) | no | no server TLS anywhere in our config. |
-| core DEPRECATION `processor/batch` (#12022) | **yes (log only)** | Pipelines keep working; the binary logs `The batch processor is deprecated. Use exporter-level batching or the queue_batch processor.` once per pipeline instance — measured 7 lines on the real binary, plus the 7 pre-existing `Pipeline has both a batch processor and an exporter with batching enabled` warns. EXPECTED, not a failure. Migrating off `batch` is a separate change (follow-up, not this window). |
+| core DEPRECATION `processor/batch` (#12022) | **yes (log only)** | Pipelines keep working; the binary logs `The batch processor is deprecated. Use exporter-level batching or the queue_batch processor.` once per pipeline instance — measured 8 lines on the real binary, plus the 7 pre-existing `Pipeline has both a batch processor and an exporter with batching enabled` warns. EXPECTED, not a failure. Migrating off `batch` is a separate change (follow-up, not this window). |
 | releases-repo BREAKING: attributes/resource/span processors, Jaeger/Zipkin removed from the **core** distribution (#1784, #1683) | no | we run `opentelemetry-collector-contrib`, which keeps them (our `resource/*` processors validate and start). |
 | **S — contrib `exporter/elasticsearch`: "Add temporality support to sums in OTel mapping mode" (#52674 / commit 9270a55d05)** | **yes** | `datapoints/number.go`: `Temporality()` now returns `cumulative`/`delta` for Sum points (was `""`). Two effects: **(1)** `otelserializer/metrics.go` line 33 writes `"temporality":"cumulative"` into sum documents. ES side measured 2026-12-14: backing index `.ds-metrics-generic.otel-default-2026.12.13-000417` (index_mode `time_series`, template `metrics-otel@template`) has `dynamic: false` and NO `temporality` mapping, so the field stays in `_source` only — not indexed, not a TSDB dimension, no rejection. **(2)** `metricgroup/hasher.go` lines 122-124 add temporality to the document-grouping hash, so a cumulative sum and a gauge with the same timestamp/attributes/unit, previously packed into ONE document, now land in TWO. They cannot collide in TSDB: `_metric_names_hash` is a `time_series_dimension` (measured) and differs between the two. Net effect: **more metric documents per hour** (magnitude not knowable without running it; Prometheus-scraped exporters mix counters and gauges on identical label sets). Baseline: 3.23M docs/h now, 3.31M a day earlier; ~2.0–2.1 GB/day; ES disk 61 % of 83.1 GB. Section 4.5 measures the change and has an explicit capacity threshold. |
 | contrib `exporter/elasticsearch`: drop valueless number points, new `otelcol.elasticsearch.datapoints.dropped` metric (#53722); drop histograms with non-monotonic bounds (#53584) | yes (benign) | we already drop `FLAG_NO_RECORDED_VALUE` in `filter/drop-es-invalid-metrics`; the remainder used to become empty documents, now dropped and counted. Possibly a small DROP in F-405b2e70/F-76387378 counts — a credit this plan does not claim. |
@@ -173,38 +180,57 @@ returns". That holds at least not for a connection-level failure. This is alread
 **F-13186e20** (status new, first_seen 2026-12-14); it is identical on both versions, so it neither blocks nor is fixed by
 this plan.
 
-### 1.3 Evidence on the real 0.167.0 binary (2026-12-14, macOS darwin_arm64 release tarballs from releases-repo)
+### 1.3 Evidence on the real 0.167.0 binary (re-run 2026-12-22 on the ca5e51906 config)
 
-Live `otel.yml` pulled from `configmap/edot-collector-config` (sha256 `ceb5800e…3944`, 27,005 B):
+macOS darwin_arm64 release tarballs from releases-repo, SHA-256 equal to the GitHub release asset digests (0.166.0
+`b7d9e47c…adad`, 0.167.0 `0b4da1f3…b798`). No container runtime is needed. Live `otel.yml` from
+`configmap/edot-collector-config`: sha256 `37ca381e…e1b8`, 27,392 B. For the start runs only the ES endpoint (a local fake ES
+answering as 8.19.20), the listen addresses (loopback) and the queue directory (scratch) were substituted.
 
 | run | 0.166.0 | 0.167.0 |
 |---|---|---|
 | `otelcol-contrib validate` on the live config (`ES_PASSWORD=dummy`) | exit 0 | **exit 0** |
-| NEGATIVE control: live config + legacy `metrics.include` in one filter | exit 1 (`cannot use ... at the same time`) | **exit 1** (`'metrics' has invalid keys: include`) |
-| START for 75 s (ES endpoint → closed local port, queue dir → scratch), POST 1 OTLP log + 2 metrics | `Everything is ready`, HTTP 200/200, health 200 | **`Everything is ready`, HTTP 200/200, health 200** |
-| self-telemetry metric NAME set from :8888 | 40 names | **40 names, `diff` exit 0** |
-| filter positive control: POSTed `envoy_cluster_x` filtered | `otelcol_processor_filter_datapoints_filtered_total` present | present |
+| NEGATIVE control: legacy `metrics.include` added to one filter | exit 1 (`cannot use ... at the same time`) | **exit 1** (`'metrics' has invalid keys: include`) |
+| NEGATIVE control: `cleanup_on_start` misspelled | exit 1 (`'compaction' has invalid keys`) | **exit 1** (same) |
+| START, POST 50 OTLP logs + sum + gauge | ready 1, es_connected 4, 50/50 logs delivered | **ready 1, es_connected 4, 50/50 logs delivered**, 0 error lines |
+| `finished compaction` at start / `cleanup errors` | 4 / 0 | **4 / 0** |
+| 2 planted `tempdb*` files + 1 unrelated file in the queue dir | both removed, unrelated file kept | **both removed, unrelated file kept** |
+| CONTROL: same with `cleanup_on_start: false` | not run | both `tempdb*` files still there (so the setting does the work) |
+| sum document `temporality` | absent | **`cumulative`** (gauge: absent) |
+| self-telemetry metric NAME set from :8888, identical input | 35 names | **35 names, no difference** |
+| POSTed `envoy_cluster_x` filtered; health `/` | counted 1; 200 | **counted 1; 200** |
 | warn lines | 7× double-batching | 7× double-batching + **8× `batch processor is deprecated`** |
 
-The startup rehearsal could not exercise a live ES (version probe → `failed to fetch Elasticsearch info`, expected with a
-closed port); section 3 step 4 gates on the live `Connected to Elasticsearch` count instead.
+Queue hand-over, one queue directory, collector killed with SIGKILL each time while ES was not answering:
 
-### 1.4 Baselines (2026-12-14; window agent re-measures in section 2.4)
+| step | result |
+|---|---|
+| 0.166.0 holds 50 undelivered logs -> killed -> **0.167.0 starts on that queue (the upgrade)** | 50/50 delivered |
+| 0.167.0 holds 50 undelivered logs -> killed -> **0.166.0 starts on that queue (the rollback)** | 50/50 delivered |
 
-- `sum(increase(otelcol_exporter_sent_log_records_total[15m]))` = 31,813.
-- `otelcol.elasticsearch.docs.processed_total` rate 1h: success 937/s, failure_store 0.006/s, failed_client 0.
-- ES `metrics-generic.otel-default` `_count` over the last hour: 3,225,537 (same hour a day earlier: 3,306,135).
-- `temporality` in `_source` on 0.166.0 is NOT absent everywhere: delta histograms (the `cumulative_to_delta` output)
-  already carry `temporality: delta`. Measured 2026-12-14: newest 10,000 docs (last 10 min) = 9,969 `<none>` + 31 `delta`
-  (scope `prometheusreceiver`, service.name `envoy` 20 / `flux-operator` 11), **0 `cumulative`**; the reviewer's sample of the
-  newest 1,000 found 20 `delta`, a later 1,000-doc sample found 0. Section 4.3 therefore deliberately counts
-  `cumulative` ONLY: 0.166.0 never writes it (sums had no temporality), 0.167.0 does — the gate stays valid as written.
-- kmsg per-node arrival (section 2.4 / 4.4 queries), measured 2026-12-14: reviewer 09:10 CET `count_over_time[15m]` kmsg
-  30/1/3, service 54/1/8 for .11/.12/.13; re-measured 09:18 CET kmsg 30/2/**absent**, service 52/5/**absent** — .13 was
-  merely quiet ([30m]: kmsg 4, service 13; [70m]: kmsg 16, service 46). A 15-min window can be empty on a HEALTHY quiet
-  node (also 2026-12-12 13:30Z .13 and 17:00Z .12); only a window holding an hourly heartbeat ([70m]) is guaranteed
-  non-empty for a live sender.
-- ES disk 61 % (51.1 / 83.1 GB). Live 0.166.0 pod log: 4× `Connected to Elasticsearch`, 1× `Everything is ready`.
+**Not proven by this rehearsal:** the linux/amd64 image itself; TLS and login against the real ES; compaction of a large
+(GB-size) queue and its memory peak on 0.167.0; UDP input on the four `udp_log` receivers (they bound, nothing was sent). The
+size of the extra document split is also not shown: in this input the sum and the gauge were already separate documents on
+0.166.0. Section 3 step 4 and section 4 gate on the live values.
+
+### 1.4 Baselines (2026-12-22 about 03:50 CET; window agent re-measures in section 2.4)
+
+- `sum(increase(otelcol_exporter_sent_log_records_total[15m]))` = 56,437 (31,813 on 2026-12-14; it varies about 2x).
+- `sum(increase(otelcol_exporter_sent_metric_points_total[15m]))` = 2,064,201.
+- `otelcol.elasticsearch.docs.processed_total` rate 1h: success 1,006/s, failure_store 0.013/s, failed_client 0. Over 6h:
+  failure_store 147, failed_client 2,156. The failed_client docs are ONE burst in the 15 min before 2026-12-21 23:12Z
+  (2,227; no other in 24h), cause not investigated. A burst inside the 6h base loosens gate 4.2, see section 2.4.
+- ES `metrics-generic.otel-default` `_count` over the last hour: 3,425,106 (3,225,537 on 2026-12-14).
+- `temporality` in `_source` on 0.166.0: newest 1,000 docs = 983 `<none>` + 17 `delta`, **0 `cumulative`** (2026-12-14:
+  10,000 docs = 9,969 + 31 `delta`, 0 `cumulative`). The `delta` ones are the `cumulative_to_delta` histograms. Section 4.3
+  therefore counts `cumulative` ONLY: 0.166.0 never writes it, 0.167.0 does.
+- kmsg per-node arrival (.11/.12/.13): `[15m]` kmsg 30/5/30, service 45/12/54; `[70m]` kmsg 140/29/140. On 2026-12-14 .13 was
+  absent from a 15-min window while healthy, so only a window holding an hourly heartbeat ([70m]) is guaranteed non-empty for
+  a live sender.
+- ES disk 59 % (49 / 83.1 GB).
+- Queue PVC: 69 MB used of 10Gi (it was 100 % full before 2026-12-20, F-910546c1).
+- Collector memory: 118 MiB now, peak 462 MiB since the 2026-12-20 start, limit 1Gi. That peak is close to the old 512Mi limit.
+- Live 0.166.0 pod log: 4× `Connected to Elasticsearch`, 1× `Everything is ready`, 4× `finished compaction` at start.
 
 ### 1.5 Why `risk: medium`
 
@@ -235,18 +261,22 @@ head -1 $W/target-digest.txt > $W/target-digest
 ```
 
 **2.2 No conflicting work in flight.** No other plan in `conflicts_with` runs this window
-(`.venv/bin/python3 runbooks/maintenance-plan.py --open`), and no open PR touches `kubernetes/apps/monitoring/`
-besides #733:
+(`.venv/bin/python3 runbooks/maintenance-plan.py --open`), and no other
+monitoring change landed in the last 12 hours:
 
 ```bash
-gh pr list --state open --json number,files --jq '.[]|select([.files[].path]|any(startswith("kubernetes/apps/monitoring/")))|.number'
-# PASS: only 733 (a kube-prometheus-stack/otel-operator PR landing in Step 0 the same night = postpone this plan)
+git fetch origin main
+git log origin/main --since='12 hours ago' --format='%h %s' -- kubernetes/apps/monitoring/
+# PASS: empty. Any line = a monitoring change landed tonight (Step 0 or another plan): postpone this plan, or wait until that
+# change is verified and re-take the 2.4 baselines. Open PRs alone do not block: on 2026-12-22 #725 (grafana), #735
+# (kube-prometheus-stack) and #778 (headlamp) also touch this path and are merely open.
+# Known-bad, measured 2026-12-22 04:00 CET: prints 6f043f465 (busybox digest in kmsg-heartbeat-daemonset.yaml).
 ```
 
 **2.3 Re-validate if the config or tag moved** (premise `config-is-the-one-validated-on-0.167.0` failed, or 2.1 digest
 differs). Re-run the section 1.3 rehearsal on the binary from
 `https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol-contrib_0.167.0_darwin_arm64.tar.gz`
-(extract into its own empty dir under `$W/bin`):
+(extract into its own empty dir under `$W/bin`). Last done 2026-12-22 for ca5e51906:
 
 ```bash
 kubectl get cm -n monitoring edot-collector-config -o jsonpath='{.data.otel\.yml}' > $W/live-otel.yml
@@ -259,6 +289,7 @@ s=open('$W/live-otel.yml').read(); a='''  filter/drop-envoy-cluster-metrics:
 assert s.count(a)==1; open('$W/neg1.yml','w').write(s.replace(a,a+'      include:\n        match_type: strict\n        metric_names: [x]\n'))"
 ES_PASSWORD=dummy $W/bin/otelcol-contrib validate --config=$W/neg1.yml 2>&1 | grep -ci "invalid keys: include"
 # PASS: 1 (proves validate CAN fail on this binary). 0 = the negative control is broken; do not trust the positive.
+# A config change that touches the queue, compaction or an exporter also needs the start + queue hand-over runs of section 1.3.
 ```
 
 **2.4 Baselines (record, gate on them in section 4).**
@@ -267,12 +298,16 @@ ES_PASSWORD=dummy $W/bin/otelcol-contrib validate --config=$W/neg1.yml 2>&1 | gr
 P=/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query
 q(){ kubectl get --raw "$P?query=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$1")" \
      | python3 -c "import sys,json;[print(r['metric'],r['value'][1]) for r in json.load(sys.stdin)['data']['result']]"; }
-q 'sum(increase(otelcol_exporter_sent_log_records_total[15m]))'                    | tee $W/base-logs.txt   # ~30k; < 1000 = already degraded: STOP
+q 'sum(increase(otelcol_exporter_sent_log_records_total[15m]))'                    | tee $W/base-logs.txt   # 30k-56k; < 1000 = already degraded: STOP
 q 'sum by (outcome) (increase({__name__="otelcol.elasticsearch.docs.processed_total",outcome!~"success|retried"}[6h]))' | tee $W/base-rejects.txt
+# 2026-12-22: failed_client 2156 (one burst), failure_store 147. If failed_client > 0 here, gate 4.2 against a 1h base instead.
+q 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="edot-collector-queue"}'  | tee $W/base-queue.txt
+# PASS: < 5000000000 (69300224 on 2026-12-22). At or above = backlog or orphaned temp files again: STOP. on_start compaction
+# needs free space for a second copy, and a full PVC is exactly the F-910546c1 failure. Empty output = not measured = STOP.
 PW=$(kubectl get secret -n monitoring elasticsearch-es-elastic-user -o jsonpath='{.data.elastic}' | base64 -d)
 es(){ kubectl exec -n monitoring elasticsearch-es-default-0 -c elasticsearch -- curl -sk -u "elastic:$PW" -H 'Content-Type: application/json' "https://localhost:9200$1" ${2:+-d "$2"}; }
-es '/metrics-generic.otel-default/_count' '{"query":{"range":{"@timestamp":{"gte":"now-1h"}}}}' | tee $W/base-docs-1h.json   # ~3.2M
-es '/_cat/allocation?h=disk.percent'                                                       | tee $W/base-disk.txt       # 61 on 2026-12-14; >= 75 = postpone (section 4.5 headroom)
+es '/metrics-generic.otel-default/_count' '{"query":{"range":{"@timestamp":{"gte":"now-1h"}}}}' | tee $W/base-docs-1h.json   # ~3.4M
+es '/_cat/allocation?h=disk.percent'                                                       | tee $W/base-disk.txt       # 59 on 2026-12-22; >= 75 = postpone (section 4.5 headroom)
 # kmsg per-node baseline (the same queries section 4.4 gates on), recorded for attribution:
 q 'sum by (net_peer_ip) (count_over_time(talos_kernel_kmsg_lines_total[15m]))'   | tee $W/base-kmsg-15m.txt
 q 'sum by (net_peer_ip) (count_over_time(talos_service_kernel_lines_total[15m]))' | tee $W/base-svc-15m.txt
@@ -289,7 +324,7 @@ q 'sum by (net_peer_ip) (count_over_time(talos_kernel_kmsg_lines_total[70m]))'  
 ## 3) Steps (GitOps)
 
 **1. Silence expected rollout noise + update marker.** All eight alertnames measured present once in
-`kubernetes/apps/monitoring/kube-prometheus-stack/app/otel-collector-alerts.yaml` on 2026-12-14. Deliberately NOT
+`kubernetes/apps/monitoring/kube-prometheus-stack/app/otel-collector-alerts.yaml` on 2026-12-14 and again 2026-12-22. Deliberately NOT
 silenced: `Es*ExporterSeriesMissing`, `TalosKmsgSenderStalled` (`node-hardware-alerts.yaml`),
 `TalosKernelLogsMissingFromNode` (`platform-alerts.yaml`) — a real disappearance or stalled sender must still page.
 
@@ -353,15 +388,20 @@ event → read `kubectl logs --previous` + `kubectl get events -n monitoring --s
 ```bash
 kubectl logs -n monitoring deploy/edot-collector > $W/startup.log
 echo "ready=$(grep -c 'Everything is ready' $W/startup.log) es_connected=$(grep -c 'Connected to Elasticsearch' $W/startup.log) fatal=$(grep -ciE 'failed to get config|invalid keys|panic|invalid configuration|exec format' $W/startup.log) es401=$(grep -cE 'status 40[13]' $W/startup.log) version=$(grep -c 'service.version\": \"0.167.0' $W/startup.log)"
+echo "compacted=$(grep -c 'finished compaction' $W/startup.log) compact_failed=$(grep -c 'compaction on start failed' $W/startup.log) cleanup_errors=$(grep -c 'cleanup error' $W/startup.log)"
 kubectl get pods -n monitoring -l app=edot-collector -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}'; echo
 ```
 
-**HARD GATE:** `ready=1 es_connected=4 fatal=0 es401=0 version>0` and restartCount `0`. (Live 0.166.0 log 2026-12-14:
+**HARD GATE:** `ready=1 es_connected=4 fatal=0 es401=0 version>0`, `compacted>=4 compact_failed=0 cleanup_errors=0`, and
+restartCount `0`. A failed on_start compaction is logged at error level and the collector may still start, so `ready=1` alone
+does not cover it (`filestorage/extension.go`). `compact_failed>0` or `cleanup_errors>0` → read the lines, check
+`base-queue.txt`, then section 5.1. (Live 0.166.0 log 2026-12-14 and 2026-12-22:
 ready=1, es_connected=4 — one per ES exporter; on the rehearsal binary with ES unreachable es_connected was 0, so the count
-can fail.) EXPECTED, not failures: ~7 `batch processor is deprecated` warns and 7 `double batching` warns.
+can fail.) EXPECTED, not failures: 8 `batch processor is deprecated` warns and 7 `double batching` warns.
 
 **5. Kick the kmsg heartbeat (second commit, only after gates 3+4).** The kmsg sender pins its UDP socket to the old pod
-and often does not re-dial after a Recreate roll (2026-12-12: nuc14-01 dark ~4 h). Current anchor measured 2026-12-14:
+and often does not re-dial after a Recreate roll (2026-12-12: nuc14-01 dark ~4 h). Current anchor re-measured 2026-12-22
+(unchanged by the busybox digest bump 6f043f465):
 `        cberg.dev/kmsg-heartbeat-kick: "2026-11-09T2257"` (line 53).
 
 ```bash
@@ -404,14 +444,15 @@ q 'count(target_info{job="edot-collector","service.version"="0.167.0"})'
 PASS: `DIGEST_OK` (fails with the 0.166.0 digest `3e18fe04…` if the old pod is still serving) and `1`.
 
 **4.1 Telemetry FLOWS.** `q 'sum(increase(otelcol_exporter_sent_log_records_total[15m]))'` and
-`q 'sum(increase(otelcol_exporter_sent_metric_points_total[15m]))'`. PASS: logs ≥ 50 % of `base-logs.txt` (~30k) and metrics
-> 0. A stalled exporter reads 0/empty → FAIL (empty result counts as FAIL).
+`q 'sum(increase(otelcol_exporter_sent_metric_points_total[15m]))'`. PASS: logs ≥ 50 % of `base-logs.txt` and metrics
+> 0. Log volume varies about 2x by itself (section 1.4): between 25 % and 50 %, run the same query with `offset 1d` and pass if
+logs are ≥ 50 % of that value. A stalled exporter reads 0/empty → FAIL (empty result counts as FAIL).
 
 **4.2 ES is not silently REJECTING.**
 `q 'sum by (outcome) (increase({__name__="otelcol.elasticsearch.docs.processed_total"}[15m]))'`
 PASS: `outcome="success"` present and non-zero (the series MUST exist — empty means the self-telemetry name changed despite
 section 1.3, which is itself a FAIL because `health-check.sh` reads it), and `failed_client`/`failed_server` + `failure_store`
-not above 3× the per-15m share of `base-rejects.txt`. A new rejection class from the sum-temporality change would show here as
+not above 3× the per-15m share of `base-rejects.txt` (6h base ÷ 24; 1h base ÷ 4 if section 2.4 told you to use one). A new rejection class from the sum-temporality change would show here as
 `failed_client`.
 
 **4.3 Positive proof of the new code path (sum temporality).**
@@ -453,7 +494,7 @@ fails on exactly the failure it guards against.
 es '/metrics-generic.otel-default/_count' '{"query":{"range":{"@timestamp":{"gte":"now-1h"}}}}'
 es '/_cat/allocation?h=disk.percent'
 ```
-PASS: docs/h ≤ 2.0× `base-docs-1h.json` (~3.2M → ≤ 6.5M) and disk.percent ≤ base + 5. Between 1.5× and 2.0×: PASS but
+PASS: docs/h ≤ 2.0× `base-docs-1h.json` (~3.4M → ≤ 6.8M) and disk.percent ≤ base + 5. Between 1.5× and 2.0×: PASS but
 record it in the execution record and open a finding (ILM/retention review). > 2.0× or disk +5 pt within the hour: section 5.1.
 
 **4.6 The un-silenced guard rules are loaded and evaluating (gate) + their state (informational).** These four were
@@ -497,9 +538,10 @@ no `cumulative` (documents written by 0.167.0 in the meantime keep their unindex
 re-run step 5's heartbeat kick and 4.4 (the revert is another Recreate roll). Leave a comment on PR #733's merge noting the revert.
 
 **5.2 Queue compatibility (the forward-only check).** 0.167.0 only removed the READ path for the legacy format; it writes the
-consolidated format, which 0.166.0 itself writes and reads (live 0.166.0 log 2026-12-12: "Successfully migrated to consolidated
-metadata format"). A revert therefore reopens the queue without loss. If the reverted pod logs `persistent_queue` errors or
-`Initializing new persistent queue` for logs/metrics/syslog, the buffered backlog is lost (at most minutes of data at the time
+consolidated format, which 0.166.0 itself writes and reads. Rehearsed 2026-12-22: 0.166.0 opened a queue left by a killed
+0.167.0 and delivered 50 of 50 undelivered records (section 1.3). `cleanup_on_start` is valid on 0.166.0 too, so the config stays
+as it is in a revert. If the reverted pod logs `persistent_queue` errors or
+`Initializing new persistent queue` for logs/metrics/syslog (normal only for a queue that never held an item, e.g. traces), the buffered backlog is lost (at most minutes of data at the time
 of the roll, since the queue is normally ~empty); do not delete the PVC — record it and continue.
 
 **5.3 kmsg sender stalled on a node (from 4.4)** — recovery, not rollback: re-run the step 5 heartbeat kick once; if the node
@@ -526,6 +568,7 @@ edot-collector`).
   correction); the stale `otel/opentelemetry-collector-contrib` deny rule in `runbooks/auto-update-policy.yaml` (its own
   removal condition is met, section 1.1) is an operator repo correction — until it is removed every future collector bump
   is policy-held.
-- **Cilium / CoreDNS / Flux:** `cilium-1.20.5` (CNP `monitoring/edot-collector-ingress` + socket-LB roll on every node),
-  `coredns-1.50.5` and `flux-fleet-0.65.0` are in `conflicts_with`; never the same window.
+- **Cilium / CoreDNS / Flux:** never in the same window as `cilium-1.20.6` (it declares `exclusive: true`, so no entry here is
+  needed). `coredns-1.50.10` and `flux-fleet-0.65.0` are not declared conflicts: run them only after this plan is verified, or
+  finish and verify them first.
 - No HA restart, no reboot, no CIFS/PVC deletion, no Authentik/gateway change.
