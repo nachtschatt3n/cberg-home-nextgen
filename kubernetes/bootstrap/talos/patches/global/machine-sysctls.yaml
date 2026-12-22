@@ -21,7 +21,9 @@ machine:
     net.ipv4.tcp_wmem: "4096 65536 16777216"
     net.ipv4.tcp_congestion_control: "bbr"    # Google BBR
     net.ipv4.tcp_fastopen: "3"                # client + server TFO
-    net.ipv4.ip_local_port_range: "1024 65535"
+    # Do NOT set ip_local_port_range here: a range that covers the NodePorts
+    # (30000-32767) makes local connections, e.g. kubelet probes, fail at random.
+    # The kernel default 32768-60999 does not overlap (F-26f83d0d, 2026-12-22).
     net.ipv4.tcp_max_syn_backlog: "8192"
     net.ipv4.tcp_fin_timeout: "30"
     net.ipv4.tcp_keepalive_time: "600"

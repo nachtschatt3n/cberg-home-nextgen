@@ -6,8 +6,6 @@
 # listed so Talos records each DEFAULT and a hot rollback restores all of them.
 # l1_2_aspm is driver-owned and left alone. SLASH-separated keys on purpose
 # (see machine-sysfs-power.yaml); PCI 0000:56:00.0 = I226-V on all 3 nodes.
-# Since 2026-12-22 listed per node in talconfig.yaml (nuc14-01 + 02 only): off on
-# nuc14-03 as an A/B test for local connection loss (F-26f83d0d).
 apiVersion: v1alpha1
 kind: SysfsConfig
 params:

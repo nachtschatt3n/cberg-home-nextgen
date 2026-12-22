@@ -1,8 +1,8 @@
 # SOP: Talos Linux Upgrade with Performance Tuning
 
 > Description: Rolling Talos Linux upgrade procedure for this homelab cluster (3-node hyper-converged). Sections 1–12 are the reusable single-minor-version reference. Section 13 documents the completed two-stage `v1.11.0 → v1.13.0` upgrade (executed 2026-04-30) with 13 lessons learned. Section 14 records the `v1.13.10 → v1.14.1` roll (2026-09-27) and its lessons; section 15 is the post-roll verification and expected-transient list. **Current cluster state: Talos v1.14.1 + Kubernetes v1.36.0 (kernel 6.18.51-talos, Clang/ThinLTO; containerd 2.3.5; etcd 3.7.1) — rolled 2026-09-27.**
-> Version: `2026.11.02`
-> Last Updated: `2026-11-02`
+> Version: `2026.12.22`
+> Last Updated: `2026-12-22`
 > Owner: `homelab-ops`
 
 > **Cluster state (2026-09-27):** All three nodes (`k8s-nuc14-01/02/03`) are running Talos `v1.14.1` + Kubernetes `v1.36.0` (kernel `6.18.51-talos`, containerd `2.3.5`, etcd `3.7.1` / storage `3.7.0`). **History: `talhelper genconfig` could not render v1.14 configs for this cluster from 2026-09-27 until the multi-document config migration landed 2026-10-04 (plan `talconfig-multidoc-migration`, talhelper 3.1.17, §14.2).** Performance sweep (BBR, conntrack, kubelet reservations, RPS mask, hugepages), intelgpu/udev patches, and Longhorn v2 OS prerequisites are all wired in. See §13 for the full two-stage traversal record and lessons learned.
@@ -208,7 +208,7 @@ machine:
     net.ipv4.tcp_wmem: "4096 65536 16777216"
     net.ipv4.tcp_congestion_control: "bbr"    # NEW — Google BBR (oneuptime, marcolongol)
     net.ipv4.tcp_fastopen: "3"                # NEW — client + server TFO (tyriis)
-    net.ipv4.ip_local_port_range: "1024 65535" # NEW (marcolongol)
+    # ip_local_port_range "1024 65535" REMOVED 2026-12-22: overlapped the NodePort range (F-26f83d0d); keep the kernel default
     net.ipv4.tcp_max_syn_backlog: "8192"       # NEW (marcolongol)
     net.ipv4.tcp_fin_timeout: "30"             # NEW (marcolongol)
     net.ipv4.tcp_keepalive_time: "600"         # NEW (marcolongol)
@@ -1072,7 +1072,7 @@ git push
 
 ### Community Talos homelab repos (pattern sources)
 - [tyriis/home-ops](https://github.com/tyriis/home-ops/blob/main/talos/utility/talconfig.yaml) — Source for most kernel args (`mitigations=off`, `init_on_alloc=0`, `intel_iommu=on`, `iommu=pt`, `apparmor=0`, `security=none`, `talos.auditd.disabled=1`), `tcp_fastopen`, `serializeImagePulls: false`
-- [marcolongol/homelab-cluster](https://github.com/marcolongol/homelab-cluster/blob/main/talos/patches/global/machine-sysctls.yaml) — Source for BBR, conntrack sizing, TCP keepalives, file descriptors, pid_max, `ip_local_port_range`, vm/swappiness/vfs_cache_pressure
+- [marcolongol/homelab-cluster](https://github.com/marcolongol/homelab-cluster/blob/main/talos/patches/global/machine-sysctls.yaml) — Source for BBR, conntrack sizing, TCP keepalives, file descriptors, pid_max, vm/swappiness/vfs_cache_pressure
 - [onedr0p/cluster-template](https://github.com/onedr0p/cluster-template) — General structure and `cluster.sample.yaml` patterns
 
 ### Tuning guides (external)
