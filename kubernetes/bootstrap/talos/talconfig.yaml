@@ -32,6 +32,8 @@ nodes:
       secureboot: false
     talosImageURL: factory.talos.dev/installer/43b3cbfc2957259b4588d362709d47387607901d4d3506c1ea46d7ea74cb99a3
     controlPlane: true
+    patches:
+      - "@./patches/global/machine-sysfs-nic-aspm.yaml"
     networkInterfaces:
       - deviceSelector:
           hardwareAddr: "88:ae:dd:66:5f:7c"
@@ -52,6 +54,8 @@ nodes:
       secureboot: false
     talosImageURL: factory.talos.dev/installer/43b3cbfc2957259b4588d362709d47387607901d4d3506c1ea46d7ea74cb99a3
     controlPlane: true
+    patches:
+      - "@./patches/global/machine-sysfs-nic-aspm.yaml"
     networkInterfaces:
       - deviceSelector:
           hardwareAddr: "88:ae:dd:66:61:78"
@@ -72,6 +76,8 @@ nodes:
       secureboot: false
     talosImageURL: factory.talos.dev/installer/43b3cbfc2957259b4588d362709d47387607901d4d3506c1ea46d7ea74cb99a3
     controlPlane: true
+    # No machine-sysfs-nic-aspm.yaml here: reverted 2026-12-22 as an A/B test for
+    # the local connection loss that began with it (F-26f83d0d). 01 + 02 keep it.
     networkInterfaces:
       - deviceSelector:
           hardwareAddr: "88:ae:dd:65:a0:38"
@@ -97,7 +103,7 @@ patches:
   - "@./patches/global/no-filesystem-trim.yaml"
   - "@./patches/global/machine-sysctls.yaml"
   - "@./patches/global/machine-sysfs-power.yaml"
-  - "@./patches/global/machine-sysfs-nic-aspm.yaml"
+  # machine-sysfs-nic-aspm.yaml is applied per node (01, 02), see nodes: above.
   - "@./patches/global/machine-time.yaml"
   - "@./patches/global/machine-udev.yaml"
   - "@./patches/global/machine-udev-igpu-cap.yaml"
