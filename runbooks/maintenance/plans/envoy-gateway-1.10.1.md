@@ -57,11 +57,10 @@ conflicts_with:
   - etcd-timeouts-5000-500            # (b) restarts etcd on all 3 CP nodes; confounds CRD apply, rolls and the k8s-gateway double restart (§3.6)
   - mealie-3.32.0                     # (b)+(c) swaps gateway layer + DNS under mealie; its gate 4.4 reads the envoy-external Lua polyfill
   - nextcloud-mcp-0.263.0             # (b)+(c) rolls envoy-internal + k8s-gateway, the layer under its gate 4.13 (Claude Desktop half)
-  - nextcloud-notify-push-35.0.4      # (b)+(c) rolls envoy-external, sole parent of the nextcloud route; its gate G7 unjudgeable mid-roll
-  - open-webui-0.14.0                 # (b)+(c) rolls EG + both data planes; its 4.6 public-path check runs through envoy-external
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
   # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
+  # plan-refine 2026-12-22: dead ref(s) nextcloud-notify-push-35.0.4, open-webui-0.14.0 pruned
 capability_change: false              # Same behaviour for OUR configuration, established in §1.4 against live objects: the
                                       # v1.10.1 behaviour changes (DynamicResolver address filter, wildcard-listener
                                       # specificity, telemetry ReferenceGrant flag, global-ratelimit mTLS, weight-0 policy

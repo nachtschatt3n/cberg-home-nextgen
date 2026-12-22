@@ -46,7 +46,6 @@ conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
   - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
-  - music-assistant-server-2.11.0     # (a) same file/HR: home-automation/music-assistant-server helmrelease.yaml; commits must not interleave
   - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
   - nextcloud-mcp-0.263.0             # (a) same file/HR: office/nextcloud-mcp helmrelease.yaml (B2)
   - otbr-0.4.0                        # (a) same file/HR: home-automation/otbr helmrelease.yaml (B3)
@@ -65,6 +64,7 @@ conflicts_with:
   - envoy-gateway-1.10.1              # (b) swaps gateway; (c) 4.3 ROUTES_SAME gate unjudgeable
   # plan-refine 2026-12-20: dead ref(s) makemkv-26.12.2 pruned
   # plan-refine 2026-12-21: dead ref(s) phonon-tts-0.10.0 pruned
+  # plan-refine 2026-12-22: dead ref(s) music-assistant-server-2.11.0 pruned
 exclusive: false
 security_ref: null                    # no security driver: policy-cli finding list --grep app-template (2026-12-14) shows no security row
 capability_change: false              # template-library bump; rendered objects byte-identical except the chart label (measured, section 1.4).
@@ -146,8 +146,6 @@ premises:
     why: The one FIDELITY exception allowed in section 2 is exactly this patch; anything else is unexplained.
     run: kubectl get helmrelease -n ai openclaw -o jsonpath='{.spec.postRenderers[0].kustomize.patches[0].patch}' | grep -c progressDeadlineSeconds
     expect_exact: "1"
-needs_replan: "premise-fail: every-consumer-deployed-and-ready: got '1', want exactly '0'"
-needs_replan_since: "2026-12-21"
 ---
 
 # app-template fleet: bjw-s app-template chart 5.3.0 -> 5.4.0 (77 live consumers)

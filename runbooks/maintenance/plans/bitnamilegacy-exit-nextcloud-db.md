@@ -65,9 +65,9 @@ conflicts_with:
   - etcd-timeouts-5000-500           # (b)(c) restarts etcd; pre-check 2a etcd lease-health GO gate unreadable mid-flight
   - flux-oci-chart-sources           # (a) stage 5 moves helmrelease/office/nextcloud to chartRef; same HR/file as A0/A1
   - nextcloud-mcp-0.263.0            # (c) 2.4 baseline + 4.5/4.6/4.8 contents gates unjudgeable during the DB cutover
-  - nextcloud-notify-push-35.0.4     # (a)(d) same helmrelease/deployment nextcloud + one-way occ upgrade on the DB replaced here
   - flux-reconciler-impersonation    # (b) swaps the reconciler identity; git-revert rollback needs a working reconciler
   # 2026-12-14 final scheduler: pruned dead refs (executed/superseded/missing plan): cilium-1.20.5, coredns-1.50.5, paperless-ngx-fleet-3.5.0, nocodb-2026.10.1
+  # plan-refine 2026-12-22: dead ref(s) nextcloud-notify-push-35.0.4 pruned
 security_ref: F-8a63e22f                         # detail on the finding record, never here
 finding_refs: [F-8a63e22f, F-46ece679, F-6c00d4c6]   # F-8a63e22f security row, F-46ece679 version row,
                                                  # F-6c00d4c6 security row accepted under AR-029; all three on
@@ -159,6 +159,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-12"
+needs_replan: "premise-fail: chart-is-9.4.6: got '9.4.7', want exactly '9.4.6'; app-image-is-35.0.3: got 'docker.io/nextcloud:35.0.4@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229"
+needs_replan_since: "2026-12-22"
 ---
 
 # bitnamilegacy exit, last phase: Nextcloud off the bundled Bitnami MariaDB

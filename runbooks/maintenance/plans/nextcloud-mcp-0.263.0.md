@@ -53,8 +53,8 @@ conflicts_with:
   - talos-linux-1.14.6                # (b) node roll evicts nextcloud-mcp + Nextcloud and restarts etcd
   - etcd-timeouts-5000-500            # (b) restarts etcd on all CP nodes; stalls apiserver for gates 4.1/4.2
   - envoy-gateway-1.10.1              # (b)+(c) rolls envoy-internal, the gateway under the Claude Desktop half of gate 4.13
-  - nextcloud-notify-push-35.0.4      # (c) Nextcloud server bump + forward-only occ upgrade under every section-4 contents gate
   - flux-reconciler-impersonation     # (b) rolls kustomize/helm-controller + changes apply identity under step 3 and section-5 revert
+  # plan-refine 2026-12-22: dead ref(s) nextcloud-notify-push-35.0.4 pruned
 exclusive: false
 security_ref: F-7f7a2cbd              # `security` finding on OUR fork image 0.233.0-fix1 (2026-12-05). Detail on the record (1.4).
 capability_change: true               # vs LIVE 0.233.0-fix1: -3 tools (0.259.0), open_document loses `redact_text`/`review`,

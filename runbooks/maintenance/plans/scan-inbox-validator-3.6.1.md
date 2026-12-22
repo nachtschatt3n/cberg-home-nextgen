@@ -111,6 +111,8 @@ premises:
     why: Second, independent restore source behind the in-window dump. Freshness (under 26h) is checked in pre-check 2.2.
     run: kubectl get cronjob db-dump-paperless-db -n office -o jsonpath='{.status.lastSuccessfulTime}'
     expect_matches: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 3.6.3 is the stable-channel head"
+needs_replan_since: "2026-12-22"
 ---
 
 # paperless-ngx 3.5.1 -> 3.6.2 (app + scan-inbox-validator, one image fleet)
