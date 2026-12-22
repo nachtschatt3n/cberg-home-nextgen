@@ -33,6 +33,19 @@ spec:
   hostnames:
     - "splitfairy.${SECRET_DOMAIN}"
   rules:
+    # Live updates (server-sent events) stay open for hours; the gateway-wide
+    # 60s request timeout covers the whole response and cut them every minute.
+    # Finite, not 0s, so a leaked stream still ends; the browser reconnects.
+    - matches:
+        - path: { type: RegularExpression, value: "/api/v1/trips/[^/]+/events" }
+          method: GET
+      timeouts:
+        request: 12h
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: splitfairy
+          port: 80
     - matches:
         - path: { type: PathPrefix, value: / }
       backendRefs:
