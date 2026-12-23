@@ -3,8 +3,8 @@
 > Description: How to clear CVEs on container images we build ourselves, where there is
 > no upstream version to bump to and remediation is a **rebuild in the source repo**
 > followed by a GitOps tag bump — not a version bump.
-> Version: `2026.12.13`
-> Last Updated: `2026-12-13`
+> Version: `2026.12.23`
+> Last Updated: `2026-12-23`
 > Owner: `homelab-operator`
 
 ---
@@ -284,6 +284,7 @@ HTTP health probe.**
 | the-ninth-banner | the-ninth-banner (private) | releases `v<semver>` (`sha-<full sha>` on every main push; a `vX.Y.Z` git tag promotes the tested image). Since the v0.6.7 cutover (2026-11-28) the main host runs the 0.6 art line; the v0.5 line stays on `ninth-banner-5` | Image workflow (release) | Main host: IUA `my-software-production/the-ninth-banner-image-updates`, ImagePolicy range `>=0.6.7` (was `>=0.1.0 <0.6.0` until the cutover; the floor `0.6.7` keeps already-published `v0.6.0`-`v0.6.6` from deploying). `ninth-banner-5` (same image, v0.5 line): its own ImagePolicy range `>=0.5.0 <0.6.0` on the same ImageRepository. `ninth-banner-preview` (art-line preview, `>=0.6.0`, 2026-11-13 to 2026-11-28) is retired | **AUTO (release tags only)** for both | internet-facing, public (no auth, AI path edge-rate-limited); HTTP startup/readiness on `/healthz` + rollback. Stateless, so a rollback has no migration hazard. Private package: ImageRepository scans with `ghcr-the-ninth-banner` |
 | absenty | Absenty | P (matrix: production + development) | ci.yml (schedule) | IUA prod (**suspended**, dependabot drain) / IUA dev (active) | AUTO (prod held) | keep prod suspended until the drain completes |
 | andreamosteller (prod + dev) | the site repo | S (both branches) | scheduled-rebuild.yml | manual sha tag | MANUAL | internet-facing, startup probe only |
+| andreamosteller-legacy (live portfolio site + beta) | andreamosteller-site | releases `v<semver>`; weekly `<version>-b<date>` + `weekly` is NOT selected | scheduled-rebuild.yml (since 2026-12-23) | IUA prod (release tags) / IUA dev (`latest` by digest) | **AUTO (release tags only)** | static site with startup/readiness + rollback. To ship a base refresh: tag a new patch release |
 | rainbow-rescue | rainbow-rescue-party-hunt | V | scheduled-rebuild.yml | manual `0.1.3` | MANUAL | internet-facing, no probes |
 | gods-eye-view | gods-eye-view (branch `cberg`) | V | container.yml | manual tag@digest | MANUAL | internet-facing, digest-pinned |
 | sure | sure (fork `main` == deploy `integration`) | S | scheduled-rebuild.yml | manual 40-hex sha | MANUAL | finance data + migrations; sure-agent owns deploys |
