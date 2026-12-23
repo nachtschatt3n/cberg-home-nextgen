@@ -8,10 +8,13 @@
 #        schema ownership and default privileges on the shared postgresql.
 #   v1a — image pgvector 0.8.6-pg16 -> 0.8.7-pg16 (digest re-pinned); no script change.
 #         Rename forces prune+recreate (Job spec immutable); bootstrap is idempotent.
+#   v1c — image pgvector 0.8.7-pg16 -> 1.0.0-pg16-bookworm (digest-pinned; plan
+#         pgvector-fleet-1.0.0). psql client only, no script change; the bootstrap is
+#         idempotent (it re-runs every 7 days via ttlSecondsAfterFinished + Flux recreate).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: oc8-db-init-v1b  # pgvector digest re-pin only (PR #463, 2026-12-01); rename forces recreate (Job spec immutable)
+  name: oc8-db-init-v1c  # pgvector 1.0.0-pg16-bookworm (plan pgvector-fleet-1.0.0); rename forces recreate (Job spec immutable)
   namespace: databases
   labels:
     app.kubernetes.io/name: oc8-db
@@ -28,7 +31,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+          image: pgvector/pgvector:1.0.0-pg16-bookworm@sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281
           command: ["bash", "/sql/bootstrap.sh"]
           env:
             # Short name, not the FQDN: the service is in this namespace, and a

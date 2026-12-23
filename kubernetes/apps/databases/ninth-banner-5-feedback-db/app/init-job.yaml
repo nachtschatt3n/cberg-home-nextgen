@@ -6,10 +6,13 @@
 # History:
 #   v1 -- role + database for ninth-banner-5 (the v0.5 line's own address);
 #         copied from ../../ninth-banner-feedback-db (init-v1a, pgvector 0.8.7).
+#   v1b -- image pgvector 0.8.7-pg16 -> 1.0.0-pg16-bookworm (digest-pinned; plan
+#         pgvector-fleet-1.0.0). psql client only, no script change; the bootstrap is
+#         idempotent (it re-runs every 7 days via ttlSecondsAfterFinished + Flux recreate).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: ninth-banner-5-feedback-db-init-v1a  # pgvector digest re-pin only (PR #463, 2026-12-01); rename forces recreate (Job spec immutable)
+  name: ninth-banner-5-feedback-db-init-v1b  # pgvector 1.0.0-pg16-bookworm (plan pgvector-fleet-1.0.0); rename forces recreate (Job spec immutable)
   namespace: databases
   labels:
     app.kubernetes.io/name: ninth-banner-5-feedback-db
@@ -27,7 +30,7 @@ spec:
       containers:
         - name: bootstrap
           # Same image/digest as the shared postgresql Deployment.
-          image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+          image: pgvector/pgvector:1.0.0-pg16-bookworm@sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281
           command: ["bash", "/sql/bootstrap.sh"]
           env:
             - name: PGHOST
