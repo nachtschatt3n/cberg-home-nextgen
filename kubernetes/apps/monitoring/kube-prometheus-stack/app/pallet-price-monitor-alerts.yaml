@@ -70,7 +70,7 @@ spec:
     # energienutzer_de: they legitimately fetch-and-write-nothing for weeks
     # between releases. Also NOT covered: a source that keeps re-yielding the
     # same stale rows (idempotent upsert) sets the write series every run;
-    # holzkurier and dwd_hdd are in that state. That needs an app-side change
+    # dwd_hdd is in that state. That needs an app-side change
     # (count rows actually inserted, or export newest-observation age).
     - alert: PalletCriticalSourceStale
       annotations:
@@ -97,8 +97,7 @@ spec:
           label_replace(label_replace(
               absent_over_time(pellet_source_last_write_timestamp_seconds{source="holzpellets_net"}[5d])
             or absent_over_time(pellet_source_last_write_timestamp_seconds{source="agrarheute"}[5d])
-            or absent_over_time(pellet_source_last_write_timestamp_seconds{source="dwd_hdd"}[5d])
-            or absent_over_time(pellet_source_last_write_timestamp_seconds{source="holzkurier"}[5d]),
+            or absent_over_time(pellet_source_last_write_timestamp_seconds{source="dwd_hdd"}[5d]),
           "cadence", "daily", "", ""), "window", "5d", "", "")
           and on () group(present_over_time(pellet_source_last_write_timestamp_seconds[1h] offset 5d))
         )

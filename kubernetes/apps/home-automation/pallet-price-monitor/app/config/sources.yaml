@@ -22,11 +22,12 @@ sources:
   #   bands (1m / 3m / 1y / 3y) via the step=2 PLZ-encoded URL.
   heizpellets24:        { enabled: true,  cadence: every_run, authority: 5 }
   heizpellets24_offers: { enabled: true,  cadence: every_run, authority: 5 }
-  # esyoil DISABLED 2026-12-22: the page now serves a generic national landing
-  # page (PLZ/menge params ignored, results are client-rendered), so the
-  # "lowest price on the page" heuristic picked an unrelated Stuttgart table row
-  # (420.86) and the quote sat frozen for 49 runs.
-  esyoil:               { enabled: false, cadence: every_run, authority: 4 }
+  # esyoil REBUILT 2026-12-23: the old static GET went dead on 2026-11-24 (national
+  # landing page; the min-price heuristic read an unrelated Stuttgart row and froze
+  # for 55 runs, disabled 12-22). Now a Playwright read of the real per-PLZ order
+  # page (/pelletspreise/bestellung), one row per dealer. Cross-check only: its
+  # total is per_t x t, so it stays out of ALL_IN_SOURCES (pricing.py).
+  esyoil:               { enabled: true,  cadence: every_run, authority: 4 }
   baywa_pellets:        { enabled: true,  cadence: every_run, authority: 4 }
   holzpellets_net:      { enabled: true,  cadence: daily,     authority: 4 }
 
