@@ -27,8 +27,11 @@ set -euo pipefail
 
 NS=security
 POD=wazuh-indexer-0
-USER=admin
-PASS=admin   # see AR-024 for why these are the demo defaults
+# Read from the cluster Secret, so a rotation needs no change here.
+key() { kubectl get secret -n "$NS" wazuh-secret -o jsonpath="{.data.$1}" | base64 -d; }
+USER=$(key INDEXER_USERNAME)
+PASS=$(key INDEXER_PASSWORD)
+[ -n "$USER" ] && [ -n "$PASS" ] || { echo "no indexer credential in wazuh-secret" >&2; exit 1; }
 
 # Credential via a curl config on stdin, never argv (F-4e822c2f).
 auth_cfg() { printf 'user = "%s:%s"\n' "$USER" "$PASS"; }
