@@ -266,8 +266,8 @@ data:
         {
           "id": 5,
           "type": "stat",
-          "title": "Build (house = v0.0.0-dev)",
-          "description": "TECHO5 firmware update entity in HA. The Shows should run the house build (v0.0.0-dev); a release version means the flashed release booted. The Dot runs releases on purpose.",
+          "title": "Firmware version",
+          "description": "Installed version from the TECHO5 firmware update entity in HA. All devices run the public release channel.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -331,7 +331,7 @@ data:
           },
           "gridPos": {
             "h": 4,
-            "w": 6,
+            "w": 8,
             "x": 0,
             "y": 5
           },
@@ -403,77 +403,6 @@ data:
           }
         },
         {
-          "id": 7,
-          "type": "stat",
-          "title": "Wrong build",
-          "description": "",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "gridPos": {
-            "h": 4,
-            "w": 6,
-            "x": 6,
-            "y": 5
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "max by(device)(1 - ha_techo5_house_build{device=~\"living|dining|kitchen\"})",
-              "legendFormat": "{{device}}",
-              "refId": "A",
-              "instant": true,
-              "range": false
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short",
-              "mappings": [
-                {
-                  "type": "value",
-                  "options": {
-                    "0": {
-                      "text": "house build",
-                      "color": "green"
-                    },
-                    "1": {
-                      "text": "RELEASE",
-                      "color": "red"
-                    }
-                  }
-                }
-              ],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "green",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "colorMode": "background",
-            "graphMode": "none",
-            "textMode": "value_and_name",
-            "reduceOptions": {
-              "calcs": [
-                "lastNotNull"
-              ],
-              "fields": "",
-              "values": false
-            }
-          }
-        },
-        {
           "id": 8,
           "type": "stat",
           "title": "STT failures (24 h)",
@@ -484,8 +413,8 @@ data:
           },
           "gridPos": {
             "h": 4,
-            "w": 6,
-            "x": 12,
+            "w": 8,
+            "x": 8,
             "y": 5
           },
           "targets": [
@@ -549,8 +478,8 @@ data:
           },
           "gridPos": {
             "h": 4,
-            "w": 6,
-            "x": 18,
+            "w": 8,
+            "x": 16,
             "y": 5
           },
           "targets": [

@@ -91,23 +91,6 @@ spec:
               minutes. Check the pipeline's STT engine (Home Assistant Cloud STT errors are on the
               Voice Assistants dashboard) and the device Wi-Fi.
 
-        - alert: VoiceShowWrongBuild
-          # The Shows run TECHO5 house builds, which report installed_version v0.0.0-dev. A
-          # release version means the flashed release booted instead (e.g. after a reboot that fell
-          # back to the stock slot). The Dot runs releases on purpose and is excluded.
-          expr: max by (device) (ha_techo5_house_build{device=~"living|dining|kitchen"}) == 0
-          for: 5m
-          labels:
-            severity: warning
-            category: voice
-            component: techo5
-          annotations:
-            summary: "{{ $labels.device }} Show booted a release build instead of the house build"
-            description: >-
-              The TECHO5 firmware update entity for {{ $labels.device }} reports a release
-              installed_version instead of the house build (v0.0.0-dev). House-only fixes are not
-              running on it. Redeploy the current house build (techo5-agent).
-
     - name: voice-assistants.guards
       interval: 60s
       rules:

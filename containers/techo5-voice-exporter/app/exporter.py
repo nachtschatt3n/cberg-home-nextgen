@@ -47,7 +47,6 @@ DEVICES = json.loads(os.environ.get("DEVICES_JSON") or json.dumps({
 }))
 SAT_TO_DEVICE = {v["satellite"]: k for k, v in DEVICES.items()}
 SAT_STATES = ("idle", "listening", "processing", "responding", "unavailable", "unknown")
-HOUSE_BUILD = "v0.0.0-dev"  # what a TECHO5 house build reports as installed_version
 STAGE_BUCKETS = (0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 8, 13, 20, 30)
 # (stage name, start event, end event) on HA's pipeline debug timeline
 STAGES = (("wake_to_stt_start", "run-start", "stt-start"), ("speech", "stt-vad-start", "stt-vad-end"),
@@ -134,7 +133,6 @@ for _n, _k, _h in (
     ("ha_assist_satellite_state_age_seconds", "gauge", "Seconds since the satellite state last changed"),
     ("ha_assist_satellite_poll_ok", "gauge", "1 if the last HA state read for the device succeeded"),
     ("ha_techo5_firmware_info", "gauge", "TECHO5 firmware update entity, versions as labels, value 1"),
-    ("ha_techo5_house_build", "gauge", "1 if installed_version is the house build (v0.0.0-dev), 0 if a release"),
     ("ha_assist_pipeline_runs_total", "counter", "Finished HA assist pipeline runs by device and result"),
     ("ha_assist_pipeline_errors_total", "counter", "HA assist pipeline error events by device and code"),
     ("ha_assist_pipeline_intents_total", "counter", "Intent stages by device and processed_locally"),
@@ -191,8 +189,6 @@ def poll_states():
             inst, latest = str(a.get("installed_version") or ""), str(a.get("latest_version") or "")
             R.drop_where("ha_techo5_firmware_info", device=dev)
             R.set("ha_techo5_firmware_info", dict(d, installed_version=inst, latest_version=latest), 1)
-            if inst:
-                R.set("ha_techo5_house_build", d, 1 if inst == HOUSE_BUILD else 0)
         except Exception as e:  # noqa: BLE001
             log("update %s: %s %s" % (dev, type(e).__name__, str(e)[:100]))
 

@@ -3,8 +3,8 @@
 > Standard Operating Procedures for the cluster monitoring stack.
 > Stack: Prometheus + Alertmanager + Grafana + ELK (Elasticsearch + Kibana + edot-collector).
 > Description: Operating, validating, and troubleshooting metrics/logging/alerting components.
-> Version: `2026.12.06`
-> Last Updated: `2026-12-06`
+> Version: `2026.12.23`
+> Last Updated: `2026-12-23`
 > Owner: `Platform`
 
 ---
@@ -1078,8 +1078,7 @@ directly; the dashboard has collapsed placeholder rows for them.
 
 - `GET /api/states/<assist_satellite>`: `ha_assist_satellite_state{device,state}` (one-hot),
   `ha_assist_satellite_state_age_seconds`.
-- `GET /api/states/update.<device>_firmware`: `ha_techo5_firmware_info{installed_version,latest_version}`,
-  `ha_techo5_house_build` (1 = `v0.0.0-dev`, the house build; 0 = a release booted).
+- `GET /api/states/update.<device>_firmware`: `ha_techo5_firmware_info{installed_version,latest_version}`.
 - websocket `assist_pipeline/pipeline/list` + `pipeline_debug/list|get`: finished runs
   `ha_assist_pipeline_runs_total{device,result}`, `ha_assist_pipeline_errors_total{device,code}`
   (`stt-stream-failed`, `duplicate_wake_up_detected`, ...), `ha_assist_pipeline_intents_total{processed_locally}`,
@@ -1121,7 +1120,6 @@ logs to a syslog the devices do not run. The cluster reaches 192.168.32.x on bot
 | VoiceShowNoPipeline | satellite `unavailable` while the probe is up, 10m | critical |
 | VoiceSatelliteStuck | listening/processing > 120 s | warning |
 | VoiceSTTFailures | > 3 `stt-stream-failed` per device in 15 min (counter delta) | warning |
-| VoiceShowWrongBuild | a Show (not the Dot) reports a release `installed_version`, 5m | warning |
 | VoiceExporterDown / Absent, VoiceHAPollFailing, VoiceProbeAbsent | guards | warning |
 | TECHO5VoiceExporterPodNotReady / CrashLooping / Restarted | standard pod set | critical / critical / warning |
 
@@ -1146,7 +1144,7 @@ and the consecutive-run logic in `docs/sops/wyoming-stt.md` section 17.3; tests 
 ```bash
 kubectl -n monitoring get deploy,pod -l app.kubernetes.io/name=techo5-voice-exporter
 kubectl -n monitoring logs deploy/techo5-voice-exporter
-kubectl get --raw '/api/v1/namespaces/monitoring/services/techo5-voice-exporter:9104/proxy/metrics' | grep -E '^(techo5_voice_exporter_ha_enabled|ha_techo5_house_build|ha_assist_satellite_state_age)'
+kubectl get --raw '/api/v1/namespaces/monitoring/services/techo5-voice-exporter:9104/proxy/metrics' | grep -E '^(techo5_voice_exporter_ha_enabled|ha_techo5_firmware_info|ha_assist_satellite_state_age)'
 kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=probe_success%7Bprobe_component%3D%22techo5%22%7D'
 ```
 
@@ -1504,6 +1502,7 @@ Rollback validation:
 
 ## Version History
 
+- `2026.12.23`: Removed `VoiceShowWrongBuild` and `ha_techo5_house_build`: the Echo Shows run the public release channel now.
 - `2026.12.05`: Added "Voice Assistants (TECHO5 Echo Shows + Dot)": in-cluster HA-side techo5-voice-exporter, tcp_ssh_banner probes, voice-assistants alerts, Voice Assistants dashboard, `Elasticsearch OTel Logs` datasource (index logs-generic-default).
 - `2026.09.28`: Pushgateway pusher table + Known CronJobs: added `media/media-intake-watcher` (automatic JDownloader intake, `media-intake-alerts.yaml`).
 - `2026.09.28`: Alert Authoring Rules #5 — duplicate series during an exporter overlap
