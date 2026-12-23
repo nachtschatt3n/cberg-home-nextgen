@@ -11,7 +11,7 @@ risk: medium                          # a volume whose image cannot be pulled le
 est_duration_min: 60                  # test pod 15, commit + roll 10, one real CI run 25, checks 10
 needs_reboot: false
 exclusive: false
-autonomy_override: human-gated        # operator 2026-12-23: nothing changes before they have seen this plan
+autonomy_override: human-gated        # attended run; operator GO given in chat 2026-12-23 (review and test pods first)
 touches:
   namespaces: [ci-runner]
   resources:
@@ -20,13 +20,13 @@ touches:
     - file/docs/sops/ci-runner.md
   shared: [etcd]                      # one ~2.2 GB image pull per node
 depends_on: []
-conflicts_with: [longhorn-priority-class-critical]
+conflicts_with: [longhorn-priority-class-critical, cilium-1.20.6, talos-linux-1.14.6, etcd-timeouts-5000-500]
 security_ref: null
 capability_change: false
 rollback_class: git-revert
 finding_refs: []
 review: null
-status: draft                         # waits for: operator read-through, plan review, and the image (§3 step 1)
+status: draft                         # waits for: second review after the 2026-12-23 fixes, and the image (§3 step 1)
 window: null
 premises:
   - id: image-volume-enabled
@@ -38,14 +38,12 @@ premises:
     run: "kubectl get secret -n ci-runner the-ninth-banner-git-credential -o jsonpath='{.type}'"
     expect_exact: "kubernetes.io/dockerconfigjson"
   - id: not-applied-yet
-    why: "The change must not be live already."
-    run: "grep -c GIT_ALTERNATE_OBJECT_DIRECTORIES kubernetes/apps/ci-runner/the-ninth-banner-runners/app/helmrelease.yaml || true"
-    expect_exact: "0"
+    why: "The change must not be live already: the runner template has exactly its four current volumes."
+    run: "kubectl get autoscalingrunnerset -n ci-runner ninth-banner-k8s -o jsonpath='{.spec.template.spec.volumes[*].name}'"
+    expect_exact: "runner home tmp pgdata"
 sops_refs:
   - docs/sops/ci-runner.md
 generated: "2026-12-23"
-needs_replan: "premise-fail: not-applied-yet: REFUSED: command contains '||' \u2014 premises must be a simple pipeline"
-needs_replan_since: "2026-12-23"
 ---
 
 # CI: read Git data from a per-node image instead of downloading it in every job
@@ -93,8 +91,11 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
 ## 3. Steps
 
 1. **Ninth Banner repo (that session's work, not part of the window).** A weekly workflow on
-   `ninth-banner-build-k8s` that checks out the default line with the CI sparse pattern, packs the blobs and pushes
-   an image. **Blobs only:** with the shallow commit included, git printed `error: Could not read <parent>` (the
+   `ninth-banner-build-k8s` that checks out `ref: line-0.6` (the active line; change
+   it when the line changes) with `fetch-depth: 1`, `filter: blob:none` and the CI sparse pattern, packs the blobs
+   and pushes an image. The workflow file must be on `main`, because GitHub runs `schedule` only from the default
+   branch. Do not build from `main`'s contents: on 2026-12-23 that would have saved only about 4%.
+   **Blobs only:** with the shallow commit included, git printed `error: Could not read <parent>` (the
    checkout still succeeded); with blobs only it is silent.
 
    ```bash
@@ -104,19 +105,42 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
    test -s blobs.txt
    git pack-objects -q cache/objects/pack/pack < blobs.txt
    git verify-pack cache/objects/pack/pack-*.idx     # fail the build on a damaged pack
+   test "$(wc -l < blobs.txt)" -ge 11000                # completeness: 11,712 distinct blobs at 8544e231e
    chmod -R a+rX cache
    printf 'FROM scratch\nCOPY cache/objects /objects\n' > Dockerfile.gitcache
+   # log in to ghcr first, as ci-deps.yml does; the job needs packages: write
+   docker build --platform linux/amd64 -f Dockerfile.gitcache \
+     --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" -t "$IMAGE:$GITHUB_RUN_ID" .
+   docker push "$IMAGE:$GITHUB_RUN_ID"
+   docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_RUN_ID"
    ```
 
    Do not run it between 03:00 and 05:00 Europe/Berlin (nightly window).
 
    Use a fresh `--depth 1` checkout, so only the current files go in. The image copies `cache/objects` and nothing
-   else: no `.git/config`, no token. Stale image: harmless, jobs download more. Damaged image: caught by
-   `verify-pack` at build time and by the digest pin at pull time; how `git` behaves with a damaged pack was not tested.
-2. **Test pod, before touching the runners.** Create `git-cache-test` in `ci-runner` with the runner's Playwright
-   image, its security context, `imagePullSecrets: [{name: the-ninth-banner-git-credential}]` and the volume below,
-   running `ls -l /git-cache/objects/pack && git --version`. Record the pull time and watch etcd during the pull.
-   Then delete the pod. If the pull fails, stop here: nothing has changed.
+   else: no `.git/config`, no token. Stale image: harmless, jobs download more. A damaged image is
+   caught by `verify-pack` at build time and by the digest at pull time. Damage on the node's disk afterwards is
+   different (tested 2026-12-23, git 2.50.1): a missing, unreadable or truncated pack falls back to a full download,
+   but changed bytes inside the pack make `git checkout` fail. Remedy: §5.
+
+   Never delete the package version whose digest is pinned in the HelmRelease: a node without the cached image could
+   then start no runner.
+2. **Test pods, before touching the runners.** One pod per node, one after the other (`nodeName` set), with the
+   runner's image, security context and `imagePullSecrets: [{name: the-ninth-banner-git-credential}]`,
+   `priorityClassName: ci-low-runner`, a 2Gi memory limit, an emptyDir at `/tmp` and the volume from step 3. Command:
+
+   ```bash
+   set -e
+   git verify-pack /git-cache/objects/pack/*.idx
+   git init -q /tmp/x
+   n=$(GIT_ALTERNATE_OBJECT_DIRECTORIES=/git-cache/objects git -C /tmp/x cat-file --batch-all-objects --batch-check | wc -l)
+   echo "objects=$n"; test "$n" -ge 11000
+   ```
+
+   PASS: `Succeeded` on all three nodes. The first pull also proves that the Secret can read the new package. Record
+   the pull times and watch etcd during each pull. Negative control: the same pod with an all-zero digest must show
+   `ErrImagePull` or `ImagePullBackOff` in the query of §4 item 4. Delete all test pods. If any check fails, stop:
+   nothing has changed.
 3. **Commit** to `the-ninth-banner-runners/app/helmrelease.yaml`, under `values.template.spec`:
 
    ```yaml
@@ -137,29 +161,42 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
    ARC lets busy runners finish and starts new ones from the new template. The secret is only used by the kubelet;
    it is not mounted into the container.
 4. **Later, separate commits:** the browser pool, the shard Jobs (`job-template.yaml.tpl`: both the `clone` init and
-   the runner container need the mount and the variable), and the weekly digest bump.
-5. Update `docs/sops/ci-runner.md` (§2c, troubleshooting row "runner pod waiting on git-cache image", version).
+   the runner container need the mount and the variable), and the weekly digest bump
+   (owner: this repo's operations session; without it the saving shrinks every week).
+5. Update `docs/sops/ci-runner.md` (§2 Credential row: the kubelet now also uses the Secret to pull; §2c, troubleshooting row "runner pod waiting on git-cache image", version).
 
 ## 4. Verification
 
 1. A new runner pod is Running, and `kubectl exec` shows a `.pack` file larger than 1 GB under `/git-cache/objects/pack`.
-2. In a real unit job after checkout, `du -sm .git` in the workspace is below 1,000 MB (today about 2,400). This
-   check fails if the cache is not used.
-3. That job's tests pass and `git status --porcelain` is empty.
-4. `ErrImagePull`/`ImagePullBackOff` appears on no pod in `ci-runner`.
-5. After 24 h: median writes per unit job below 4.5 GB. Sum `container_fs_writes_bytes_total` with
-   `container!=""`; without that filter every write counts twice.
+2. In a running `unit` or `checks` job, right after checkout, in `/runner/_work/the-ninth-banner/the-ninth-banner`:
+   `du -sm .git` is below 1,000 **and** `du -sm --exclude=.git .` is above 2,000. The second value rules out the
+   small sparse jobs, whose `.git` is always small.
+3. At the same moment `GIT_OPTIONAL_LOCKS=0 git status --porcelain` is empty; the job later succeeds.
+4. This prints nothing (the negative control in §3 step 2 must have matched the same command):
+
+   ```bash
+   kubectl get pods -n ci-runner -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].state.waiting.reason}{"\n"}{end}' \
+     | grep -E 'ErrImagePull|ImagePullBackOff'
+   ```
+5. At least 24 h after the roll, below 4.5 (baseline 6.05 GB over 131 pods, 2026-12-23):
+
+   ```promql
+   quantile(0.5, sum by (pod) (max_over_time(container_fs_writes_bytes_total{namespace="ci-runner",container="runner",pod=~"ninth-banner-k8s-.*runner.*"}[24h])) > 1e9) / 1e9
+   ```
 6. After 7 days: etcd leader changes per 24 h against 15-51 in the week before. Still 6 or more: the next option is
    the second SSD per node.
 
 ## 5. Rollback
 
 `git revert` the commit from step 3 and push. New runners start without the volume; running jobs are not affected.
-If new pods hang on the image pull, the same revert fixes it. The cached image is removed by kubelet GC.
+If new pods hang on the image pull, the same revert fixes it. It is also the remedy if checkouts
+fail with "packed object ... is corrupt". The cached image stays on each node until its disk passes 70% (kubelet
+image GC), about 2.4 GB per image version.
 
 ## 6. Interference notes
 
-- Each new image means one pull (about 2.2 GB compressed plus unpacking) on each node. Pull outside the nightly
+- Each new image means one pull per node: about 2.4 GB downloaded plus about 2.4 GB unpacked;
+  Talos discards the compressed layer afterwards. Pull outside the nightly
   window and not together with a node roll.
 - `longhorn-priority-class-critical` sets the runner pools to 0 during its window: do not run both on the same day.
 - The other half of the checkout (the files, 2.9 GB) is not solved here. Leaving the 3D assets out of jobs that do
