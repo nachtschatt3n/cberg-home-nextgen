@@ -44,9 +44,9 @@ rollback_class: backup-restore        # an image revert alone does NOT undo ALTE
 backup_gate: "§3.4 dump B: plain pg_dump of database immich taken with immich-server at 0 replicas and 0 client connections, streamed to $HOME/immich-backups/pre-vchord-1.5.0/B.sql.gz. PASS = gzip -t ok AND trailer '-- PostgreSQL database dump complete' present AND size >= 300000000 bytes AND the rows counted per COPY block in the dump equal count(*) of all 85 live tables (empty diff). Second layer: Longhorn backup of pvc-300bd871-d960-4e7e-be03-ff2179e67e0c FRESH under 26 h."
 restore_proof: "§3.2: dump A (same command, same day) is restored into a scratch pod on emptyDir that first runs the CURRENT digest; all 85 table counts must equal the dump's. The pod is then switched in place to the exact TARGET digest and §3.6 is run on it (ALTER EXTENSION, index rebuild, recall check), and then switched back to the CURRENT digest to prove rollback path A. Any failed gate = STOP before production is touched."
 finding_refs: [F-b885c3e4, F-eb4693ac]
-review: needs-fix@2026-12-23   # plan-reviewer 2026-12-23: approach sound, 5 blocking execution defects. Corrections are in; delta re-review pending
-status: draft
-window: null                          # suggested: nightly:2026-12-29 (§6). NOT sun-attended:2026-12-27.
+review: ready-for-go@2026-12-23   # plan-reviewer, delta 2026-12-23: ready-for-go once REVERT_IMAGE is replaced with the tested version (done)
+status: vetted
+window: null                          # suggested: nightly:2026-12-29 (§6), not earlier; waiting for the operator to confirm the date. NOT sun-attended:2026-12-27.
 premises:
   - id: postgres-image-is-current
     why: "The sed, the rollback digest and the 0.4.3 -> 1.5.0 path were all measured on this pin."
@@ -175,6 +175,8 @@ tool timeout of **600000 ms**; no wait below is longer than that. Run one block 
 
 ```bash
 mkdir -p "$HOME/immich-backups/pre-vchord-1.5.0"
+# no result of an earlier attempt may be read as today's (find, because zsh aborts on a glob without a match)
+find "$HOME/immich-backups/pre-vchord-1.5.0" -maxdepth 1 \( -name '*.log' -o -name sha.image \) -delete
 chmod 700 "$HOME/immich-backups" "$HOME/immich-backups/pre-vchord-1.5.0"
 cat > "$HOME/immich-backups/pre-vchord-1.5.0/env.sh" <<'ENVEOF'
 set -o pipefail
@@ -219,10 +221,12 @@ RECALL1() { NN "$1" "$2" "$3" on 0 > "$W/i"; NN "$1" "$2" "$3" off 0 > "$W/e"; N
   echo "$2 rows=$(wc -l < "$W/i" | tr -d ' ') overlap=$(comm -12 "$W/i" "$W/e" | wc -l | tr -d ' ') control=$(comm -12 "$W/i" "$W/c" | wc -l | tr -d ' ')"; }
 RECALL() { RECALL1 "$1" smart_search assetId; RECALL1 "$1" face_search faceId; }
 # undo the §3.5 commit. Not `git revert`: that refuses while another session has anything staged
-REVERT_IMAGE() { local c; c=$(cat "$W/sha.image") || return 1
-  git diff --quiet "$c" -- "$FPG" || { echo "STOP: $FPG changed since $c"; return 1; }
-  git show "$c^:$FPG" > "$FPG" && [ "$(grep -cF "tag: $OLD" "$FPG")" = 1 ] || { echo "STOP: old tag not restored"; return 1; }
-  git commit --only "$FPG" -m "revert(immich): postgres image back to 16-vectorchord0.4.3 (plan immich-postgres-vectorchord-1.5.0)" && git pull --rebase --autostash && git push && echo REVERT_PUSHED; }
+REVERT_IMAGE() { local c; c=$(cat "$W/sha.image") && [ -n "$c" ] || { echo "STOP: no commit id in $W/sha.image"; return 1; }
+  if git diff --quiet "$c^" -- "$FPG"; then echo "file already restored"
+  else git diff --quiet "$c" -- "$FPG" || { echo "STOP: $FPG changed since $c"; return 1; }
+    git show "$c^:$FPG" > "$FPG" && [ "$(grep -cF "tag: $OLD" "$FPG")" = 1 ] || { echo "STOP: old tag not restored"; return 1; }; fi
+  git diff --quiet HEAD -- "$FPG" || git commit --only "$FPG" -m "revert(immich): postgres image back to 16-vectorchord0.4.3 (plan immich-postgres-vectorchord-1.5.0)" || { echo "NOT_COMMITTED: run REVERT_IMAGE again"; return 1; }
+  git pull --rebase --autostash && git push && echo REVERT_PUSHED || { echo "NOT_PUSHED: run REVERT_IMAGE again"; return 1; }; }
 ENVEOF
 chmod 600 "$HOME/immich-backups/pre-vchord-1.5.0/env.sh"
 ```
@@ -435,7 +439,7 @@ git log -1 --format=%s; git show --stat HEAD       # your subject, one file; oth
 
 ```bash
 . "$HOME/immich-backups/pre-vchord-1.5.0/env.sh"
-git pull --rebase --autostash && git push && echo PUSHED
+git pull --rebase --autostash && git push && echo PUSHED      # no PUSHED = run this block again before anything else
 end=$((SECONDS+420)); while [ $SECONDS -lt $end ]; do n=$(CLIENTS $LIVE); echo "clients=$n"; [ "$n" = 0 ] && break; sleep 10; done
 kubectl get deploy -n media immich-server -o jsonpath='{.spec.replicas}{"\n"}'     # 0
 ```
@@ -472,7 +476,7 @@ git log -1 --format=%s; git show --stat HEAD       # your subject, one file; oth
 
 ```bash
 . "$HOME/immich-backups/pre-vchord-1.5.0/env.sh"
-git pull --rebase --autostash && git push && echo PUSHED
+git pull --rebase --autostash && git push && echo PUSHED      # no PUSHED = run this block again before anything else
 git log -1 --format=%H -- "$FPG" > "$W/sha.image"        # after the rebase, which can change the id
 git show --stat --format=%s "$(cat "$W/sha.image")"      # the subject above, one file
 WAITPG $LIVE 16.16
@@ -506,9 +510,9 @@ VEXT $LIVE                                       # rc=0 AND vchord 1.5.0,vector 
 | Result | Meaning |
 |---|---|
 | `rc=0` and 1.5.0 | go on |
-| `rc` not 0 and 0.4.3 | the transaction rolled back: §5.1 |
+| `rc` not 0 and 0.4.3 | run `CLIENTS $LIVE`. 0 = the transaction rolled back: §5.1. Not 0 = the update still runs on the server: wait until it prints 0, then read `VEXT` again |
 | `rc` not 0 and 1.5.0 | only the connection broke after the commit: go on, the gates below decide |
-| `STILL_RUNNING` | run `WAITRC "$W/up.log"` again; look at `pg_stat_progress_create_index` and `OOM $LIVE`. Cancelling is safe, it is one transaction |
+| `STILL_RUNNING` | run `WAITRC "$W/up.log"` again; look at `pg_stat_progress_create_index` and `OOM $LIVE`. After three `WAITRC` calls, cancel it with `select pg_cancel_backend(pid)` on that session (stopping the local command does not cancel it), wait for `CLIENTS $LIVE` = 0, then §5.1 |
 
 ```bash
 . "$HOME/immich-backups/pre-vchord-1.5.0/env.sh"
@@ -534,7 +538,7 @@ git log -1 --format=%s; git show --stat HEAD       # your subject, one file; oth
 
 ```bash
 . "$HOME/immich-backups/pre-vchord-1.5.0/env.sh"
-git pull --rebase --autostash && git push && echo PUSHED
+git pull --rebase --autostash && git push && echo PUSHED      # no PUSHED = run this block again before anything else
 for i in $(seq 1 50); do r=$(kubectl get deploy -n media immich-server -o jsonpath='{.status.readyReplicas}'); [ "$r" = 1 ] && echo SERVER_READY && break; sleep 10; done
 ```
 
@@ -601,6 +605,9 @@ stopped (§3.3) for every path. If §3.7 already ran, stop it again first.
 | `VEXT $LIVE` shows 0.4.3, or the new image never started | 5.1 |
 | Extension updated, database runs, search or Immich is broken | 5.2 (path A, loses nothing) |
 | Data damaged, or the new image no longer starts after §3.6 | 5.3 (path B, dump B) |
+
+`NOT_COMMITTED` or `NOT_PUSHED`: load `env.sh` and run `REVERT_IMAGE` alone again. In §5.2 do not repeat the whole
+block, because `down1.sql` has already run.
 
 `REVERT_IMAGE` restores the file as it was before the commit in `$W/sha.image`, then commits and pushes. It does not
 use `git revert`, which refuses to run while any other session has something staged in this shared checkout.
