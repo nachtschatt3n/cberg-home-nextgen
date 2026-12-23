@@ -3177,6 +3177,13 @@ spec:
               # (2026-11-29). Crons with an explicit tz are unaffected.
               - name: TZ
                 value: "Europe/Berlin"
+              # Telegram over IPv4 only (2026-12-23). The pod has no IPv6 route
+              # (ENETUNREACH), but Node's default "happy eyeballs" gives IPv4 only
+              # 300 ms before also trying IPv6; one slow IPv4 connect then fails the
+              # whole request. That dropped a voice reply (sendVoice) on 12-23.
+              # ipv4first also turns autoSelectFamily off in OpenClaw's Telegram transport.
+              - name: OPENCLAW_TELEGRAM_DNS_RESULT_ORDER
+                value: "ipv4first"
               - name: PATH
                 value: "/home/node/.local/share/mise/shims:/home/node/.openclaw/bin:/home/node/.local/bin:/home/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
               # Pip-installed CLIs (hactl, obsidian-cli) live under
