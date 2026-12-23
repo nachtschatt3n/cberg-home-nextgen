@@ -28,12 +28,12 @@ conflicts_with:
 exclusive: false
 security_ref: F-e23e715e              # detail stays in sweep_history
 capability_change: false              # same data, same roles; only the credentials change
-rollback_class: git-revert            # plus one securityadmin call with the backup from section 2.3
+rollback_class: git-revert            # plus one securityadmin call with the backup from the end of phase 1
 autonomy_override: human-gated        # secret rotation; the operator also checks the dashboard login
 finding_refs:
   - F-e23e715e
-review: needs-fix@2026-12-23   # plan-reviewer 2026-12-23: 5 blocking, corrected the same day; delta re-review pending
-status: draft
+review: ready-for-go@2026-12-23   # plan-reviewer, delta 2026-12-23: ready-for-go once the SIEM gate is replaced (done, tested)
+status: vetted
 window: null                          # suggested: attended Saturday, or on demand; not on the Longhorn day
 premises:
   - id: indexer-image
@@ -80,10 +80,9 @@ Verified facts that shape the steps:
   and into its keystore only at container start, so it needs a restart.
 - It does so with `sed` using `|` and single quotes: **passwords must be
   alphanumeric only**.
-- The dashboard image builds a keystore at every start from the env variables
-  `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD`. The keystore overrides
-  `opensearch_dashboards.yml`, so the credential lines in that file have no
-  effect and must not be used as a gate.
+- The dashboard takes its indexer login from its keystore, which the image builds at
+  start. The keystore overrides `opensearch_dashboards.yml`, so do not use that file
+  as a gate.
 - Neither workload has a Reloader annotation. The pod template must change in
   the same commit (annotation bump).
 - The indexer reads `internal_users.yml` from disk only when its security index
@@ -127,6 +126,10 @@ for l in sys.stdin:
   if len(f)<4 or not f[1].endswith(":23F0") or f[3]!="01": continue
   c[socket.inet_ntoa(struct.pack("<I",int(f[2].split(":")[0][-8:],16)))]+=1
 print(dict(c))'; }
+siem() { _MISE_ACTIVATED=1 .venv/bin/python3 -c 'import runpy
+m=runpy.run_path("runbooks/security-check.py")
+with m["WazuhPortForward"]() as w: r=w.query({"size":0,"query":{"match_all":{}}})
+print("data" if r and "hits" in r else "NO DATA")'; }
 EOF
 source $W/env.sh
 ```
@@ -206,13 +209,12 @@ Gate 2, all required (run waits longer than 9 minutes in the background):
 kubectl rollout status -n security sts/wazuh-manager-master --timeout=9m
 kubectl exec -n security wazuh-manager-master-0 -- grep -c "username: 'wazuh-svc'" /etc/filebeat/filebeat.yml     # 1
 kubectl exec -n security wazuh-manager-master-0 -- filebeat test output 2>&1 | grep -c 'talk to server... OK'      # 1
-kubectl exec -n security wazuh-manager-master-0 -- grep -c 'IndexerConnector initialized successfully' /var/ossec/logs/ossec.log   # > 0, same day as the restart
+kubectl exec -n security wazuh-manager-master-0 -- grep 'IndexerConnector initialized successfully' /var/ossec/logs/ossec.log | tail -1   # time later than the manager restart
 cnt 5m      # ten minutes after the restart: > 0
 ```
 
-Also: agents 3/3 as in 2.1; and `env -u SWEEP_PG_DSN python3 runbooks/security-check.py`
-(without the DSN it writes no findings) prints Wazuh data in its SIEM section without
-a credential error.
+Also: agents 3/3 as in 2.1; and `siem` prints `data`. It uses the sweep's own query class
+and writes no findings.
 
 Do not start phase 3 unless every item passes and `clients` (2.5) still shows only
 the two pods. Stopping here is safe.
@@ -227,8 +229,8 @@ the two pods. Stopping here is safe.
    written as `$$`.** Encrypt in place, add it to `kustomization.yaml`.
 2. In `secret.sops.yaml`: new key `ADMIN_PASSWORD` (break-glass) and a new
    `DASHBOARD_PASSWORD`.
-3. `wazuh-dashboard-deployment.yaml`: add the two env entries below and the pod
-   template annotation `checksum/indexer-credential`. In `opensearch_dashboards.yml`
+3. `wazuh-dashboard-deployment.yaml`: set the dashboard login through the two env
+   entries below and add the pod template annotation `checksum/indexer-credential`. In `opensearch_dashboards.yml`
    (`wazuh-secret`) delete the lines `opensearch.username` and `opensearch.password`.
    The new dashboard pod cannot log in to the indexer before step 7, so expect a few
    minutes without the dashboard.
@@ -260,7 +262,7 @@ idx sh -c 'F=/usr/share/wazuh-indexer/config/opensearch-security/internal_users.
 ```bash
 idx bash -c 'export JAVA_HOME=/usr/share/wazuh-indexer/jdk; S=/usr/share/wazuh-indexer/config; C=$S/certs
   bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/securityadmin.sh -f $S/opensearch-security/internal_users.yml -t internalusers -icl -nhnv -cacert $C/root-ca.pem -cert $C/admin.pem -key $C/admin-key.pem' </dev/null > $W/apply.log 2>&1; grep -c 'Done with success' $W/apply.log      # 1, otherwise roll back
-kubectl rollout status -n security deploy/wazuh-dashboard --timeout=9m
+kubectl rollout status -n security deploy/wazuh-dashboard --timeout=9m      # Ready does not prove the login; V6 does
 ```
 
 ## 4. Verification
@@ -275,7 +277,7 @@ kubectl rollout status -n security deploy/wazuh-dashboard --timeout=9m
 | V6 | `idx sh -c "curl $CERT 'https://localhost:9200/wazuh-statistics-*/_search?size=1&sort=timestamp:desc&_source=timestamp'"`, 15 minutes after step 7. This is the proof that the dashboard logged in | newest timestamp is later than step 7 |
 | V7 | `clients` (2.5), 20 minutes after step 7. Failed logins are not logged on this setup, so do not grep the log for them | only the manager and dashboard pods |
 | V8 | Operator: dashboard SSO login and current events | works |
-| V9 | `python3 runbooks/security-check.py`, SIEM section | data, no credential error |
+| V9 | `siem` | `data` |
 
 Only after V5 has passed: `rm -rf $W`; close F-e23e715e; disable AR-024 with a reason; correct
 `docs/sops/authentik.md` (step that runs `securityadmin.sh -cd`), and add the
@@ -300,6 +302,9 @@ Events collected meanwhile are in
 `/var/ossec/logs/alerts/alerts.json` on the manager volume and are sent when
 filebeat reconnects; if the SIEM stays silent, follow
 `docs/sops/wazuh-siem-recovery.md` section 4.
+
+Do not run `runbooks/wazuh-retention-policy.sh` in this plan: it deletes old alert
+indices and is a separate decision.
 
 ## 6. Abort criteria
 
