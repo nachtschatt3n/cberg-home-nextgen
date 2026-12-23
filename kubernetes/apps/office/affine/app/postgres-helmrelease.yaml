@@ -36,8 +36,8 @@ spec:
           main:
             image:
               repository: pgvector/pgvector
-              # Digest-pinned: upstream rebuilds pg16 tags in place (PG 16.x + pgvector 0.8.7)
-              tag: 0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+              # Digest-pinned: upstream rebuilds pg16 tags in place (PG 16.x + pgvector 1.0.0). Pinned to the -bookworm variant: the bare 1.0.0-pg16 tag moved to Debian trixie (glibc collation change); plan pgvector-fleet-1.0.0
+              tag: 1.0.0-pg16-bookworm@sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281
               pullPolicy: IfNotPresent
             env:
               - name: POSTGRES_USER
