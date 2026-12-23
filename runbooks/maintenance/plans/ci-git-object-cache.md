@@ -101,11 +101,16 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
      | awk '$1=="blob"{print $2}' > blobs.txt
    test -s blobs.txt
    git pack-objects -q cache/objects/pack/pack < blobs.txt
+   git verify-pack cache/objects/pack/pack-*.idx     # fail the build on a damaged pack
    chmod -R a+rX cache
    printf 'FROM scratch\nCOPY cache/objects /objects\n' > Dockerfile.gitcache
    ```
 
    Do not run it between 03:00 and 05:00 Europe/Berlin (nightly window).
+
+   Use a fresh `--depth 1` checkout, so only the current files go in. The image copies `cache/objects` and nothing
+   else: no `.git/config`, no token. Stale image: harmless, jobs download more. Damaged image: caught by
+   `verify-pack` at build time and by the digest pin at pull time; how `git` behaves with a damaged pack was not tested.
 2. **Test pod, before touching the runners.** Create `git-cache-test` in `ci-runner` with the runner's Playwright
    image, its security context, `imagePullSecrets: [{name: the-ninth-banner-git-credential}]` and the volume below,
    running `ls -l /git-cache/objects/pack && git --version`. Record the pull time and watch etcd during the pull.
