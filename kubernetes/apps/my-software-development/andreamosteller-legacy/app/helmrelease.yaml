@@ -33,7 +33,7 @@ spec:
               repository: ghcr.io/nachtschatt3n/andreamosteller-site
               # Tracks the `latest` build; the digest is bumped by ./image-automation.yaml.
               tag: latest # {"$imagepolicy": "my-software-development:andreamosteller-legacy:tag"}
-              digest: sha256:77c67add0b36474c2631136525fac34ed097d61c35020a8326678d1e0c7ef6fd # {"$imagepolicy": "my-software-development:andreamosteller-legacy:digest"}
+              digest: sha256:e5d5f9a8a5282afbf571098b0d6704a1ac8709a48f9ad554b899cd7cac7d8526 # {"$imagepolicy": "my-software-development:andreamosteller-legacy:digest"}
               pullPolicy: IfNotPresent
             env:
               TZ: ${TIMEZONE}
