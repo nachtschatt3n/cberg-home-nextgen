@@ -7,90 +7,50 @@ pr: null                              # No Renovate PR exists or can exist: this
                                       # understands; it has no opinion about which KIND of
                                       # source holds the chart.
 kind: infra
-current: "28 HTTP HelmRepository chart sources (all 28 referenced by a HelmRelease) + 9 type:oci HelmRepository + 4 OCIRepository (ONE is this plan's: network/k8s-gateway; three are the ARC runner charts from the gha-fleet work) + 4 GitRepository (flux-system, csi-driver-smb, oc8, plex) — re-measured live 2026-12-12 (unchanged since 2026-11-03). Stage 1 is COMPLETE (the last orphan, external-secrets, was deleted by 67216b3b / F-fb2cc8a2 on 2026-10-23); stage 2 executed by another route (GitRepository); plex moved to a GitRepository (102ec800). Flux distribution v2.9.6 (source-controller v1.9.6, helm-controller v1.6.5); flux-operator/flux-instance charts 0.64.0; local CLIs flux v2.10.1 (operator-approved ahead of the distribution 2026-12-01) and helm v4.3.2 (mise pins)."
-target: "every referenced chart with an immutable OCI source migrated to OCIRepository pinned by tag AND digest; the rest explicitly parked with a named reason — delivered in 11 stages, each independently abandonable. The sun-attended:2026-12-20 slot carries STAGE 3 ONLY (six releases: four restart nothing, falco and node-feature-discovery each restart once), and starts ONLY if the section 2(0) etcd gate prints PASS lease5xx and PASS alert-inactive at window start; otherwise it is deferred with the measured values recorded. Each release then proceeds when Step 0b prints G3-NON-REGRESSION and the fresh operator GO in section 1.00 is recorded."
+current: "25 HTTP HelmRepository chart sources (all referenced by a HelmRelease) + 9 type:oci HelmRepository + 9 OCIRepository (six are this plan's: network/k8s-gateway, kube-system/intel-device-plugins-{operator,gpu,npu}, kube-system/node-feature-discovery, office/paperless-ngx; three are the ARC runner charts from the gha-fleet work) + 4 GitRepository (flux-system, csi-driver-smb, oc8, plex) - measured live 2026-12-23. Stages 0 (3 of 4 items), 1 and 2 are done; STAGE 3 IS 5 OF 6 DONE (2026-12-20); ONLY falco is left in it. Flux distribution v2.9.6 (source-controller v1.9.6, helm-controller v1.6.5); flux-operator/flux-instance charts 0.64.0; local CLIs flux v2.10.1 and helm v4.3.2 (mise pins)."
+target: "every referenced chart with an immutable OCI source migrated to OCIRepository pinned by tag AND digest; the rest explicitly parked with a named reason - delivered in 11 stages, each independently abandonable. THE NEXT SLOT CARRIES ONE COMMIT: security/falco 9.2.2 (the Stage 3 remainder), same chart bytes, one falco DaemonSet roll. It starts ONLY if the section 2(0) etcd gate prints PASS twice AND section 1.00 step 3 (falco sink, before the commit) prints FALCO-SINK-OK."
 update_type: refactor
-risk: high                            # NOT from any single stage. Two drivers, both
-                                      # measured, both in §1: (a) the migration ROLLS the
-                                      # workload — 9 releases / 17 workloads in stages 3-6 restart
-                                      # (re-measured 2026-11-03 with the build-metadata method,
-                                      # §1.0), and the set includes the CNI DaemonSet,
-                                      # longhorn-manager, the cert-manager webhook and the SSO
-                                      # server; (b) every stage edits the Kustomization that
-                                      # gates delivery for the whole cluster. Per-stage risk is
-                                      # in the stage table — stages 0, 1, 3 and 4 are genuinely
-                                      # low. The Stage 3 slice (sun-attended:2026-12-20) is low risk; two of its six releases (falco, node-feature-discovery) restart once.
-                                      # 2026-12-12: an unstable etcd makes even Stage 3 unsafe (Flux controllers lose leader
-                                      # election and restart mid-reconcile: all six restarted together 2026-12-09T01:01Z),
-                                      # hence the hard etcd gate in section 2(0).
-est_duration_min: 100                 # RE-SCOPED 2026-11-03 from 30 (per stage) to the figure for
-                                      # the ONE slice this window carries: Stage 3 = intel x3,
-                                      # paperless-ngx ~10 min each, node-feature-discovery and falco
-                                      # ~20 each (post-roll gates), + 20 overhead (section 1.00). Later stages are separate slices with their own
-                                      # figures in §3.1 and need their own window; the whole
-                                      # programme (~6h) must never be scheduled as one unit.
+risk: medium                          # For the NEXT SLOT (falco only): byte-identical chart, git-revert rollback, but it
+                                      # restarts the runtime-security sensor once per node and edits the cluster-meta
+                                      # gate. The PROGRAMME is high: stages 5-6 roll SSO, the CNI, longhorn-manager
+                                      # and the cert-manager webhook. Set risk back to high in the revision that
+                                      # slots any of them.
+est_duration_min: 40                  # falco only: ~10 pre-checks + ~10 render/edit/commit + ~20 roll and post-roll gates.
+                                      # Later stages have their own figures in section 3.1 and need their own window.
 needs_reboot: false                   # No node reboot anywhere in this plan. But see §6:
                                       # a Talos roll RESTARTS source-controller, which is
                                       # the event this plan exists to survive, so it must
                                       # not share a window with one.
 touches:
-  namespaces: [flux-system, kube-system, cert-manager, storage, network, monitoring, office, ai, security]
-  # Namespaces of the stages that are executable (3, 4, 5, 6, 10). Stage 7's ten HTTP-only charts
-  # (databases, media, home-automation, default, office) and unpoller (monitoring, stage 8) are
-  # PARKED; whichever slice un-parks them adds its own namespaces in its own plan revision.
+  # SCOPED TO THE NEXT SLOT (falco). Whoever slots a later stage MUST first restore that stage's namespaces, resources,
+  # shared tokens and conflicts from section 6 "Later-stage frontmatter", and send the plan through review again.
+  namespaces: [flux-system, security]
   resources:
-    - "kustomization/cluster-meta (spec.wait:true — EVERY stage removes members from the gate that blocks cluster-apps)"
-    - "helmrepository/* in flux-system (28 HTTP objects: 17 replaced by stages 3-6, 1 blocked (unpoller), 10 parked (stage 7))"
-    - "ocirepository/* (NEW, one per migrated app, in the app's own namespace)"
-    - "helmrelease/* (up to 19 releases switch spec.chart.spec -> spec.chartRef across stages 3-6; stage 3 = 6 of them)"
-    - "helmrelease/kube-system/intel-device-plugin-{operator,gpu,npu}, helmrelease/kube-system/node-feature-discovery, helmrelease/office/paperless-ngx, helmrelease/security/falco (STAGE 3 — the 12-20 slice; ONLY falco (daemonset, 3 pods) and node-feature-discovery (worker daemonset + master deployment) restart, once each)"
-    - "daemonset/cilium + deployment/cilium-operator (stage 6, ROLL)"
-    - "daemonset/longhorn-manager + deployment/longhorn-{ui,driver-deployer} (stage 6, ROLL — 79 volumes)"
-    - "deployment/cert-manager{,-webhook,-cainjector} (stage 6, ROLL — webhook gap = Certificate admission failures)"
-    - "deployment/authentik-{server,worker} + statefulset/authentik-postgresql (stage 5, ROLL — SSO)"
-    - "deployment/grafana, deployment+statefulset/open-webui, deployment/anythingllm, deployment/nextcloud, deployment/otel-operator + daemonset/otel-operator-daemon-collector (stage 5, ROLL)"
-    - "runbooks/check-all-versions.py + runbooks/coverage.py (Stage 0 — chartRef blindness; DONE 97c3e913)"
-    - "fluxinstance/flux spec.kustomize.patches (Stage 10 — emptyDir sizeLimit)"
-  shared: [flux-sources, cni-adjacent, cert-manager, storage/longhorn, monitoring, authentik, public-dns, node-power-thermal]
+    - "kustomization/cluster-meta (spec.wait:true; the commit removes one member, helmrepository/falcosecurity)"
+    - "helmrepository/falcosecurity (flux-system, deleted)"
+    - "ocirepository/falco (security, NEW)"
+    - "helmrelease/falco (security, spec.chart.spec -> spec.chartRef)"
+    - "daemonset/falco (security, ROLLS once, 3 pods, maxUnavailable 1)"
+  shared: [flux-sources]
 depends_on: []
 conflicts_with:
-  # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - nextcloud-mcp-0.263.0             # (b) re-added 2026-12-14 after verify: stage 3 edits cluster-meta under its delivery/rollback (§6)
-  - absenty-drop-npm-runtime          # (b) Stage 6 rolls cilium under the arc-build runner's egress mid-build
-  - anythingllm-1.20                  # (a)+(b) same HR/Deployment: Stage 5 moves helmrelease/ai/anythingllm to chartRef and rolls it
-  - app-template-5.4.0                # (b) swaps flux-source layer + rolls cilium/longhorn; (c) etcd gates unjudgeable after write burst
-  - authentik-2026.11.0               # (a)+(b) same HR helmrelease/kube-system/authentik (chartRef) + chart-source swap
-  - bitnamilegacy-exit-nextcloud-db   # (a) same HR/file helmrelease/office/nextcloud; Stage 5 gate points at its mariadb STS
-  - edot-collector-0.167.0            # (b) flux-source swap + cilium/longhorn roll under edot PVC; (c) Stage 5 otel rolls
-  - envoy-gateway-1.10.1              # (b) Stage 6 rolls cilium (LB-IPAM/L2 for gateway VIPs) + cert-manager under the data plane
-  - flux-fleet-0.65.0                 # (a)+(b) both edit fluxinstance/flux; flux source-layer swap
-  - flux-reconciler-impersonation     # (a)+(b) both edit fluxinstance/flux + cluster-meta; swaps controller identity
-  - helm-drift-detection              # (a)+(d) same 6 Stage 3 HRs; Step 1 baseline must be taken after its P1 commit
-  - etcd-timeouts-5000-500            # (b)+(c) etcd/apiserver restarts break the §2(0) etcd gate
-  - talos-linux-1.14.6                # (b) node roll restarts source-controller/etcd, rebuilds Longhorn replicas
-  - longhorn-1.13.0                   # (a)+(b) same helmrelease/longhorn (Stage 6); one-way storage-layer swap
-  - intel-fleet-0.37.3                # (a) same three intel-device-plugin helmrelease.yaml files
-  - kube-prometheus-stack-94.7.1      # (c) kps upgrade moves the §2(0) etcd gate instrument; §1.00 rule 5
-  - longhorn-priority-class-critical  # (a)+(b) same helmrelease/longhorn; full storage downtime
-  - grafana-14.9.0                    # (a) same helmrelease/grafana (Stage 5 re-source + roll)
-  - redis-fleet-8.12.2                # (a) leg 9 edits helmrelease/open-webui, re-sourced + rolled in Stage 5
-  - mac-tooling-pins-2026-11          # (c) swaps the flux/helm render-validation gate for every commit
-  - mealie-3.32.0                     # (b) cluster-meta wait gate + cilium/longhorn roll under mealie apply/restore
-  - media-naming-p3                   # (b) cilium/longhorn-manager/flux-source rolls under its in-window Jobs + checks
-  - memgraph-3.15.0                   # (b) flux-source/CNI/storage swap under its delivery (bjw-s itself untouched)
-  - otbr-0.4.0                        # (b) Stage 6 rolls longhorn-manager + cilium under otbr (HR itself not re-sourced)
-  - otbr-thread-rcp-recovery          # (b) Stage 6 longhorn/cilium roll under otbr-data attach + hostNetwork pod
-  - pgvector-fleet-1.0.0              # (b) cluster-meta wait gate + longhorn/cilium roll under its git-revert rollback
-  # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
-  # plan-refine 2026-12-19: dead ref(s) plex-1.43.6.11212 pruned
-  # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
-  # plan-refine 2026-12-22: dead ref(s) open-webui-0.14.0, nextcloud-notify-push-35.0.4, music-assistant-server-2.11.0 pruned
+  # 2026-12-23: re-derived for the falco-only slot. The stage 5/6 conflicts moved to section 6 (restore them with the stage).
+  - nextcloud-mcp-0.263.0             # (b) cluster-meta (wait:true) edited under its delivery/rollback (re-added 2026-12-14 after verify)
+  - mealie-3.32.0                     # (b) same: cluster-meta wait gate under its apply/restore
+  - app-template-5.4.0                # (b) swaps the flux-source layer; (c) its write burst makes the 2(0) etcd gate unjudgeable
+  - flux-fleet-0.65.0                 # (b) swaps the Flux source layer that must fetch the new OCIRepository
+  - flux-reconciler-impersonation     # (a)+(b) edits cluster-meta; swaps controller identity
+  - helm-drift-detection              # (a) edits helmrelease/falco (adds spec.driftDetection)
+  - etcd-timeouts-5000-500            # (b)+(c) etcd/apiserver restarts break the 2(0) etcd gate
+  - talos-linux-1.14.6                # (b) node roll restarts source-controller, etcd and every falco pod
+  - longhorn-1.13.0                   # (b) storage-layer swap under the wazuh-manager PVC the sink gate reads
+  - longhorn-priority-class-critical  # (b) full storage downtime, same PVC
+  - kube-prometheus-stack-94.7.1      # (c) moves the instrument of the 2(0) etcd gate
+  - mac-tooling-pins-2026-11          # (c) swaps the flux/helm binaries that validate the render
+  - wazuh-5.0.0                       # (c) replaces the sink the falco gate reads; its own Falco-ingest gate reads falco
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
-capability_change: true                # Stage 9 gives Flux chart-provenance ENFORCEMENT it
-                                       # does not have today (spec.verify fails CLOSED), and
-                                       # Stage 10 adds an eviction limit (emptyDir sizeLimit).
-                                       # Stage 3 alone (the 12-20 slice) is same-behaviour; the
-                                       # programme as a whole is not, so this stays true.
+capability_change: true                # PROGRAMME value: stage 9 adds spec.verify enforcement, stage 10 an eviction limit.
+                                       # The falco slot alone changes no behaviour (it would be false).
 rollback_class: git-revert
 finding_refs: [F-0e310ef2, F-764e4fc3]   # both RESOLVED (102ec800 / 2026-09-20); kept as provenance -- no open driver
 premises:
@@ -102,26 +62,26 @@ premises:
     why: "The whole plan exists because cluster-meta wait:true blocks cluster-apps; if that changed, the risk model changed."
     run: kubectl get kustomization cluster-meta -n flux-system -o jsonpath='{.spec.wait}'
     expect_exact: "true"
-  - id: http-helmrepos-28
-    why: "Scope is 28 HTTP HelmRepositories, all referenced (external-secrets was deleted by 67216b3b). Fewer means a stage ran outside this plan; more means a new HTTP source appeared."
+  - id: http-helmrepos-25
+    why: "Scope is 25 HTTP HelmRepositories (28 minus intel, node-feature-discovery, gabe565, deleted 2026-12-20). 24 means falco already moved; any other number means a source changed outside this plan."
     run: kubectl get helmrepository -A -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}' | grep -c '^$'
-    expect_exact: "28"
+    expect_exact: "25"
   - id: oci-helmrepos-9
     why: "The legacy type:oci HelmRepositories are out of scope; a tenth means someone chose the type:oci fallback of §1.4 for a stage."
     run: kubectl get helmrepository -A -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}' | grep -c '^oci$'
     expect_exact: "9"
   - id: ocirepository-exact-set
-    why: "Exactly four OCIRepositories exist: k8s-gateway (this plan's one migration) plus three ARC runner charts (gha-fleet, NOT this plan). Any other name means a stage ran outside this plan; a missing one means a source was lost."
+    why: "Nine OCIRepositories: six from this plan (k8s-gateway, three intel, node-feature-discovery, paperless-ngx) and three ARC runner charts. security/falco in the list means the falco commit already landed; a missing name means a source was lost."
     run: kubectl get ocirepository -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{end}'
-    expect_exact: "arc-build/gha-runner-scale-set arc-system/gha-runner-scale-set-controller ci-runner/gha-runner-scale-set network/k8s-gateway"
+    expect_exact: "arc-build/gha-runner-scale-set arc-system/gha-runner-scale-set-controller ci-runner/gha-runner-scale-set kube-system/intel-device-plugins-gpu kube-system/intel-device-plugins-npu kube-system/intel-device-plugins-operator kube-system/node-feature-discovery network/k8s-gateway office/paperless-ngx"
   - id: gitrepository-exact-set
     why: "The GitRepository chart sources are csi-driver-smb (stage 2, done), plex (done) and oc8, plus flux-system itself; a fifth means a stage-7 chart moved outside this plan."
     run: kubectl get gitrepository -A -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}'
     expect_exact: "csi-driver-smb flux-system oc8 plex"
-  - id: stage3-releases-still-http
-    why: "Stage 3 migrates exactly six releases whose sourceRef is intel (3), node-feature-discovery, gabe565 or falcosecurity. Fewer than six means part of the slice already ran."
-    run: kubectl get helmrelease -A -o jsonpath='{range .items[*]}{.spec.chart.spec.sourceRef.name}{"\n"}{end}' | grep -c -x -e intel -e node-feature-discovery -e gabe565 -e falcosecurity
-    expect_exact: "6"
+  - id: falco-still-http
+    why: "The one Stage 3 release left. Empty output (which fails) means falco is already on chartRef."
+    run: kubectl get helmrelease falco -n security -o jsonpath='{.spec.chart.spec.sourceRef.kind}/{.spec.chart.spec.sourceRef.name}'
+    expect_exact: "HelmRepository/falcosecurity"
   - id: chartref-roll-still-observed
     why: "§1.4's roll prediction rests on the build-metadata chart label."
     run: kubectl get deploy k8s-gateway -n network -o jsonpath='{.spec.template.metadata.labels.helm\.sh/chart}'
@@ -135,44 +95,25 @@ premises:
     run: kubectl get fluxinstance flux -n flux-system -o jsonpath='{.spec.distribution.version}'
     expect_exact: "v2.9.6"
   - id: falco-checksum-config-prefix
-    why: "Section 1.00's falco figures (the predicted checksum change and the 34/34/3/3/3 baseline) were measured against this pod-template checksum; a different prefix means the falco release changed (a Step 0 chart bump?) and the restart prediction must be re-derived."
+    why: "The predicted restart (checksum/config 2bd4ff4b -> 135ba72d) was rendered against this pod-template checksum; a different prefix means the falco release or its rules changed and the prediction must be re-derived."
     run: kubectl get ds falco -n security -o jsonpath='{.spec.template.metadata.annotations.checksum/config}'
     expect_matches: "^2bd4ff4b"
-  - id: nfd-worker-checksum-config-prefix
-    why: "Same for node-feature-discovery: the worker DaemonSet's pod-template checksum/config prefix measured 2026-11-03."
-    run: kubectl get ds node-feature-discovery-worker -n kube-system -o jsonpath='{.spec.template.metadata.annotations.checksum/config}'
-    expect_matches: "^c66cab76"
+  - id: falco-steady-signal-ready
+    why: "The falco sink gate can only pass because nic-link-watchdog pings from every node about every 10 s and each ping is a falco alert. Fewer than 3 ready pods = a node without the steady signal."
+    run: kubectl get ds nic-link-watchdog -n kube-system -o jsonpath='{.status.numberReady}/{.status.desiredNumberScheduled}'
+    expect_exact: "3/3"
+  - id: falco-steady-signal-probing
+    why: "In mode paused the watchdog does not probe, so the steady signal stops and the sink gate falls back to the sparse natural rate."
+    run: kubectl get configmap nic-link-watchdog-mode -n kube-system -o jsonpath='{.data.mode}'
+    expect_matches: "^(active|bounce|observe)$"
   - id: source-controller-emptydirs-unbounded
     why: "Stage 10 exists because both emptyDir volumes have no sizeLimit; once a limit is set this stage is done and must not be re-run."
     run: kubectl get deploy source-controller -n flux-system -o jsonpath='{.spec.template.spec.volumes[*].emptyDir}'
     expect_exact: "{} {}"
-# review lapsed 2026-12-20 (partial execution changed the premises); was ready-for-go@2026-12-12   # plan-reviewer round 3 (2026-12-12): ready-for-go, 0 blocking; premises 13/13 PASS; denycheck.py replaces the unfailable grep (known-bad cases shown); HUMAN-GATED weekend_attended
-status: draft    # 2026-12-20 sun-attended (cron, unattended, operator GO of 2026-12-12, etcd gate PASS 84 -> 56): Stage 3 PARTIAL,
-                  # 5/6 moved and verified: operator 37df1c2d8, gpu 9925a20d2, npu 5898814cd, node-feature-discovery bba027b5c
-                  # (worker + master rolled once, as predicted), paperless-ngx c43ffde8b. FALCO NOT MOVED: its pre-commit sink
-                  # gate printed FALCO-SINK-FAIL (5 alerts from one node in 10 min; nuc14-01/-03 only alert in bursts, 6-8 per 2 h),
-                  # so the plan's ABORT applied. Re-plan: a sink gate that works at the real alert rate, before AND after the roll
-                  # (the 10-minute post-roll poll has the same flaw), new baselines/premises (25 HTTP + 9 oci HelmRepositories,
-                  # 9 OCIRepositories, 1 Stage 3 release left), fresh review, fresh GO, new window.
-                  # PRIOR: vetted    # 2026-12-12 final scheduler: vetted after round-3 review (ready-for-go). Still needs a fresh operator GO for
-                  # sun-attended:2026-12-20 (section 1.00 text) AND the hard etcd gate (section 2(0)) must PASS at window start
-                  # (it FAILED on 2026-12-12: lease5xx_6h=1066.57, alert firing -> the slice would defer). Before the window:
-                  # confirm no new kps/flux-fleet plan took 12-20; take the baseline after helm-drift-detection (sat 12-19).
-                  # PRIOR: 2026-12-12 final scheduler: round-2 review NEEDS-FIX (1 blocking: Step 6 deny-rule grep cannot fail and its
-                  # comment wrongly says no Stage 3 chart is deny-listed; *intel-device-plugin* covers all three Intel releases ->
-                  # replace with the reviewer's denycheck script). Window 12-20 KEPT as the operator's reservation, but the plan is
-                  # NOT runnable there until fixed, re-reviewed and vetted.
-                  # 2026-12-12 round-2 fixes APPLIED (blocking + 8 corrections; denycheck.py hardened to compare patch/minor/major
-                  # and refuse an unreadable policy). Awaiting a fresh plan-reviewer pass; still draft, not vetted.
-                  # RE-PLANNED 2026-12-12 (operator decision): back to draft for a fresh plan-reviewer pass. The 2026-11-03
-                  # ready-for-go review (2419784a) no longer covers this text: new window, new hard etcd gate (section 2(0)),
-                  # helm CLI now v4.3.2, conflicts_with re-derived. HUMAN-GATED: needs a fresh operator GO for 12-20 (§1.00).
-window: null   # released 2026-12-20 after the partial run; was sun-attended:2026-12-20   # MOVED 2026-12-12 from sun-attended:2026-12-13 on operator decision (etcd). 2026-12-14 post-verify fix: ALONE in the slot again (§6); nextcloud-mcp moved to sat-attended:2027-01-16.
-                                       # too unstable; run on 12-20 only if etcd has calmed"). History: scheduled 2026-10-05; moved 2026-11-02 from
-                                       # sun-attended:2026-11-22 (talos-linux-1.14.5); moved 2026-12-12 to 12-20. Slot checked 2026-12-12 with
-                                       # maintenance-plan.py --open: no other plan holds sun-attended:2026-12-20; helm-drift-detection holds sat 12-19.
-                                       # HUMAN-GATED (autonomy_override, capability change) -> operator GO (the GO text is in §1.00 and includes the falco and NFD restarts). This slot carries
-                                       # STAGE 3 ONLY, starts only when the etcd gate passes (§2(0)), and each release proceeds iff its Step 0b prints G3-NON-REGRESSION; D1 is a separate policy question, not a prerequisite.
+status: draft    # RE-PLANNED 2026-12-23 for what remains (falco). Needs a fresh plan-reviewer pass, a fresh operator GO (section 1.00) and a window.
+                 # HISTORY: sun-attended 2026-12-20 moved 5 of 6 Stage 3 releases: operator 37df1c2d8, gpu 9925a20d2, npu 5898814cd,
+                 # node-feature-discovery bba027b5c, paperless-ngx c43ffde8b. falco aborted at its own pre-commit sink gate.
+window: null     # HISTORY: 2026-10-05 .. 2026-12-20 several sun-attended slots; released after the partial run of 2026-12-20.
 autonomy_override: human-gated         # Staged programme; est_duration_min is per slice; the
                                        # riskiest stages roll the CNI and storage. The scheduler
                                        # must not treat this as one unit.
@@ -189,156 +130,140 @@ sops_refs:
   - docs/sops/authentik.md
   - docs/sops/flux-upgrade.md
   - docs/sops/flux-dependency-revision-gate.md
-needs_replan: "partial execution 2026-12-20: only falco of Stage 3 is left; premise-fail http-helmrepos-28, ocirepository-exact-set, stage3-releases-still-http, nfd-worker-checksum-config-prefix; falco sink gate cannot pass at the real alert rate"
-needs_replan_since: "2026-12-20"
-generated: "2026-09-11"
-replanned: "2026-12-12"   # history: re-planned 2026-12-12 on operator decision (moved 12-13 -> 12-20, hard etcd gate added,
-                          # every premise re-verified live; record in §1.000). Previous re-plan 2026-11-03 (§1.0).
+generated: "2026-12-23"
+replanned: "2026-12-23"   # first written 2026-09-11; earlier re-plans 2026-11-03 (section 1.0) and 2026-12-12
 ---
 
 # Migrate HTTP chart sources to OCIRepository + HelmRelease.chartRef
 
 ## 1. Summary & why held
 
-### 1.000 Re-plan record, 2026-12-12 (operator decision; overrides every date and gate below that disagrees)
+### 1.000 Re-plan record, 2026-12-23 (overrides every date, count and gate below that disagrees)
 
-**Decision.** The operator moved Stage 3 off `sun-attended:2026-12-13` ("etcd too unstable") to
-`sun-attended:2026-12-20`, to run **only if etcd has calmed**. Stages 4-7 stay unslotted. The plan
-goes back to `status: draft` for a fresh review, stays HUMAN-GATED, and needs a fresh operator GO
-naming 12-20 (GO text in §1.00).
+**What is done.** On `sun-attended:2026-12-20` the etcd gate passed (lease 5xx 84 -> 56) and five of the six
+Stage 3 releases moved and verified:
 
-**Why etcd matters to a chart-source move.** Under the current etcd stalls every leader-elected
-controller misses its lease renewal and exits: all six Flux controllers plus flux-operator
-terminated together (exit 1) at `2026-12-09T01:01:15Z`, and each Flux controller container has
-restarted 10 times since 2026-10-25. A helm-controller restart in the middle of a Stage 3 upgrade
-can leave a release in a pending Helm state, and a source-controller restart mid-fetch makes
-Assertion 1 (fresh artifact) unattributable. The `cluster-meta` gate makes any such failure
-cluster-wide. So the slice must not start while etcd is stalling.
-
-**The hard gate (§2(0), deliberately NOT a premise: plan-refine would flag a by-design failure as needs_replan and dispatch a planner).**
-At window start, and again before each of the six commits:
-
-1. `sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[6h])) < 500` (the expression
-   of alert `EtcdLeaseRenewalErrorsHigh`, `kubernetes/apps/monitoring/kube-prometheus-stack/app/etcd-alerts.yaml`), and
-2. the rule `EtcdLeaseRenewalErrorsHigh` reads `inactive` in Prometheus (not `pending`, not `firing`).
-
-If either fails: **do not start** (or stop before the next commit), record both values in the
-window record and defer. Do not relax the threshold to make the window run.
-
-**The gate fails today, as it should (measured 2026-12-12 ~13:25Z):**
-
-| reading | value | verdict |
+| release | commit | restarted |
 |---|---|---|
-| lease 5xx, 6h, cluster-wide | **971.44** (code 500: 419.6; code 504: 551.8) | FAIL (>= 500) |
-| rule `EtcdLeaseRenewalErrorsHigh` state | **firing** (`ALERTS{…} alertstate=firing` = 1) | FAIL |
-| negative control: same query on non-existent metric `apiserver_request_totalx` | `null` | fails closed |
-| negative control: `rules?rule_name[]=NoSuchRuleXyz` | empty output | fails closed |
+| `intel-device-plugin-operator` / `-gpu` / `-npu` | `37df1c2d8` / `9925a20d2` / `5898814cd` | nothing |
+| `node-feature-discovery` | `bba027b5c` | worker + master once, as predicted |
+| `paperless-ngx` | `c43ffde8b` | nothing |
 
-**Every premise re-verified live 2026-12-12** (`plan-premises.py flux-oci-chart-sources`: 13/13 PASS
-(reviewer re-run 2026-12-12; re-run again after the round-2 fixes, 13 premises PASS); values read directly):
+**What is left in Stage 3: `security/falco` only.** It was not touched: its pre-commit sink gate printed
+`FALCO-SINK-FAIL`, so the plan aborted that release. Stages 4-10 are unchanged and unslotted.
 
-| premise | live 2026-12-12 |
-|---|---|
-| `etcd-lease-rule-loaded` (added in the 2026-12-12 review fix; replaces the two etcd premises, which moved to §2(0) only) | `EtcdLeaseRenewalErrorsHigh` (group `etcd-stalls`, one rule) |
-| `cluster-meta-still-gates` | `true` |
-| `http-helmrepos-28` / `oci-helmrepos-9` | 28 / 9 (37 HelmRepositories in total) |
-| `ocirepository-exact-set` | `arc-build/gha-runner-scale-set arc-system/gha-runner-scale-set-controller ci-runner/gha-runner-scale-set network/k8s-gateway` |
-| `gitrepository-exact-set` | `csi-driver-smb flux-system oc8 plex` |
-| `stage3-releases-still-http` | 6 (intel ×3 at 0.37.1, node-feature-discovery 0.20.1, paperless-ngx 0.24.1, falco 9.2.2: same pins as 11-03) |
-| `chartref-roll-still-observed` | `k8s-gateway-3.7.2_3783b0b4bc41` |
-| `unpoller-still-2.4.0` | `unpoller=2.4.0` |
-| `flux-distribution-v2.9.6` | `v2.9.6` (source-controller v1.9.6, helm-controller v1.6.5) |
-| `falco-checksum-config-prefix` | `2bd4ff4b…` |
-| `nfd-worker-checksum-config-prefix` | `c66cab76…` |
-| `source-controller-emptydirs-unbounded` | `{} {}` |
+**Why the old falco gate could not pass.** It assumed 2-3 alerts per node per minute and required all three nodes
+to alert inside 10 minutes. Measured 2026-12-23 over 12 days of Wazuh `alerts.json`, using falco's own `evt.time`:
 
-Other live facts that changed since 2026-11-03:
+| period | alerts per node per hour | longest silence on one node | 10-min windows with all 3 nodes alerting |
+|---|---|---|---|
+| 12-11 00:00 to 12-20 22:00Z (natural stream) | 21-31, in bursts | 496-759 min | **21.7 %** (619/2855) |
+| since 12-20 22:20Z (with `nic-link-watchdog`) | 367-381, steady | 0.8-1.7 min | **100 %** (633/633) |
+| same period, watchdog alerts removed | 8-21, in bursts | 85-441 min | 8.1 % (51/633) |
 
-- **flux-operator / flux-instance charts are 0.64.0** (operator image v0.64.0); `flux-fleet-0.64.1`
-  (draft, 0.64.0 -> 0.64.1, distribution unchanged) is the only live Flux bump draft. It edits neither
-  a Stage 3 file nor the distribution, so there is no ordering dependency (`depends_on` stays empty),
-  but it restarts the operator pod: it is in `conflicts_with` so the two never share a slot.
-  `flux-fleet-0.63.0`, `0.63.1` and `0.64.0` are still `draft` although the cluster already runs 0.64.0:
-  stale, to be retired by their owner (not this plan).
-- **Local CLIs moved:** `flux` v2.10.1 (operator-approved ahead of the distribution, `.mise.toml`) and
-  **`helm` v4.3.2** (was v3.22.1). §2(5b) and the §3.2 Step 4 note are updated. Re-dry-run 2026-12-12 with
-  helm 4.3.2 (read-only, scratch dir): **falco** deployed tarball and OCI tarball byte-identical
-  (sha256 `b8a1aa98…`), old/new renders 10 objects / 744 lines each, `render.diff` empty, OCI manifest
-  digest `sha256:08cd4fd5…` (unchanged since 11-03), old-render `checksum/config` = the live `2bd4ff4b…`,
-  `rollpred.py` prints the two predicted `WILL ROLL: DaemonSet/falco …checksum/config` / `…checksum/rules`
-  lines; **paperless-ngx** tarballs byte-identical (`f9f43cda…`), renders 2 objects / 240 lines,
-  `render.diff` empty, `ROLL-PREDICTION: none`. The reviewer re-rendered all six 2026-12-12 with helm 4.3.2:
-  deployed vs OCI tarballs are byte-identical for falco, gpu, npu and paperless-ngx; operator and NFD are
-  repackages with identical renders. rollpred: falco 2 `WILL ROLL` (`checksum/config`, `checksum/rules`); NFD
-  worker + master `WILL ROLL` plus the prune-Job hook line; operator, gpu, npu and paperless-ngx none. The
-  window's Step 4 renders every release anyway. All six OCI charts resolve at the live pins
-  (`helm show chart oci://… --version <pin>` printed the version for each).
-- **Census:** HelmCharts 119 (was 109); source-controller `/data` 37.1 MB, `find /data/helmchart -type f` = 238;
-  `nodesnap.sh` 12 rows; falco DS `34 34 3 3 3`, NFD worker `5 5 3 3 3`, NFD master `5 5 1 1 1` (identical to 11-03).
-- **Every object a Stage 3 command names exists** (checked 2026-12-12): HelmRepositories `intel`,
-  `node-feature-discovery`, `gabe565`, `falcosecurity` (all Ready); HelmCharts `kube-system-intel-device-plugin-{operator,gpu,npu}`,
-  `kube-system-node-feature-discovery`, `office-paperless-ngx`, `security-falco`; DaemonSets
-  `intel-gpu-plugin-intel-gpu-plugin`, `intel-npu-plugin-intel-npu-plugin`, `node-feature-discovery-worker`,
-  `security/falco`; Deployments `node-feature-discovery-master`, `inteldeviceplugins-controller-manager`,
-  `office/paperless-ngx`; HTTPRoute `office/paperless-ngx`; Pod `security/wazuh-manager-master-0`;
-  CronJob `storage/daily-backup-all-volumes`; all §1.00 file paths (and `intel-device-plugin/vpu/` still has no `kustomization.yaml`).
-- **`helm-drift-detection` moved to `sat-attended:2026-12-19`** (the eve of this slot; falco's
-  `spec.driftDetection` is still empty today). Window-agent rule 4 is updated accordingly.
-- **No sweep finding** names this plan's subject beyond the two resolved provenance refs
-  (`finding list --grep` for `chart source`, `HelmRepository`, `OCIRepository`, `flux-oci`, `EtcdLease`, 2026-12-12).
+A longer wait does not rescue the natural stream: even 120-minute windows reached only 72 %.
+What changed is `kube-system/nic-link-watchdog` (created 2026-12-20T22:16Z, one pod per node). Each of its pings,
+one about every 10 s, trips the falco rule "Redirect STDOUT/STDIN to Network Connection in Container".
+Delivery from kernel event to Wazuh is p50 1 s, p99 2 s, worst seen 168 s.
 
-### 1.00 Stage 3 execution brief — the 2026-12-20 window (read this first, then §3.2 for step detail)
+**The replacement gate** (`falco_gate.sh` + `falco_sink.py`, section 8) uses that steady signal and:
 
-**What it does.** Moves six Flux chart sources from an HTTP `HelmRepository` to a digest-pinned `OCIRepository` + `chartRef` (one commit per release). **Four of the six restart nothing; TWO restart workloads** — this corrects the earlier "no workload roll" claim, which was wrong (plan-reviewer, 2026-11-03):
+- counts an alert only by falco's `evt.time`, never by Wazuh's receive time;
+- after the roll, uses each node's own cutoff: the start time of its **new** falco container, so an alert from the old pod cannot pass;
+- needs 20 alerts per node in the last 10 minutes before the commit (about 60 are normal) and 5 per node after the roll (under a minute of signal), polling up to 9 minutes;
+- reports a read that does not reach back to the cutoff as `SINK-READ-BROKEN`, not as a silent node.
 
-| order | release (ns) | files in the commit (`git commit --only` list, exact) | restarts? | extra gate |
-|---|---|---|---|---|
-| 1 | `intel-device-plugin-operator` (kube-system) | `kubernetes/apps/kube-system/intel-device-plugin/app/{ocirepository.yaml (new),kustomization.yaml,helmrelease.yaml}` | no | operator Deployment pod name + `creationTimestamp` unchanged |
-| 2 | `intel-device-plugin-gpu` (kube-system) | `kubernetes/apps/kube-system/intel-device-plugin/gpu/{ocirepository.yaml (new),kustomization.yaml,helmrelease.yaml}` | no | DaemonSet `intel-gpu-plugin-intel-gpu-plugin` pods unchanged + node snapshot identical |
-| 3 | `intel-device-plugin-npu` (kube-system) | `kubernetes/apps/kube-system/intel-device-plugin/vpu/{ocirepository.yaml (new),helmrelease.yaml}` **and** `kubernetes/flux/meta/repositories/helm/{intel.yaml (deleted),kustomization.yaml}`. **`vpu/` has NO `kustomization.yaml`** (Flux auto-generates one, so it picks up the new file by itself): do not name a kustomization path here, `git commit --only` fails on a path that does not exist | no | DaemonSet `intel-npu-plugin-intel-npu-plugin` pods unchanged + node snapshot identical |
-| 4 | `node-feature-discovery` (kube-system) | `kubernetes/apps/kube-system/node-feature-discovery/app/{ocirepository.yaml (new),kustomization.yaml,helmrelease.yaml}` + `kubernetes/flux/meta/repositories/helm/{node-feature-discovery.yaml (deleted),kustomization.yaml}` | **YES: worker DaemonSet (3 pods) + master Deployment** | §4.2 NFD row |
-| 5 | `paperless-ngx` (office) | `kubernetes/apps/office/paperless-ngx/app/{ocirepository.yaml (new),kustomization.yaml,helmrelease.yaml}` + `kubernetes/flux/meta/repositories/helm/{gabe565.yaml (deleted),kustomization.yaml}` | no | pod name + `creationTimestamp` identical; HTTPRoute serves real content |
-| 6 | `falco` (security) | `kubernetes/apps/security/falco/app/{ocirepository.yaml (new),kustomization.yaml,helmrelease.yaml}` + `kubernetes/flux/meta/repositories/helm/{falcosecurity.yaml (deleted),kustomization.yaml}` | **YES: DaemonSet `falco`, 3 pods, `maxUnavailable: 1`** | §4.2 falco row |
+Tested 2026-12-23 (read-only):
 
-**Literal per-release environment** (paste before each release's §3.2 steps; `CHART` is the chart name Step 3 pulls, `OCINAME` the OCIRepository name, `WL` empty unless stated):
+| case | printed | exit |
+|---|---|---|
+| `pre`, live | 61 / 64 / 60 alerts, `FALCO-SINK-OK` | 0 |
+| `post`, simulated roll 3 min ago (pod times substituted, live alerts) | 19 / 18 / 18, `FALCO-SINK-OK` | 0 |
+| `post`, same, one node's alerts removed | `FALCO-SINK-FAIL ... k8s-nuc14-02` | 1 |
+| `post`, no roll happened (live pods) | `ROLL-NOT-DONE` | 2 |
+| replay of 12-20 08:18-08:28Z, the morning the old gate failed | 4 / 6 / 0, `FALCO-SINK-FAIL` | 1 |
+| future cutoff | `FALCO-SINK-FAIL` (all three) | 1 |
+| empty read, or a tail that is too short | `SINK-READ-BROKEN` | 2 |
 
-```bash
-# 1 operator
-export NS=kube-system REL=intel-device-plugin-operator CHART=intel-device-plugins-operator OCINAME=intel-device-plugins-operator REPO=intel OCI_PATH=ghcr.io/intel/helm-charts/intel-device-plugins-operator APPDIR=kubernetes/apps/kube-system/intel-device-plugin/app WL=
-# 2 gpu
-export NS=kube-system REL=intel-device-plugin-gpu CHART=intel-device-plugins-gpu OCINAME=intel-device-plugins-gpu REPO=intel OCI_PATH=ghcr.io/intel/helm-charts/intel-device-plugins-gpu APPDIR=kubernetes/apps/kube-system/intel-device-plugin/gpu WL="ds/intel-gpu-plugin-intel-gpu-plugin"
-# 3 npu
-export NS=kube-system REL=intel-device-plugin-npu CHART=intel-device-plugins-npu OCINAME=intel-device-plugins-npu REPO=intel OCI_PATH=ghcr.io/intel/helm-charts/intel-device-plugins-npu APPDIR=kubernetes/apps/kube-system/intel-device-plugin/vpu WL="ds/intel-npu-plugin-intel-npu-plugin"
-# 4 node-feature-discovery
-export NS=kube-system REL=node-feature-discovery CHART=node-feature-discovery OCINAME=node-feature-discovery REPO=node-feature-discovery OCI_PATH=registry.k8s.io/nfd/charts/node-feature-discovery APPDIR=kubernetes/apps/kube-system/node-feature-discovery/app WL=
-# 5 paperless-ngx
-export NS=office REL=paperless-ngx CHART=paperless-ngx OCINAME=paperless-ngx REPO=gabe565 OCI_PATH=ghcr.io/gabe565/charts/paperless-ngx APPDIR=kubernetes/apps/office/paperless-ngx/app WL=
-# 6 falco
-export NS=security REL=falco CHART=falco OCINAME=falco REPO=falcosecurity OCI_PATH=ghcr.io/falcosecurity/charts/falco APPDIR=kubernetes/apps/security/falco/app WL=
+**The dependency to respect.** If someone allowlists the watchdog in falco's `customRules`, or sets its mode to
+`paused`, the steady signal is gone. An allowlist edit also changes falco's `checksum/config`. Two premises and the
+checksum premise catch this, and the `pre` run proves the signal itself. Section 1.00 has a fallback probe.
+
+**Re-measured live 2026-12-23**
+
+- Sources: 34 HelmRepositories (25 HTTP + 9 oci), 9 OCIRepositories, 4 GitRepositories, 117 HelmCharts; source-controller `/data` 39.2 MB, 234 helmchart files.
+- etcd gate: lease 5xx over 6 h = 239.3 and rule `inactive`: **PASS** today. All Flux controllers at 0 restarts, flux-operator at 1.
+- falco: HelmRelease 9.2.2 at Helm revision 33; DaemonSet `34 34 3 3 3`; checksums `2bd4ff4b` (config) and `ceb01812` (rules); `spec.driftDetection` empty.
+- falco chart: deployed and OCI tarballs byte-identical (sha256 `b8a1aa98...`), 10 objects / 744 lines each, render diff empty; OCI manifest digest still `sha256:08cd4fd5...`.
+- Roll prediction: exactly two `WILL ROLL` lines, `DaemonSet/falco` `checksum/config` -> `135ba72d...` and `checksum/rules` -> `b1a497d5...`.
+- Edit rehearsal: `migrate.py` on a scratch copy changed exactly the five files in section 1.00; both kustomizations build; `srcrefs.py falcosecurity` went 1 -> 0; `denycheck.py` printed `DENY-MATCH-SAME`.
+- **Not re-run:** Step 0b (G3 probe), because it spends the shared GitHub API quota. The window runs it.
+
+### 1.00 Execution brief for the next slot: falco (read this first, then section 3.2 for step detail)
+
+**What it does.** One commit moves `security/falco` from `HelmRepository/falcosecurity` to a digest-pinned
+`OCIRepository`. The chart bytes, images and values do not change. The DaemonSet rolls once, one node at a time,
+because helm-controller adds the digest to the chart version and falco's config checksums include that label.
+Each node has a short detection gap while its falco pod restarts. `Deployment/falco-k8s-metacollector` must not restart.
+
+**Files in the commit (exact `--only` list):**
+
+```
+kubernetes/apps/security/falco/app/ocirepository.yaml          (new)
+kubernetes/apps/security/falco/app/kustomization.yaml
+kubernetes/apps/security/falco/app/helmrelease.yaml
+kubernetes/flux/meta/repositories/helm/falcosecurity.yaml      (deleted; falco is its only user)
+kubernetes/flux/meta/repositories/helm/kustomization.yaml
 ```
 
-**Do NOT delete `intel.yaml` in commits 1 and 2.** Three HelmReleases (`intel-device-plugin-{operator,gpu,npu}`) use `HelmRepository/intel`; deleting it after the first would leave the other two without a source, inside the `cluster-meta` gate. Only commit 3 (the last Intel release) deletes it, and only after the Step 5 deletion gate reads 0.
+**Environment** (paste at the top of every step; each agent Bash call is a new shell):
 
-**Why two restart (measured 2026-11-03, reviewer-confirmed).** Under `chartRef`, helm-controller records the chart version as `<VER>+<first 12 hex of the pinned digest>`. falco's and NFD's ConfigMap templates embed the `helm.sh/chart` label, so their rendered ConfigMap changes and the pod-template annotations `checksum/config` (falco also `checksum/rules`) change with it; the old-render checksums equal the live annotations exactly (falco `2bd4ff4b…`, verified against the live DaemonSet). The first-draft predictor only looked for `helm.sh/chart` in pod-template *labels* and was blind to it. The replacement predictor (§3.2 Step 4, script in §8) re-renders with the build-metadata version and diffs every workload's `template:` block: falco prints two `WILL ROLL` lines, NFD two (worker DaemonSet, master Deployment) plus an informational hook-Job line, paperless-ngx and all three Intel releases print `ROLL-PREDICTION: none`.
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+export NS=security REL=falco CHART=falco OCINAME=falco REPO=falcosecurity OCI_PATH=ghcr.io/falcosecurity/charts/falco APPDIR=kubernetes/apps/security/falco/app WL=
+export S=/Users/mu/.claude/jobs/flux-oci/$NS-$REL T=/Users/mu/.claude/jobs/flux-oci/tools; mkdir -p "$S" "$T"
+export VER=$(kubectl get helmrelease falco -n security -o jsonpath='{.spec.chart.spec.version}')   # 9.2.2 on 2026-12-23. Empty BEFORE the commit = ABORT; empty AFTER it is expected (later steps use $S/digest.txt)
+```
 
-**Operator GO text (this is the acceptance D3 did not cover; record it with `home-operation decide`):** *"GO flux-oci-chart-sources Stage 3 in sun-attended:2026-12-20, only if the etcd gate passes at window start: six chart-source moves. I accept one restart of falco (3 pods, one node at a time, a per-node detection gap while its pod restarts) and one restart of node-feature-discovery (worker DaemonSet + master Deployment) on the forward move, and one more of each on a rollback. No other workload restarts."*
+**Order**
 
-**Budget and order.** Order as in the table: operator, gpu, npu, node-feature-discovery, paperless-ngx, falco (NFD's and falco's post-roll checks run last because they are the slow ones). `est_duration_min: 100` = 6 × ~10 min edits/commits (Intel and paperless ~10, NFD and falco ~20 including their post-roll gates) + 20 min fixed overhead. This is on top of the window's own 20-min Step 0 reserve; the slot has 180 schedulable minutes.
+1. The window's Step 0 (safe updates) runs first. Then run all of section 2, including the etcd gate 2(0). Any FAIL: do not start; record both values and defer.
+2. Install the section 8 tools into `$T`. Older copies from 2026-12-20 may be there: overwrite them.
+3. **Sink gate before the commit:** `bash "$T/falco_gate.sh" pre` must print `FALCO-SINK-OK`. Anything else: see "If the pre gate fails" below.
+4. Section 3.2 Steps 0b to 6, with the environment above. Pass the 6th argument to `migrate.py` (falco is the last user of its repository). Then:
+   ```bash
+   git add -N "$APPDIR/ocirepository.yaml"
+   git commit --only "$APPDIR/ocirepository.yaml" "$APPDIR/kustomization.yaml" "$APPDIR/helmrelease.yaml" kubernetes/flux/meta/repositories/helm/falcosecurity.yaml kubernetes/flux/meta/repositories/helm/kustomization.yaml -F "$S/msg.txt"
+   git log -1 --format=%s; git show --stat HEAD     # your subject, exactly these five files
+   git push
+   ```
+5. Section 4.2 Assertions 1 and 2, then the falco row of Assertion 3 (readiness, then the sink gate after the roll).
+6. Section 4.3 counts and section 4.0 Assertion 0.
 
-**Window-agent rules.**
-0. **etcd gate first (§2(0), operator decision 2026-12-12).** Before the operator GO is acted on and before any edit: both §2(0) lines must print PASS (`PASS lease5xx`: lease 5xx over 6h below 500, AND `PASS alert-inactive`: `EtcdLeaseRenewalErrorsHigh` `inactive`). Either fails -> Stage 3 does not start; record both values in the window record and defer to the next sun-attended slot the operator names. Re-read the same two values before each of the six commits; a FAIL between releases stops the slice there (the releases already moved stay moved: each is independently abandonable; do not revert a green release because etcd degraded after it).
-1. **Step 0 (the safe-update apply) runs first in every window, including this one.** Re-run §2's pre-checks AFTER it: Step 0 can bump a chart this plan is about to migrate.
-2. **Re-read the live `VER` of every release** (§3.2 reads it from the HelmRelease; never type one) and re-derive each digest from the registry at execution time. The pins in §7 are 2026-11-03 figures.
-3. **Step 0b (G3 non-regression) is the gate that replaced "D1 open means NO-GO".** Stage 3 proceeds for a release iff Step 0b prints `G3-NON-REGRESSION` for it **AND, in the same shell immediately before that probe, the two §3.2 Step 0b controls passed**: `gh api rate_limit` core.remaining >= 200, and the known-bad control (`HTTP_DEP=cilium OCI_DEP=ghcr.io/k8s-gateway/charts/k8s-gateway VER=1.20.4`) printed `G3-REGRESSION`. Without them the probe is blind: at quota 0 (2026-12-12 13:42Z) the known-bad control itself printed `G3-NON-REGRESSION`. Measured 2026-11-03: falco, the three Intel releases and paperless-ngx are unresolved before AND after; node-feature-discovery resolves before and after. D1 remains an open *policy* question (should G3 refuse on an unresolved lookup?) but is not a prerequisite of Stage 3. **D2 does not apply**: all four registries are upstream-native (`ghcr.io/intel`, `ghcr.io/gabe565`, `ghcr.io/falcosecurity`, `registry.k8s.io/nfd`). **Deny rules (corrected 2026-12-12):** the three Intel releases ARE deny-listed — `runbooks/auto-update-policy.yaml` deny[0] `match: "*intel-device-plugin*"`, lane plan, tied to `intel-fleet-0.37.3` (order-sensitive 0.37.3 bump; a batch merge reproduces the 2026-12-01 i915-allocatable outage); falco, node-feature-discovery and paperless-ngx have no deny rule. Each release's §3.2 Step 6 `denycheck.py` gate must print `DENY-MATCH-SAME` (the rule deciding the new OCI dep name equals the one deciding the old chart name) or that release does not commit. **D3 (§1.0) is for stages 5-6**; Stage 3's acceptance is the GO text above.
-4. **`helm-drift-detection` is windowed `sat-attended:2026-12-19`, the eve of this slot (P1: adds `spec.driftDetection` to every HelmRelease; was 11-28, not yet run on 2026-12-12: falco's `spec.driftDetection` reads empty).** If it ran, rebase the six edits onto it, re-run Step 1 (`collect.sh`) and take the baseline AFTER that commit; a baseline from before it makes Assertion 2's `gen` comparison meaningless. If its P2/P3 have run, also confirm `kubectl get helmrelease falco -n security -o jsonpath='{.spec.driftDetection}'` before the falco commit and say so in the commit. If its 12-19 run ended in a revert or left any HelmRelease not Ready, §2(1) fails and Stage 3 does not start.
-5. **No `kube-prometheus-stack` bump may share the 12-20 slot** — the etcd gate (§2(0)) reads Prometheus, so the instrument must not move under it. `kube-prometheus-stack-94.5.0` is in `conflicts_with` (superseded 2026-12-12, target drifted; whatever kps plan replaces it must not share the slot either — re-check `maintenance-plan.py --open` at window start).
-6. Install the tools once per window: run the §8 heredocs into `$T`.
+**Do not start between 23:30 and 00:30 UTC.** `alerts.json` rotates at 00:00 UTC and a read across it prints `SINK-READ-BROKEN`.
 
-**Dry-run record (2026-11-03, read-only).** Tarballs: `falco`, `paperless-ngx` and `intel-device-plugin-{gpu,npu}` byte-identical to the deployed HTTP artifacts; `intel-device-plugin-operator` and `node-feature-discovery` are repackages (different tar bytes) whose renders are nevertheless identical apart from the predicted build-metadata effects. All six `helm pull` digests equal the registries' `docker-content-digest`.
+**If the pre gate fails** (nothing has been changed yet):
 
-### 1.0 Re-plan record, 2026-11-03 (it overrides anything BELOW §1.00 that disagrees; §1.00 overrides this)
+- `SINK-READ-BROKEN`: fix the read (rotation, Wazuh manager pod) or defer.
+- `FALCO-SINK-FAIL`: check the two `falco-steady-signal-*` premises. If the watchdog signal is really gone, one fallback is allowed. **It was not rehearsed** (it creates level-3 SIEM alerts, which the read-only planner did not do). It opens six harmless TCP connections to the Kubernetes API from the `falco-log-rotate` pod on each node, which should trip "Contact K8S API Server From Container":
+  ```bash
+  SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  for p in $(kubectl get pods -n security -l app.kubernetes.io/name=falco-log-rotate -o name); do
+    kubectl exec -n security "$p" -- sh -c 'for i in 1 2 3 4 5 6; do nc -w 1 10.96.0.1 443 </dev/null; done; true'
+  done
+  sleep 200; bash "$T/falco_gate.sh" since "$SINCE"
+  ```
+  `FALCO-SINK-OK` here proves the sink and the probe. Then commit, and after the roll run this same block instead of `post` (after the readiness check). Any other result: ABORT, no commit.
 
-**Why this section exists.** The premise check failed on two of its (then) five
+**Operator GO text** (record it with `home-operation decide`): *"GO flux-oci-chart-sources, falco remainder of Stage 3, only if the etcd gate passes at window start: one chart-source move. I accept one restart of falco (3 pods, one node at a time, a short detection gap per node) and one more on a rollback. No other workload restarts."*
+
+**Rules that still apply.** Read `VER` live and take the digest from the registry at execution time. If `helm-drift-detection` ran first, rebase onto its commit and take the Step 1 baseline after it. D1 is an open policy question and does not block falco; D2 does not apply (upstream-native registry); D3 is for stages 5-6. falco has no deny rule, so Step 0 can bump it: if it did, the checksum premise fails and the prediction must be re-rendered before the commit.
+
+**After it is green:** Stage 3 is complete. Update `docs/sops/falco.md` section 2 (it names the falcosecurity HelmRepository as the chart source) in a separate commit.
+
+### 1.0 Re-plan record, 2026-11-03 (history, plus the open decisions D1-D3; §1.000 and §1.00 override it)
+
+**Read as of 2026-11-03**: counts, versions and "six releases" below are that day's. The premise check failed on two of its (then) five
 premises and a plan whose premises do not hold must not execute. Both failures
 were benign and neither means a stage of this plan ran:
 
@@ -373,8 +298,6 @@ were benign and neither means a stage of this plan ran:
 - **D1 — G3 (breaking-change scan) for chart bumps. A policy question; does NOT block Stage 3.** Measured today with the resolver `auto-update.py` actually uses (`_owner_repo` + `fetch_release_notes`, target version of each live release): release notes resolve for `cilium`, `cert-manager` and `node-feature-discovery` and **do not resolve** for `falco`, `intel-device-plugins-*`, `paperless-ngx`, `authentik`, `grafana`, `nextcloud`, `open-webui`, `opentelemetry-kube-stack` or `anythingllm` — *before* any migration; G3 falls open on an unresolved lookup (documented asymmetry in `docs/sops/auto-update.md`). So the migration does not by itself remove G3 coverage, and the per-release **Step 0b non-regression gate** (can fail: known-bad `cilium` + the k8s-gateway path prints `G3-REGRESSION`) is what Stage 3 needs. The open question is whether G3 should *refuse* on an unresolved lookup (changes what is auto-mergeable; its own plan and tests). It need not gate stages 5-7 either, provided Step 0b passes for each release; if the operator prefers to close the fail-open first, that is option (b).
 - **D2 — charts-mirror trust. Blocks stage 4 and the longhorn half of stage 6; irrelevant to Stage 3** (all four Stage 3 registries are upstream-native). `docs/sops/flux-chart-source-pinning.md` §4.1 rung 4: a third-party mirror (`ghcr.io/home-operations/charts-mirror`) changes the trust root and is "never a cleanup step of a plan". All five charts (`descheduler`, `external-dns`, `headlamp`, `metrics-server`, `longhorn`) are present in it at the live pins (§7), but none moves until the operator writes "charts-mirror accepted for <chart>" here.
 - **D3 — accept the roll. For STAGES 5 AND 6 ONLY** (authentik, grafana, open-webui, anythingllm; cilium, cert-manager, longhorn: §1.0 census). Stage 3's own restarts (falco, node-feature-discovery) are accepted by the one-line GO text in §1.00, not by D3. The alternative for stages 5/6 (`type: oci` HelmRepository: no roll, no `verify`, stays in the `cluster-meta` gate) loses stage 9. Decide per stage.
-
-**What the Stage 3 window runs (2026-12-20 since the 2026-12-12 re-plan; was 2026-12-13).** Stage 3 only, after the §2(0) etcd gate passes, exactly as §1.00: six releases, one commit each, two of them (falco, node-feature-discovery) restart once; each proceeds when its Step 0b prints `G3-NON-REGRESSION` and the operator GO text is recorded. Everything else in §3.1 is a later slice with its own window and, where a decision is listed, its own recorded decision. It does not run unattended and does not share the slot with anything on the `conflicts_with` list.
 
 ### 1.1 What happened, and what it proved about the shape of our source layer
 
@@ -623,8 +546,8 @@ Stage 3 is not deny-free: the three Intel releases sit under deny[0] `*intel-dev
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
 
-# (0) HARD etcd GATE (operator decision 2026-12-12). Window start AND again before each of the six
-#     commits. Both lines must print PASS; anything else = do not start / stop before the next commit,
+# (0) HARD etcd GATE (operator decision 2026-12-12). Window start AND again right before the commit
+#     (every commit, for a later multi-release stage). Both lines must print PASS; anything else = do not start / stop before the next commit,
 #     paste both printed values into the window record ("deferred: etcd gate <value> <state>"), defer.
 P='/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1'
 LEASE5XX=$(kubectl get --raw "$P/query?query=sum(increase(apiserver_request_total%7Bresource%3D%22leases%22%2Ccode%3D~%225..%22%7D%5B6h%5D))%20or%20(0%20*%20sum(increase(apiserver_request_total%7Bresource%3D%22leases%22%7D%5B6h%5D)))" | jq -r '.data.result[0].value[1]')
@@ -636,7 +559,8 @@ test "$RULESTATE" = inactive && echo "PASS alert-inactive" || echo "FAIL alert-s
 mkdir -p "$HOME/.claude/jobs/flux-oci"
 kubectl get pods -n flux-system -o custom-columns='N:.metadata.name,R:.status.containerStatuses[0].restartCount' > "$HOME/.claude/jobs/flux-oci/flux-restarts-start.txt"
 test "$(grep -c . "$HOME/.claude/jobs/flux-oci/flux-restarts-start.txt")" -ge 8 || echo "FAIL flux-restarts baseline (expected header + 7 pods)"
-# Measured 2026-12-12 ~13:25Z: lease5xx_6h=971.4440370835933 rule=firing -> FAIL lease5xx=971.44..., FAIL alert-state=[firing].
+# Why: under etcd stalls the Flux controllers lose leader election and restart mid-reconcile (all six did on 2026-12-09T01:01Z).
+# Measured 2026-12-23 03:12Z: lease5xx_6h=239.3 rule=inactive -> PASS, PASS. Known-bad 2026-12-12: 971.4 / firing -> FAIL, FAIL.
 # Known-bad controls (2026-12-12): metric renamed apiserver_request_totalx -> 'null' -> FAIL; rule_name NoSuchRuleXyz -> '' -> FAIL.
 # These two reads are the window-start gate. They are NOT premises, by design: premise-fail is flagged by nightly
 # plan-refine and dispatched to a planner. The premise etcd-lease-rule-loaded only proves the rule exists.
@@ -656,7 +580,7 @@ git status --porcelain; git log --oneline -3
 # (3) The cache we are one restart away from losing is still intact.
 kubectl -n flux-system get pod -l app=source-controller \
   -o custom-columns='NAME:.metadata.name,RESTARTS:.status.containerStatuses[*].restartCount,START:.status.startTime'
-kubectl -n flux-system exec deploy/source-controller -- /bin/sh -c 'du -sh /data; find /data/helmchart -type f | wc -l'   # 2026-12-12: 37.1 MB, 238 files (119 HelmCharts); 0 or 1 files = cold cache, ABORT
+kubectl -n flux-system exec deploy/source-controller -- /bin/sh -c 'du -sh /data; find /data/helmchart -type f | wc -l'   # 2026-12-23: 39.2 MB, 234 files (117 HelmCharts); 0 or 1 files = cold cache, ABORT
 
 # (4) Longhorn + CIFS baseline (required for stages 2 and 6; harmless elsewhere).
 kubectl get volumes -n storage -o json | python3 -c "import sys,json;v=json.load(sys.stdin)['items'];print('volumes',len(v),'attached',sum(1 for x in v if x['status'].get('state')=='attached'),'healthy',sum(1 for x in v if x['status'].get('robustness')=='healthy'))"
@@ -671,7 +595,7 @@ runbooks/update-marker.sh add "$REL" "$NS" 2 "chart source -> OCIRepository"   #
 helm version --short            # expect v4.3.2+g8346aaa (mise pin since before 2026-12-12; was v3.22.1). Use plain `helm`,
                                 #   NOT `mise exec -- helm` (fails in agent shells and then yields EMPTY renders, see §1.0 defect 2).
                                 #   Step 4 renders old AND new with the same binary, so the diff is helm-version-neutral;
-                                #   re-verified with 4.3.2 on falco + paperless-ngx 2026-12-12 (§1.000).
+                                #   re-verified with 4.3.2 on falco 2026-12-23 (§1.000).
 flux version --client           # expect: flux: v2.10.1 (CLI pin, operator-approved ahead of the distribution)
 kubectl get fluxinstance flux -n flux-system -o jsonpath='{.spec.distribution.version}{"\n"}'   # expect v2.9.6 (premise)
 
@@ -699,10 +623,10 @@ source inventory this table is derived from is in §7.
 | 0 | **Teach the version/update pipeline about `chartRef`** — **3 of 4 items DONE `97c3e913`, and the snapshot has carried `k8s-gateway` with chart `3.7.2` through 7+ sweeps since (re-verified 2026-11-03: `version-check-current.md` row populated, 3 git-sourced charts in the "unresolved" table, k8s-gateway not among them). Item 3's G3 fail-open is a pre-existing property, now framed as operator decision D1 (§1.0).** | tooling only | ~10 left | low | no | stops the migration from blinding `coverage.py` and the version snapshot |
 | 1 | ~~Delete the 6 unreferenced HelmRepositories~~ **6 of 6 DONE** — five on 2026-09-11 (`7c048735`), and `external-secrets` (the one the operator had held) on 2026-10-23 (`67216b3b`, F-fb2cc8a2). There are no unreferenced HTTP sources left. | — | 0 | — | no | executed: six third-party URLs out of the `cluster-meta` gate. **Do not execute this row.** |
 | 2 | ~~`csi-driver-smb` → charts-mirror OCI~~ **DONE 2026-09-11 via a DIFFERENT route — see §3.4** | csi-driver-smb | 0 | — | **no roll occurred** | executed as a GitRepository pinned to commit `59dce96e` (the v1.20.3 cut), NOT charts-mirror. **Do not execute this row.** |
-| 3 | **Upstream-native OCI — THE STAGE 3 SLICE, sun-attended:2026-12-20 behind the etcd gate (§1.000, §1.00): four releases restart nothing, falco and node-feature-discovery restart once each.** | intel (3 releases), node-feature-discovery, gabe565/paperless-ngx, falcosecurity/falco | 10-20 ea (100 total) | low | **falco + NFD only** (build-metadata method, 2026-11-03) | 6 releases off HTTP; the first three Intel commits are a zero-impact rehearsal |
+| 3 | **Upstream-native OCI — 5 of 6 DONE 2026-12-20 (commits in §1.000). THE NEXT SLOT is the last one, falco (§1.00).** | falcosecurity/falco (done: intel x3, node-feature-discovery, gabe565/paperless-ngx) | 40 | low-med | **falco DaemonSet, once** | completes Stage 3; one more third-party index out of the `cluster-meta` gate |
 | 4 | **No-roll, charts-mirror — BLOCKED on operator decision D2** (docs/sops/flux-chart-source-pinning.md §4.1 rung 4: a third-party mirror is never a cleanup step of a plan) | descheduler, external-dns, headlamp, metrics-server | 15 ea | low-med | **no** | only after the operator records the charts-mirror trust decision in this plan |
 | 5 | **Rolling, upstream-native OCI, app tier — needs D3 + Step 0b per release (measured 2026-11-03: authentik, grafana, open-webui, anythingllm restart; nextcloud and otel-operator do NOT)** | authentik, grafana, nextcloud, open-webui, opentelemetry, mintplex-labs | 25 ea | medium | yes | the apps where a restart is tolerable but not free |
-| 6 | **Rolling, cluster-critical — ONE PER WINDOW — needs D3 + Step 0b per release** | cilium, jetstack/cert-manager, longhorn (charts-mirror — BLOCKED on D2; and `longhorn-1.13.0` is windowed `sun-attended:2026-11-15`, so re-read the live longhorn pin before planning this) | 30 ea | **high** | yes | the sources whose failure blocks recovery |
+| 6 | **Rolling, cluster-critical — ONE PER WINDOW — needs D3 + Step 0b per release** | cilium, jetstack/cert-manager, longhorn (charts-mirror — BLOCKED on D2, and on 2026-12-23 the mirror did NOT carry the live pin 1.12.2, only 1.12.1; `longhorn-1.13.0` is open, so re-read the live pin before planning this) | 30 ea | **high** | yes | the sources whose failure blocks recovery |
 | 7 | **The 10 remaining charts with no OCI anywhere — mirror track (PARKED; its own plan revision adds its namespaces)** | ~~plex~~ (DONE 102ec800, Shape D GitRepository), then apache-superset, blakeblackshear, dirsigler, elastic, influxdata, jameswynn, jellyfin, penpot, rm3l, sure (three of them — `rm3l`, `jameswynn`, `blakeblackshear` — also carry open LOW sweep postures about being hosted under a personal GitHub account: F-ac4ec44e, F-04817ce7, F-1e7d8813; not claimed by this plan) | decision + 20 ea | medium | some | the long tail; needs §3.6 decided first |
 | 8 | **`unpoller` — blocked, coupled to a chart upgrade** | unpoller | — | — | — | own plan; see §3.5 (re-verified 2026-11-03: live pin still 2.4.0, OCI `2.4.0` still 404, `2.5.0` present) |
 | 9 | **`spec.verify` — pilot, then per registry** | signed registries only | 30 pilot | medium | no | the capability gain from §1.3 |
@@ -728,7 +652,7 @@ mkdir -p "$S"                                       # new shell ($$ changes, var
 export T=/Users/mu/.claude/jobs/flux-oci/tools       # §8 scripts, installed once per window
 export WL=                                            # set ONLY for operator-created workloads: gpu WL="ds/intel-gpu-plugin-intel-gpu-plugin", npu WL="ds/intel-npu-plugin-intel-npu-plugin"
 REPO=<helmrepository-name>; OCI_PATH=<from §7>; OCINAME=<ocirepository name = chart name>
-export APPDIR=<literal directory from §1.00 (one block of literal env lines per Stage 3 release); later stages read it from the release's ks.yaml>
+export APPDIR=<falco: use the env block in §1.00 instead of these placeholders; later stages read it from the release's ks.yaml>
 ```
 
 **Step 0b — G3 non-regression (before any edit).** Moving a chart to an OCI path
@@ -957,12 +881,11 @@ the HelmRelease to `chartRef`, adds `ocirepository.yaml` to the app's `kustomiza
 #     Exact match (the old `grep -rn "name: $REPO"` can never pass: `name: intel` matches intel-device-plugin-*,
 #     and `name: node-feature-discovery` matches the HelmRelease's own metadata.name and a dependsOn).
 kubectl get helmrelease -A -o jsonpath='{..sourceRef.name}' | tr ' ' '\n' | grep -c -x "$REPO"
-#     measured 2026-11-03: intel 3, node-feature-discovery 1, gabe565 1, falcosecurity 1. For the three Intel commits the live
-#     count is 3 before commit 1, 2 before commit 2 and 1 before commit 3 (read it AFTER the previous commit has reconciled and its
-#     HelmRelease is Ready). Any other number, or 0, means a release already moved or the command is broken: ABORT.
+#     falcosecurity must print 1 (measured 2026-12-23). For a repository with several releases, read it after each previous
+#     commit has reconciled. Any other number, or 0, means a release already moved or the command is broken: ABORT.
 python3 "$T/srcrefs.py" "$REPO"                                   # same count from the working tree + the files
 # (b) write the manifests. Pass the 6th argument (the HelmRepository file) ONLY on the LAST release that uses $REPO:
-#     for Intel that is npu (commit 3), NEVER the operator or gpu commits. migrate.py itself refuses to delete a
+#     falco is the only user of falcosecurity, so pass it. migrate.py itself refuses to delete a
 #     repository another HelmRelease still uses (that refusal is the deletion gate, demonstrated in §8).
 python3 "$T/migrate.py" "$APPDIR" "$OCINAME" "$OCI_PATH" "$VER" "$(cat "$S/digest.txt")" [kubernetes/flux/meta/repositories/helm/$REPO.yaml]
 python3 "$T/srcrefs.py" "$REPO"                                   # after the LAST release: 0
@@ -981,16 +904,14 @@ task kubeconform
 # auto-update.py's OWN matcher ($T/denycheck.py, §8). Run from the repo root.
 python3 "$T/denycheck.py" "$CHART" "$OCI_PATH" | tee "$S/deny.txt"
 test "$(grep -c '^DENY-MATCH-SAME$' "$S/deny.txt")" = 1 || { echo "ABORT: deny rule would change or policy unreadable: $(tail -1 "$S/deny.txt")"; exit 1; }
-#   expected 2026-12-12: Intel x3 print ('*intel-device-plugin*' x3) on both sides; falco/NFD/paperless (None, None, None) both sides.
+#   expected 2026-12-23: falco prints (None, None, None) on both sides, then DENY-MATCH-SAME.
 #   known-bad: python3 "$T/denycheck.py" intel-device-plugins-operator ghcr.io/intel/helm-charts/idp-operator
 #   -> DENY-MATCH-CHANGED, exit 1, gate count 0 (measured 2026-12-12).
 git add -N $APPDIR/ocirepository.yaml          # --only cannot name an untracked file without intent-to-add
-# The exact --only list per release is the table in §1.00. Shape (Intel operator/gpu, which do NOT delete the repo):
+# falco: use the exact commit command in §1.00 step 4. Shape for a later release that does NOT delete its repo:
 #   git commit --only $APPDIR/ocirepository.yaml $APPDIR/kustomization.yaml $APPDIR/helmrelease.yaml -F "$S/msg.txt"
 # last-user releases add the two meta paths:
 #   ... kubernetes/flux/meta/repositories/helm/$REPO.yaml kubernetes/flux/meta/repositories/helm/kustomization.yaml
-# npu: NO kustomization path (the directory has none):
-#   git commit --only $APPDIR/ocirepository.yaml $APPDIR/helmrelease.yaml kubernetes/flux/meta/repositories/helm/intel.yaml kubernetes/flux/meta/repositories/helm/kustomization.yaml -F "$S/msg.txt"
 git log -1 --format=%s; git show --stat HEAD        # the subject must be YOURS and every file yours
 git push
 ```
@@ -1037,7 +958,7 @@ Repo-only; no cluster change. Three edits plus a ground-truth test:
    `docs/sops/audit-script-correctness.md`, a check validated only on synthetic
    input is not validated.
 
-**Stage 0 is satisfied for starting stage 3** (it has survived sweeps — proof in §4.1); stages 3-7 additionally wait for decision D1.
+**Stage 0 is satisfied for starting stage 3** (it has survived sweeps — proof in §4.1). D1 blocks no stage as long as Step 0b passes for each release (§1.0).
 
 ### 3.4 Stage 2 — `csi-driver-smb` ✅ EXECUTED 2026-09-11, by a different route
 
@@ -1215,15 +1136,15 @@ deliver. It rolls `source-controller` itself — schedule it **last**, alone.
 internal-DNS outages, and worse, a `Ready` can be served **off the stale emptyDir
 cache**. Every assertion below is written to exclude that.
 
-### 4.0 Instruments (added 2026-12-12) — the etcd gate is read before AND between releases
+### 4.0 Instruments (added 2026-12-12) — the etcd gate is read at window start AND before each commit
 
-CONTROL: metric apiserver_request_total — `sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[6h]))` (with the `or 0*sum(all lease calls)` arm of §2(0)) must read below 500 at window start and again before each of the six commits; 2026-12-12 it read 971.44 / 915.30 (FAIL). `null` = not scraped = FAIL.
-CONTROL: alertname EtcdLeaseRenewalErrorsHigh — its rule state in Prometheus `/api/v1/rules` must be `inactive` at the same points; 2026-12-12 it was `firing` (FAIL). No output = rule not loaded = FAIL.
+CONTROL: metric apiserver_request_total — `sum(increase(apiserver_request_total{resource="leases",code=~"5.."}[6h]))` (with the `or 0*sum(all lease calls)` arm of §2(0)) must read below 500 at window start and again before the commit; 2026-12-23 it read 239.3 (PASS), 2026-12-12 971.44 (FAIL). `null` = not scraped = FAIL.
+CONTROL: alertname EtcdLeaseRenewalErrorsHigh — its rule state in Prometheus `/api/v1/rules` must be `inactive` at the same points; 2026-12-23 it was (PASS), 2026-12-12 it was `firing` (FAIL). No output = rule not loaded = FAIL.
 
 > **CONTENTS ASSERTION 0 (the control plane was quiet for the whole slice):** after the last release,
 > re-read both instruments and the Flux controllers' restart counts, and compare them against the
 > window-start baseline §2(0) recorded (NOT a figure quoted in this plan: under the etcd stalls the counts
-> move between now and the window; 2026-12-12 they read 10 per controller, 1 for flux-operator):
+> move between now and the window; 2026-12-23 they read 0 per controller, 1 for flux-operator):
 > `kubectl get pods -n flux-system -o custom-columns='N:.metadata.name,R:.status.containerStatuses[0].restartCount' | diff "$HOME/.claude/jobs/flux-oci/flux-restarts-start.txt" -`
 > must print nothing. A missing baseline file = the §2(0) gate was not run = FAIL. A restart count that rose during the window
 > (or a pod NAME change: a replaced pod resets its count, which the name diff also catches)
@@ -1325,15 +1246,33 @@ kubectl -n $NS get events --field-selector type=Warning --sort-by=.lastTimestamp
 | `plex`, `jellyfin` | Library item **counts** match the pre-roll baseline (counts only — never titles, in any committed artifact). |
 | `intel` (operator, gpu, npu) | **No restart**: `bash "$T/nodesnap.sh" | diff - "$S/nodes-before.txt"` is empty (12 rows: per node `intel.feature.node.kubernetes.io/gpu` and `/npu` labels plus `gpu.intel.com/i915` and `npu.intel.com/accel` capacity; 2026-11-03 baseline: all `true`, `i915=5`, `accel=1` on all 3 nodes) **and** the DaemonSet pods are unchanged (`intel-gpu-plugin-intel-gpu-plugin` / `intel-npu-plugin-intel-npu-plugin` `VOL pod` lines identical; the operator's controller-manager pod identical). `nodesnap.sh` exits 1 unless it sees exactly 12 rows (an empty capacity map is the silent failure). |
 | `node-feature-discovery` | **Restarts (worker DaemonSet 3/3, master Deployment 1/1).** **Third workload, no roll:** `collect.sh` baselines THREE workloads through the `helm.toolkit.fluxcd.io/name=node-feature-discovery` label (verified live 2026-12-12): the worker DaemonSet, the master Deployment AND `deployment/node-feature-discovery-gc`. Expected for the gc Deployment: its `VOL` lines (gen, chartlabel, checksums, pod name + creationTimestamp) IDENTICAL before/after; rollpred re-run 2026-12-12 (0.20.1, digest `5c4df0919041…`) printed `WILL ROLL` only for `DaemonSet/node-feature-discovery-worker` and `Deployment/node-feature-discovery-master` (both `checksum/config`) plus the informational `HOOK/JOB-TEMPLATE-CHANGED … Job/node-feature-discovery-prune` line. A changed gc `VOL` line is unpredicted: STOP and revert (§5). `kubectl rollout status` can green-light the OLD generation: assert, copy-paste, the worker `kubectl get ds node-feature-discovery-worker -n kube-system -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}'` (live `5 5 3 3 3`) and the master `kubectl get deploy node-feature-discovery-master -n kube-system -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.readyReplicas} {.status.updatedReplicas} {.spec.replicas}'` (live `5 5 1 1 1`) — first two equal, remaining three equal the expected count; **then** `bash "$T/nodesnap.sh" | diff - "$S/nodes-before.txt"` must be EMPTY — the same 12 rows, with before/after values pasted into the commit/GO record. This is the gate that matters: the Intel device plugins are scheduled by the NFD-published `intel.feature…/gpu|npu` labels, so a label lost during the NFD roll would evict the plugin pods and drop `gpu.intel.com/i915` for the seven GPU consumers. If the snapshot differs, re-run it every 30 s for up to 5 minutes (labels are re-published after the master settles) and declare a regression only if the difference persists past that bounded poll; then STOP and revert (§5). |
-| `falcosecurity` | **Restarts (DaemonSet `falco`, 3 pods, `maxUnavailable: 1`, so a per-node detection gap while each pod restarts).** **Second workload, no roll:** `collect.sh` baselines TWO workloads through the `helm.toolkit.fluxcd.io/name=falco` label (verified live 2026-12-12): `DaemonSet/falco` (chart label `falco-9.2.2`) AND `Deployment/falco-k8s-metacollector` (its own subchart label `k8s-metacollector-0.3.3`, gen 3). The build-metadata version changes only the parent chart's label, so the metacollector's pod template does not change (2026-12-12: falco 9.2.2 rendered twice, once with a `+<hex>` version suffix: `DaemonSet/falco` template changed, `Deployment/falco-k8s-metacollector` template identical). Expected: its `VOL` lines (gen, chartlabel, checksums, pod name + creationTimestamp) IDENTICAL before/after. A changed metacollector `VOL` line is unpredicted: STOP and revert (§5) — same shape as the NFD gc note. (1) readiness, copy-paste: `kubectl get ds falco -n security -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}'` — live baseline `34 34 3 3 3`; PASS = the first two numbers equal each other and the last three equal 3 (after the move the generation numbers rise by one, so compare, do not hard-code); every `falco` pod `2/2` Ready with a `creationTimestamp` after the commit. (2) **Sink read-back with a positive control from BEFORE the roll.** falco emits continuously (≈2-3 alerts per node per minute), so the real stream is the trigger: `CUT=$(python3 -c "import datetime;print((datetime.datetime.utcnow()-datetime.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%S'))")` then `kubectl exec -n security wazuh-manager-master-0 -- tail -n 20000 /var/ossec/logs/alerts/alerts.json | python3 "$T/falco_sink.py" "$CUT"` must print `FALCO-SINK-OK` (alerts from all 3 agents) **before the commit** — if it does not, the sink read is broken and the post-roll read proves nothing: ABORT. (3) After the DaemonSet settles, record `ROLLDONE=$(date -u +%Y-%m-%dT%H:%M:%S)` and repeat the same read with cutoff `$ROLLDONE`, polling for up to 10 minutes (Wazuh lags a few minutes): it must print `FALCO-SINK-OK` — all three nodes producing falco alerts AFTER the roll. **Known-bad** (run 2026-11-03): cutoff `2099-01-01T00:00:00` prints `FALCO-SINK-FAIL` and exits 1. **Do not run the sink read within ~15 minutes either side of 00:00 UTC:** `alerts.json` rotates at UTC midnight, so a read straddling it sees only the new file. Informational only, NOT a gate (the sink read is the gate): no `[error]` lines in the falco pod logs (`docs/sops/falco.md` Test 1). |
+| `falcosecurity` | **Restarts once (DaemonSet `falco`, 3 pods, `maxUnavailable: 1`).** Run "falco post-roll gate" below this table. `Deployment/falco-k8s-metacollector` must NOT restart: `collect.sh` also baselines it, and its `VOL` lines (gen 3, no checksums, pod name + creationTimestamp) must be identical before and after; a changed line is unpredicted: STOP and revert (§5). |
 | everything else | The app's own HTTPRoute returns its real content (non-empty, not an error page) on the path a user would use. |
+
+**falco post-roll gate (all of it required):**
+
+```bash
+# (1) Readiness. `rollout status` can green-light the OLD generation, so read the numbers.
+kubectl get ds falco -n security -o jsonpath='{.status.observedGeneration} {.metadata.generation} {.status.numberReady} {.status.updatedNumberScheduled} {.status.desiredNumberScheduled}{"\n"}'
+#     baseline 2026-12-23: 34 34 3 3 3. PASS = first two equal AND higher than the baseline, last three all 3. Wait up to 15 min (HelmRelease timeout).
+kubectl get ds falco -n security -o jsonpath='{.spec.template.metadata.annotations.checksum/config}{"\n"}'    # must start with the value rollpred.py predicted (135ba72d at 9.2.2)
+# (2) Rules loaded: 0 on every pod. A malformed rule set shows here.
+for p in $(kubectl get pods -n security -l app.kubernetes.io/name=falco -o name); do kubectl logs -n security "$p" -c falco --tail=200 | grep -c '\[error\]'; done
+# (3) Sink: alerts from all three NEW pods reach Wazuh. Give this Bash call a 600000 ms timeout (it polls up to 9 min).
+bash "$T/falco_gate.sh" post "$(git log -1 --format=%cI -- $APPDIR/ocirepository.yaml)"; echo "rc=$?"
+#     PASS = FALCO-SINK-OK and rc=0.   rc=2 + ROLL-NOT-DONE = (1) is not finished, wait and re-run.   rc=2 + SINK-READ-BROKEN = read problem, not a verdict.
+# (4) ONLY after rc=1 (FALCO-SINK-FAIL): find out which leg is broken before you revert.
+date -u; for p in $(kubectl get pods -n security -l app.kubernetes.io/name=falco-log-rotate -o name); do kubectl exec -n security "$p" -- tail -n 1 /var/run/falco/falco.log | cut -c1-70; done
+#     Silent node's last line is OLD (minutes): falco is not producing -> REVERT (§5).
+#     Its last line is FRESH (seconds): falco works and the wazuh-agent leg is broken -> do NOT revert (it would only restart falco again); report it.
+```
 
 ### 4.3 Whole-plan assertion, at the end of every stage
 
 ```bash
 flux get kustomizations -A | awk 'NR==1 || $5 != "True"'     # cluster-meta AND cluster-apps
-kubectl get helmrepository -A --no-headers | wc -l           # live baseline 37 (28 HTTP + 9 oci): falls by exactly what the stage removed (stage 3: 4 repos -> 33)
-kubectl get ocirepository  -A --no-headers | wc -l           # live baseline 4: rises by exactly what the stage added (stage 3: 6 releases -> 10; intel's three releases may share one OCIRepository per chart, so count names, not releases)
+kubectl get helmrepository -A --no-headers | wc -l           # baseline 2026-12-23: 34 (25 HTTP + 9 oci). After falco: 33
+kubectl get ocirepository  -A --no-headers | wc -l           # baseline 2026-12-23: 9. After falco: 10
 ```
 
 And the one that actually proves the point of the whole plan — run it **once**,
@@ -1373,7 +1312,7 @@ bash "$S/collect.sh" > "$S/reverted.txt" || { echo "ABORT: post-revert collect f
 # Compare ONLY what a revert must restore. The full collect.sh output can never diff clean: it carries the HR revision,
 # the Helm history (which GAINS entries on a revert) and the HelmChart line. Pod names/timestamps and generations also
 # legitimately differ for the releases that restarted.
-diff <(grep '^SPEC' "$S/reverted.txt") <(grep '^SPEC' "$S/baseline.txt") && echo SPEC-BACK-TO-BASELINE        # all six releases: must print it
+diff <(grep '^SPEC' "$S/reverted.txt") <(grep '^SPEC' "$S/baseline.txt") && echo SPEC-BACK-TO-BASELINE        # every release: must print it
 # falco and node-feature-discovery additionally: the workload VOL lines minus generation and minus the pod lines.
 # The checksum/* annotations must be the BASELINE values again, i.e. the pod template is the pre-move one.
 diff <(grep '^VOL' "$S/reverted.txt" | grep -v '^VOL pod' | sed -E 's/ gen [0-9]+//') \
@@ -1397,7 +1336,8 @@ Three revert-specific facts, so they are not mistaken for failure:
    were referenced by nothing. If something broke after Stage 1 the cause is
    elsewhere; re-adding the sources will not fix it.
 
-4. **Stage 3 specifics (two rolls each for falco and node-feature-discovery).** Forward = one restart, revert = a second restart of each (the pod-template checksum annotations return to the old values). The four other releases revert with no restart. **Intel revert order is newest first: npu (commit 3), then gpu, then the operator.** The npu revert brings `intel.yaml` back; reverting the operator or gpu commit alone, while `intel.yaml` is still deleted, would point that HelmRelease at a HelmRepository that no longer exists. Commits 1 and 2 never deleted it. After a falco or NFD revert, first repeat the §4.2 `observedGeneration`/`numberReady` readiness one-liner for the reverted workload. After a falco revert, repeat the §4.2 falco sink read (`FALCO-SINK-OK` with a cutoff after the revert settled); after an NFD revert, repeat the `nodesnap.sh` diff.
+4. **falco (the next slot).** The revert restarts falco a second time, because the checksum annotations return to `2bd4ff4b` / `ceb01812`. Afterwards re-run the §4.2 falco post-roll gate, with the REVERT commit's time: `bash "$T/falco_gate.sh" post "$(git log -1 --format=%cI -- $APPDIR/helmrelease.yaml)"`. The expected `checksum/config` is then `2bd4ff4b`. Before reverting, check that `https://falcosecurity.github.io/charts/index.yaml` answers 200 (fact 2 above).
+5. **The five releases moved on 2026-12-20** are finished and are not part of a falco rollback. If one must go back later, the Intel order is npu, then gpu, then operator, because only the npu commit brings `intel.yaml` back.
 
 For Stage 0 the rollback is the same `git revert`, confirmed by the version
 snapshot regaining its pre-change row count. For Stage 10 it removes the
@@ -1408,64 +1348,32 @@ emptyDir.
 
 - **Every stage perturbs the delivery path itself.** `cluster-meta` has
   `wait: true` and `cluster-apps` `dependsOn` it, so a mistake in any stage blocks
-  *all* deployments, not just the component's. **No other plan should share a
-  window with a stage of this plan**, and the window agent should run this plan's
-  stage **first** so a failure is diagnosed before other work is misattributed to
-  it.
+  *all* deployments, not just the component's. Run this plan's stage **first** in
+  its window, so a failure is diagnosed before other work is misattributed to it.
+  Plans outside `conflicts_with` may follow the falco commit once §4.2 and §4.3 are
+  green; stages 5, 6 and 10 should have their window alone.
 - **A node roll restarts source-controller (cold cache): never share a window with one;
   talos-1.14.1 executed 2026-09-27.** (Historical: this was `conflicts_with: [talos-1.14.0]`.) A node
   roll restarts `source-controller` and empties the 122-artifact cache; it also
   rebuilds ~50 Longhorn replicas per node. Stages 2 and 6 roll the CSI driver,
   `longhorn-manager` and the CNI DaemonSet. Never the same window, preferably not
   the same weekend.
-- **`shared: [flux-sources, cni-adjacent, cert-manager, storage/longhorn, dns-internal, monitoring]`**
-  — `flux-sources` is the gate above; the rest name what the §1.4 roll touches.
-  Stage 5 and Stage 9's pilot touch `monitoring`, which already carries an
-  unrelieved interference warning on `sat-attended:2026-09-12` between
-  `edot-collector-0.160.0` and `grafana-orphan-dashboard-uid` — do not add a
-  monitoring stage to a slot that already holds two monitoring plans.
-- **Stage 3 window rules (2026-11-03 review, amended 2026-12-12).** The §2(0) etcd gate runs first and between releases (operator decision 2026-12-12); Step 0 (the safe-update apply) runs first in every window — re-run §2 after it; re-read the live `VER` of each release; no `kube-prometheus-stack` bump may share the 12-20 slot (`kube-prometheus-stack-94.5.0` in `conflicts_with`); after `helm-drift-detection` P1 (now sat-attended:2026-12-19) rebase the six edits and take the §3.2 Step 1 baseline AFTER it, because it adds `spec.driftDetection` to every HelmRelease and changes `generation` bookkeeping.
-- **Slot reality at the 2026-12-12 re-plan (`maintenance-plan.py --open`).** `sun-attended:2026-12-20`
-  holds no other plan. Neighbours: `nightly:2026-12-13` `redis-fleet-8.12.1` (media/office redis; being
-  executed on the afternoon of 12-12 — touches no Stage 3 object), `sat-attended:2026-12-19` `helm-drift-detection` (the eve: rule 4 of §1.00).
-  **Open Renovate PRs #650/#651/#652** (`intel-device-plugins-{gpu,npu,operator}` 0.37.1 -> 0.37.3, verified open
-  2026-12-12) each edit `spec.chart.spec.version` in one intel `helmrelease.yaml` — the field Stage 3 REMOVES. After
-  commits 1-3 they must be closed, or the bump retargeted to the OCIRepository `ref.tag`/`ref.digest` by
-  `intel-fleet-0.37.3`; NEVER merge one on top of a `chartRef` HelmRelease (it would re-add a `spec.chart` next to
-  `spec.chartRef`). If one merges BEFORE this window, `VER` is read live and nothing here breaks (rebase the edit).
-  Drafts that touch the same files and must not be slotted into 12-20: `intel-fleet-0.37.2` / `intel-fleet-0.37.3`
-  (the three intel `helmrelease.yaml`) and `paperless-ngx-fleet-3.5.0` (the paperless `helmrelease.yaml`). If one of
-  them runs FIRST in another window, nothing in this plan breaks: `VER` is read live and `stage3-releases-still-http`
-  still reads 6 — but rebase the edit. If this plan runs first, those plans must re-target `chartRef` +
-  OCIRepository `ref.tag`/`ref.digest` instead of `spec.chart.spec.version` (intel-fleet-0.37.3 already has a
-  premise for that). `flux-fleet-0.64.1` (draft) changes the operator only; in `conflicts_with`, no ordering.
-  The 2026-11-03 slot paragraph below is history.
+- **Falco slot rules (2026-12-23).** Etcd gate first; Step 0 (safe updates) before it; no plan from `conflicts_with` in the same slot; nothing else that touches falco, Wazuh or `nic-link-watchdog` while this runs (the sink gate reads all three). If planned switch work needs the watchdog in `paused`, do it in another slot.
+- **Slot reality, 2026-12-23 (`maintenance-plan.py --open`).** `sat-attended:2026-12-26` holds no plan; 40 minutes fit. `sun-attended:2026-12-27` holds `longhorn-priority-class-critical` (conflict). 2027-01-02, 01-09, 01-10 and 01-16 each hold at least one plan from `conflicts_with`. Not `nightly`: `autonomy_override: human-gated`.
+- **Later-stage frontmatter (restore when slotting that stage).** Re-check each name against the open plans first.
+  - Stage 4: namespaces kube-system, network, monitoring; shared public-dns.
+  - Stage 5: namespaces kube-system, monitoring, office, ai; shared authentik, monitoring; conflicts `anythingllm-1.20`, `authentik-2026.11.0`, `bitnamilegacy-exit-nextcloud-db`, `edot-collector-0.167.0`, `grafana-14.9.0`, `redis-fleet-8.12.2` (each changes or gates on a HelmRelease that Stage 5 re-sources).
+  - Stage 6: namespaces kube-system, cert-manager, storage; shared cni-adjacent, cert-manager, storage/longhorn, node-power-thermal; conflicts `absenty-drop-npm-runtime`, `cilium-1.20.6`, `envoy-gateway-1.10.1`, `media-naming-p3`, `memgraph-3.15.0`, `otbr-0.4.0`, `otbr-thread-rcp-recovery`, `voice-support-0.4.0` (Stage 6 rolls cilium / longhorn-manager under them).
+  - Stage 10: `fluxinstance/flux`; already covered by the two flux conflicts.
 - **Ordering is fixed by dependency, not preference.** Stage 0 before any of 2-7
   (otherwise each migration silently deletes a component from the update
   pipeline). Stage 1 may share Stage 0's window — it is subtraction only. Stage 2
   before 3-7 only because blast radius should be retired while attention is high;
-  if that feels wrong on the day, run Stage 3 first as a rehearsal — it is the LOWEST-impact stage,
-  not an impact-free one: falco and node-feature-discovery restart once on the forward move
-  and once on a rollback (§1.00); only the first three Intel commits are zero-impact. Stage 9 only after a soak. Stage 10 last,
+  Stage 3 ran first in the end (2026-12-20) and only falco is left of it. Stage 9 only after a soak. Stage 10 last,
   alone.
 - **At most one component per window in Stage 6**, and never `cilium` +
   `longhorn` together: CNI churn plus storage-control-plane churn in one window is
   how a recoverable mistake becomes an unrecoverable one.
-- **(History) Slot reality at the time of the 2026-11-03 re-plan (from `maintenance-plan.py --open`).**
-  `sun-attended:2026-12-13` currently holds only this plan (schedulable budget
-  `200 - 20 = 180` min; the 100-min Stage 3 slice fits with room for the 20-min
-  Step 0 reserve and a hold-back). The neighbours that matter, in time order:
-  `sun-attended:2026-11-15` `longhorn-1.13.0` (storage control plane — finished
-  and green three weeks before), `sun-attended:2026-11-22` `talos-linux-1.14.5`
-  (restarts source-controller; three weeks earlier, cold cache long gone),
-  `sat-attended:2026-11-28` `helm-drift-detection` (P1 adds `spec.driftDetection`
-  to every HelmRelease — **rebase** the six Stage 3 `helmrelease.yaml` edits on
-  that commit; re-run Step 1 (`collect.sh`) so the baseline is taken after it),
-  `sun-attended:2026-11-29` `redis-fleet-8.10.3`, `sun-attended:2026-12-06`
-  `envoy-proxy-config-distroless-v1.39.4` (gateway restart gate; must be green).
-  `nightly` is unattended and must never take a stage of this plan:
-  `autonomy_override: human-gated`, and every rolling stage restarts something.
-  No hard conflict forces the window to move.
 - **Concurrent sessions.** Four commits touched this area on 2026-09-11
   (`43a3b3e4`, `0c77bbb0`, `5a7baeb5`, `4dfc3e32`); three more since (`67216b3b` external-secrets, `a03a8616` ARC OCIRepositories, `102ec800` plex GitRepository). Re-read
   `kubernetes/flux/meta/repositories/helm/` and the `k8s-gateway` app folder
@@ -1484,6 +1392,9 @@ stale digest in a plan is worse than no digest.
 
 ### Upstream-native OCI (13 repos) — first choice, no mirror needed
 
+**Update 2026-12-23.** `intel`, `gabe565` and `node-feature-discovery` are DONE. Live pins below that moved were re-read
+and confirmed in the OCI registry with `helm show chart`; the "rolls?" column is still the 2026-11-03 measurement.
+
 Re-probed 2026-11-03 (anonymous registry `HEAD` on the manifest of the version
 each live HelmRelease pins). A "signed" column was **not** re-probed and is
 carried from 2026-09-11 for orientation only; re-check at Stage 9. Versions
@@ -1491,32 +1402,32 @@ move before the window: `VER` is read from the live HelmRelease in §3.2.
 
 | HelmRepository | OCI path | live pin — present in OCI? | signed (2026-09-11) | rolls? | stage |
 |---|---|---|---|---|---|
-| `authentik` | `ghcr.io/goauthentik/helm-charts/authentik` | 2026.8.3 yes (2026.8.5 also present; `authentik-2026.8.5` is windowed 11-21) | no | yes (label AND `checksum/secret`) | 5 |
-| `cilium` | `quay.io/cilium/charts/cilium` | 1.20.4 yes | yes (referrers) | yes | 6 |
-| `falcosecurity` | `ghcr.io/falcosecurity/charts/falco` | 9.2.2 yes | yes (bundle v0.3) | **yes (DaemonSet, checksum annotations)** | 3 |
-| `gabe565` | `ghcr.io/gabe565/charts/paperless-ngx` | 0.24.1 yes | no | no | 3 |
-| `grafana` | `ghcr.io/grafana-community/helm-charts/grafana` | 14.0.1 yes (`grafana-chart-14.4.0` pending) | no | yes | 5 |
-| `intel` | `ghcr.io/intel/helm-charts/intel-device-plugins-{operator,gpu,npu}` | 0.37.1 yes (all 3) | no | no | 3 |
-| `jetstack` | `quay.io/jetstack/charts/cert-manager` | `v1.21.3` and `1.21.3` both yes | yes (legacy `.sig`) | yes | 6 |
+| `authentik` | `ghcr.io/goauthentik/helm-charts/authentik` | 2026.8.7 yes (2026-12-23) | no | yes (label AND `checksum/secret`) | 5 |
+| `cilium` | `quay.io/cilium/charts/cilium` | 1.20.5 yes (2026-12-23) | yes (referrers) | yes | 6 |
+| `falcosecurity` | `ghcr.io/falcosecurity/charts/falco` | 9.2.2 yes (2026-12-23) | yes (bundle v0.3) | **yes (DaemonSet, checksum annotations)** | 3 |
+| `gabe565` | `ghcr.io/gabe565/charts/paperless-ngx` | 0.24.1 yes | no | no | 3 — DONE |
+| `grafana` | `ghcr.io/grafana-community/helm-charts/grafana` | 14.7.0 yes (2026-12-23) | no | yes | 5 |
+| `intel` | `ghcr.io/intel/helm-charts/intel-device-plugins-{operator,gpu,npu}` | 0.37.1 yes (all 3) | no | no | 3 — DONE |
+| `jetstack` | `quay.io/jetstack/charts/cert-manager` | `v1.21.4` yes (2026-12-23) | yes (legacy `.sig`) | yes | 6 |
 | `mintplex-labs` | `ghcr.io/mintplex-labs/helm-charts/anythingllm` | 1.0.0 yes | no | yes | 5 |
-| `nextcloud` | `ghcr.io/nextcloud/helm/nextcloud` | 9.4.1 yes | no | **no** (re-measured; was listed as rolling) | 5 |
-| `node-feature-discovery` | `registry.k8s.io/nfd/charts/node-feature-discovery` | 0.20.1 yes | yes (legacy `.sig`) | **yes (worker DaemonSet + master Deployment)** | 3 |
-| `open-webui` | `ghcr.io/open-webui/helm-charts/open-webui` | 17.0.0 yes | no | yes | 5 |
-| `opentelemetry` | `ghcr.io/open-telemetry/opentelemetry-helm-charts/opentelemetry-kube-stack` | 0.26.1 yes (the live pin moved from 0.24.3 on 2026-11-03 via `5aa609d5`; presence of 0.26.1 confirmed by the Step 3 pull in the census run) | no | **no** (re-measured; was listed as rolling) | 5 |
-| `unpoller` | `ghcr.io/unpoller/helm-chart/unpoller` | **2.4.0 ABSENT (404)**, 2.5.0 present | yes (legacy `.sig`) | yes | **8 — blocked** |
+| `nextcloud` | `ghcr.io/nextcloud/helm/nextcloud` | 9.4.7 yes (2026-12-23) | no | **no** (re-measured; was listed as rolling) | 5 |
+| `node-feature-discovery` | `registry.k8s.io/nfd/charts/node-feature-discovery` | 0.20.1 yes | yes (legacy `.sig`) | **yes (worker DaemonSet + master Deployment)** | 3 — DONE |
+| `open-webui` | `ghcr.io/open-webui/helm-charts/open-webui` | 19.3.0 yes (2026-12-23) | no | yes | 5 |
+| `opentelemetry` | `ghcr.io/open-telemetry/opentelemetry-helm-charts/opentelemetry-kube-stack` | 0.29.1 yes (2026-12-23) | no | **no** (re-measured; was listed as rolling) | 5 |
+| `unpoller` | `ghcr.io/unpoller/helm-chart/unpoller` | **2.4.0 ABSENT (404, re-checked 2026-12-23)**, 2.5.0 present | yes (legacy `.sig`) | yes | **8 — blocked** |
 
 **Two traps in this table.** `grafana`: the obvious path
 `ghcr.io/grafana/helm-charts/grafana` **exists but is stale** — 138 tags ending at
 9.4.5/10.5.x, no 12.x or 13.x. Pinning it would silently move us three major
 chart versions backwards. Use `grafana-community`, which matches the HTTP repo we
 already use. `jetstack`: both `v1.21.1` and `1.21.1` resolve — pin the form the
-HelmRelease already uses (`v1.21.3` today) so the render diff stays empty.
+HelmRelease already uses (`v1.21.4` today) so the render diff stays empty.
 
-### `charts-mirror` only (5 repos remain in scope) — all cosign-signed (2026-09-11), pinned versions present 2026-11-03
+### `charts-mirror` only (5 repos remain in scope) — all cosign-signed (2026-09-11), pins re-checked 2026-12-23
 
 `oci://ghcr.io/home-operations/charts-mirror/<chart>`: `descheduler` 0.37.0 ·
-`external-dns` 1.23.0 · `headlamp` 0.46.0 · `metrics-server` 3.14.0 (stage 4) ·
-`longhorn` 1.12.1 (stage 6) — each present at the live pin. (`csi-driver-smb` is
+`external-dns` 1.24.0 · `headlamp` 0.46.0 · `metrics-server` 3.14.0 (stage 4) ·
+`longhorn` (stage 6) — the first four are present at the live pin (2026-12-23). **`longhorn` is not:** the live pin is 1.12.2 and the mirror returned `not found` for it (1.12.1 is there). (`csi-driver-smb` is
 moot: stage 2 went to a commit-pinned GitRepository.)
 
 **BLOCKED on operator decision D2 (§1.0):** docs/sops/flux-chart-source-pinning.md
@@ -1574,7 +1485,7 @@ charts-mirror, if it is ever wanted again) · `democratic-csi` · `guerzon` ·
 - **`flux mirror` is v0.x** and not installed here; its behaviour is documented,
   not exercised.
 
-## 8. Appendix B — Stage 3 tool scripts (each dry-run 2026-11-03; known-bad result stated)
+## 8. Appendix B — tool scripts (each dry-run; known-bad result stated)
 
 Install once per window. `$T` is a fixed path (every agent Bash call is a new shell):
 
@@ -1762,33 +1673,79 @@ if len(rows) != 12:
 EOT
 ```
 
-`falco_sink.py` — reads Wazuh's `alerts.json` and requires a falco-decoded alert from ALL THREE agents after a cutoff. Measured 2026-11-03: falco emits continuously (about 2-3 alerts per node per minute, so no deliberate trigger is needed and none is allowed to substitute for the real stream). Known-bad: cutoff `2099-01-01T00:00:00` prints `FALCO-SINK-FAIL` and exits 1; cutoff 10 minutes ago printed `FALCO-SINK-OK` with 20/24/24 alerts per node.
+`falco_sink.py` + `falco_gate.sh` — the falco sink gate, rewritten 2026-12-23. Why, the measured rates and the seven tested cases (two pass, five fail or refuse) are in §1.000. Install both. `falco_gate.sh` is the one to call.
 
 **`$T/falco_sink.py`**
 
 ```bash
 cat > "$T/falco_sink.py" <<'EOT'
-import sys, json, datetime
-# usage: kubectl exec ... tail -n N alerts.json | python3 falco_sink.py <cutoff-ISO-UTC e.g. 2026-11-03T01:00:00>
-cut = datetime.datetime.fromisoformat(sys.argv[1]).replace(tzinfo=datetime.timezone.utc)
-agents = {}
-total = 0
+import sys, json, re, datetime as D
+# usage: kubectl exec ... tail -n 60000 alerts.json | python3 falco_sink.py <cutoffs.json> <min alerts per node>
+# cutoffs.json = {"<node>": "<UTC ISO>", ...}; an alert counts only if FALCO'S OWN evt.time (kernel clock, inside
+# full_log) is at or after that node's cutoff. Wazuh's receive timestamp is not used, so a late old event cannot pass.
+cut = {n: D.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() for n, t in json.load(open(sys.argv[1])).items()}
+need = int(sys.argv[2])
+assert need >= 1 and len(cut) == 3, "SINK-READ-BROKEN: expected cutoffs for 3 nodes, got %d" % len(cut)
+seen = dict.fromkeys(cut, 0); newest = {}; first = None; scanned = 0
 for line in sys.stdin:
     try:
         d = json.loads(line)
-    except ValueError:
+        ts = D.datetime.strptime(d["timestamp"][:19] + "+0000", "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except (ValueError, KeyError):
         continue
+    first = first or ts
     if not str(d.get("location", "")).endswith("/falco.log"):
         continue
-    ts = datetime.datetime.strptime(d["timestamp"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
-    total += 1
-    if ts >= cut:
-        a = d.get("agent", {}).get("name", "?")
-        agents[a] = agents.get(a, 0) + 1
-print("falco alerts since", sys.argv[1], "per agent:", json.dumps(agents, sort_keys=True), "(falco alerts scanned:", total, ")")
-if len(agents) < 3:
-    print("FALCO-SINK-FAIL: fewer than 3 agents delivered a falco alert after the cutoff"); sys.exit(1)
+    m = re.search(r'"evt\.time":\s*([0-9.eE+]+)', d.get("full_log", ""))
+    node = d.get("agent", {}).get("name")
+    if not m or node not in cut:
+        continue
+    scanned += 1
+    ev = float(m.group(1)) / 1e9
+    newest[node] = max(newest.get(node, 0), ev)
+    if ev >= cut[node]:
+        seen[node] += 1
+iso = lambda t: D.datetime.fromtimestamp(t, D.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+print("falco alerts at/after cutoff:", json.dumps(seen, sort_keys=True), "| newest:", {n: iso(t) for n, t in sorted(newest.items())}, "| scanned", scanned)
+if first is None or first > min(cut.values()):
+    print("SINK-READ-BROKEN: the file read does not reach back to the cutoff (empty, rotated at 00:00 UTC, or tail too short)"); sys.exit(2)
+miss = sorted(n for n, c in seen.items() if c < need)
+if miss:
+    print("FALCO-SINK-FAIL: fewer than %d alerts from" % need, " ".join(miss)); sys.exit(1)
 print("FALCO-SINK-OK")
+EOT
+```
+
+**`$T/falco_gate.sh`**
+
+```bash
+cat > "$T/falco_gate.sh" <<'EOT'
+# usage: bash falco_gate.sh pre                    (before the commit)
+#        bash falco_gate.sh post <commit time ISO> (after the roll has settled; polls up to 9 min)
+#        bash falco_gate.sh since <UTC ISO>        (fallback probe read, min 5 alerts per node)
+set -uo pipefail
+T=$(cd "$(dirname "$0")" && pwd); C=$(mktemp)
+sink() { kubectl exec -n security wazuh-manager-master-0 -- tail -n 60000 /var/ossec/logs/alerts/alerts.json | python3 "$T/falco_sink.py" "$C" "$1"; }
+flat() { python3 -c "import json,sys;print(json.dumps({n: sys.argv[1] for n in ('k8s-nuc14-01','k8s-nuc14-02','k8s-nuc14-03')}))" "$1" > "$C"; }
+case "${1:-}" in
+  pre)   flat "$(python3 -c "import datetime as D;print((D.datetime.now(D.timezone.utc)-D.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%SZ'))")"; sink 20; exit $? ;;
+  since) flat "$2"; sink 5; exit $? ;;
+  post)
+    kubectl get pods -n security -l app.kubernetes.io/name=falco -o json | python3 -c "
+import sys, json, datetime as D
+p = lambda s: D.datetime.fromisoformat(s.replace('Z', '+00:00'))
+pods = json.load(sys.stdin)['items']; commit = p(sys.argv[1]); out = {}
+for x in pods:
+    if p(x['metadata']['creationTimestamp']) <= commit: sys.exit('ROLL-NOT-DONE: %s predates the commit' % x['metadata']['name'])
+    for c in x['status'].get('containerStatuses', []):
+        if c['name'] == 'falco' and c['ready']: out[x['spec']['nodeName']] = c['state']['running']['startedAt']
+if len(pods) != 3 or len(out) != 3: sys.exit('ROLL-NOT-DONE: %d pods, %d ready falco containers' % (len(pods), len(out)))
+print(json.dumps(out))" "$2" > "$C" || exit 2
+    echo "per-node cutoffs (new falco container start): $(cat "$C")"
+    for i in $(seq 1 18); do sink 5; RC=$?; [ $RC -ne 1 ] && exit $RC; sleep 30; done
+    exit 1 ;;
+  *) echo "usage: pre | post <commit time> | since <UTC ISO>"; exit 64 ;;
+esac
 EOT
 ```
 

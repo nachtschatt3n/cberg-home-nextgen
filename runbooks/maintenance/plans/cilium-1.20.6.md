@@ -1,27 +1,24 @@
 ---
 plan_id: cilium-1.20.6
 component: cilium
-pr: null                              # NO Renovate PR yet (measured 2026-12-18: `gh pr list --state all --search
-                                      # "cilium in:title"` shows only merged #552 and #372). v1.20.6 was published
-                                      # 2026-12-17T11:14Z; Renovate will reuse branch renovate/cilium-1.20.x.
-                                      # §2c handles a PR that appears before the window; otherwise §3.2 is a
-                                      # direct GitOps edit.
+pr: 760                               # Renovate, opened 2026-12-18T02:41Z, OPEN on 2026-12-23: exactly the two version
+                                      # lines (HelmRelease + bootstrap helmfile), Flate Render Gate + both diffs green.
+                                      # §3.2 edits directly (docs in the same commit); #760 then has nothing left to do.
 kind: chart
-current: "1.20.5"                     # LIVE, verified 2026-12-18: HR Ready, history[0].chartVersion 1.20.5, helm
-                                      # revision 27 'deployed' (Renovate #552, 6af9d21f7, 2026-12-01 08:39Z);
-                                      # ds/cilium + deploy/cilium-operator on the v1.20.5 digests (aa72499f /
-                                      # c6e7de66); count by (version)(cilium_version) = {1.20.5: 3}.
-target: "1.20.6"                      # helm.cilium.io: version + appVersion 1.20.6 (helm show chart, 2026-12-18);
-                                      # GitHub release v1.20.6 "Latest", non-prerelease, 2026-12-17T11:14:12Z.
+current: "1.20.5"                     # LIVE, re-verified 2026-12-23: HR Ready, chart 1.20.5, helm revision 27 'deployed'
+                                      # (Renovate #552, 6af9d21f7, 2026-12-01 08:39Z); ds + operator on the v1.20.5
+                                      # digests (aa72499f / c6e7de66); count by (version)(cilium_version) = {1.20.5: 3}.
+target: "1.20.6"                      # Still the newest stable release on 2026-12-23 (GitHub "Latest", 2026-12-17T11:14Z);
+                                      # newer than it are only 1.21.0 pre-releases.
 update_type: patch                    # sixth patch on the 1.20 line.
 risk: medium                          # Measured delta is the smallest yet (§1.3: two image digests, nothing else
                                       # rendered; no Lease rename, no new toleration). Probability low;
                                       # CONSEQUENCE total (the CNI). Consequence is handled by exclusive +
                                       # human-gated + an attended slot, not by inflating this.
-est_duration_min: 85                  # cilium-1.20.4 booked 85 for the same gated one-node-at-a-time roll and ran
-                                      # inside it (2026-10-25). The 1.20.5 plan's +5 for the Lease-rename wait is
-                                      # not needed here. Does NOT fit sat-attended (85 > 70 usable): sun-attended
-                                      # (180) or an on-demand NOW run (480).
+est_duration_min: 95                  # 85 for the gated one-node-at-a-time roll (cilium-1.20.4 ran inside that on
+                                      # 2026-10-25) + 10 for the stall gate and the CI un-pause (§3.7). The CI pause itself
+                                      # (§3.0) is >= 24 h BEFORE the window. Fits sat-attended (160 usable since
+                                      # 2026-12-14) and sun-attended (220).
 needs_reboot: false                   # HONEST: DaemonSet + operator Deployment roll only. No drain, no Talos change,
                                       # zero files under kubernetes/bootstrap/talos/ (that dir does not pin cilium:
                                       # `grep -rln cilium kubernetes/bootstrap` = only apps/helmfile.yaml).
@@ -42,6 +39,8 @@ touches:
     - kubernetes/apps/kube-system/cilium/app/helmrelease.yaml      # version pin + temporary upgrade.disableWait
     - kubernetes/apps/kube-system/cilium/app/helm-values.yaml      # temporary updateStrategy OnDelete
     - kubernetes/bootstrap/apps/helmfile.yaml                      # bootstrap/DR-only pin (1.20.5), inert at runtime
+    - "autoscalingrunnerset/* (5 ARC pools, ci-runner + arc-build): min/maxRunners 0 from §3.0 until §3.7"
+    - "resourcequota/ci-runner-quota: pods 33 -> 0 from §3.0 until §3.7"
     - docs/infrastructure.md                                       # 4 Cilium version rows, still say 1.20.4 (F-bbedd327)
     - "15 LoadBalancer Services (VLAN 55 VIPs) announced via CiliumL2AnnouncementPolicy l2-policy"
     - "15 cilium-l2announce-<ns>.<svc> Leases in kube-system (format unchanged by 1.20.6)"
@@ -64,7 +63,7 @@ touches:
 depends_on: []
 conflicts_with:                       # Narrowed rule (2026-12-14). `exclusive: true` already keeps every plan out of
                                       # this slot in both directions; these name a specific interaction. Each re-read
-                                      # from its frontmatter 2026-12-18.
+                                      # from its frontmatter 2026-12-18; all still open on 2026-12-23.
   - flux-oci-chart-sources            # same object: its Stage 6 re-sources helmrelease/cilium (chartRef/OCI) AND rolls ds/cilium
   - talos-linux-1.14.6                # node roll + etcd restart under the CNI: same failure domain
   - talos-power-tuning-ab             # Talos machine-config on all 3 nodes; §2o/§3.4b etcd gates unjudgeable mid-flight
@@ -77,9 +76,11 @@ conflicts_with:                       # Narrowed rule (2026-12-14). `exclusive: 
   - kube-prometheus-stack-94.7.1      # replaces §4.2's instrument (README: same-night KPS bump must be listed)
   - otbr-0.4.0                        # host-netfilter change on k8s-nuc14-03, one of the rolled nodes
   - multus-macvlan-foundation         # its own frontmatter: "do NOT co-schedule with any Cilium/Talos plan"
+  - ci-git-object-cache               # same object: it edits helmrelease/the-ninth-banner-runners, which §3.0/§3.7 pause and
+                                      # revert; its own test needs CI running
 exclusive: true                       # README names a CNI bump as the canonical "nothing else in flight" case
-security_ref: F-4e146faa              # agent-image record, accepted under [AR-029] "already newest" on v1.20.5;
-                                      # that premise lapses now v1.20.6 exists. Detail stays in DB.
+security_ref: F-773cd658              # agent image; operator image is F-25063ca3. This plan moves both digests (the
+                                      # remedy). Detail stays in DB.
 capability_change: false              # FACT: no value, flag or user-visible behaviour changes. Rendered delta against
                                       # our values is two image digests and nothing else (§1.3). The /var/run/cilium
                                       # mode change (0775 -> 0770) has no non-root consumer here (§1.4).
@@ -89,18 +90,17 @@ rollback_class: git-revert            # nothing forward-only: no schema/data mig
 autonomy_override: human-gated        # LOAD-BEARING. Without it capability_change:false + git-revert + medium could
                                       # derive AUTO-NIGHT. The *cilium* deny rule requires an attended slot + operator
                                       # GO, and §4.10 is an operator check no cron can perform.
-finding_refs: [F-4e146faa, F-bbedd327]
-                                      # `policy-cli.py finding list --grep cilium` (DSN up), 2026-12-18:
-                                      #   F-4e146faa security - quay.io/cilium/cilium:v1.20.5 image, [AR-029] "already
-                                      #              newest"; this plan moves the digest (remedy).
-                                      #   F-bbedd327 doc - bootstrap chart cilium version not in docs/infrastructure.md;
-                                      #              §3.2 updates the 4 Cilium rows in the same commit as the bump.
-                                      # Context, NOT claimed: F-27a3f024 / F-33873912 / F-2bc6acc6 (etcd leader churn,
-                                      # gates this plan, §2o), F-cd8ed75e (apiserver stalls drop L2 leases; a separate
-                                      # values change, not bundled here), F-f835aded (SOP gap, ipBlock netpol bumps;
-                                      # 0 of 9 netpols use ipBlock), F-57f11938 (stale 1.20.5 plan, retired).
+finding_refs: [F-f0816905, F-773cd658, F-25063ca3, F-bbedd327]
+                                      # `policy-cli.py finding list --grep cilium`, 2026-12-23:
+                                      #   F-f0816905 version  - chart 1.20.5 -> 1.20.6
+                                      #   F-773cd658 / F-25063ca3 security - agent / operator image on v1.20.5
+                                      #   F-bbedd327 doc      - bootstrap chart version missing in docs/infrastructure.md (§3.2)
+                                      # F-4e146faa (claimed before) resolved 2026-12-18 and is replaced by the two security rows.
+                                      # Context, NOT claimed: F-2bc6acc6 / F-27a3f024 (etcd leader churn, §1.7), F-cd8ed75e
+                                      # (apiserver stalls drop L2 leases; a separate values change), F-f835aded (SOP gap,
+                                      # ipBlock netpol bumps), F-57f11938 (stale 1.20.5 plan, retired).
 premises:                             # Every run: checked against plan-premises.py's allowlist; expected values
-                                      # MEASURED live 2026-12-18 unless the line says otherwise.
+                                      # MEASURED live 2026-12-18, all re-run 2026-12-23.
   - id: hr-ready
     why: "An unready HelmRelease cannot be cleanly upgraded; §4.1 asserts this field."
     run: kubectl get hr -n kube-system cilium -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
@@ -122,7 +122,7 @@ premises:                             # Every run: checked against plan-premises
     run: kubectl get ds -n kube-system cilium -o jsonpath='{.status.desiredNumberScheduled} {.status.numberReady}'
     expect_exact: "3 3"
   - id: etcd-leader-changes-24h-below-6
-    why: "etcd base-rate rule (docs/sops/etcd.md §4.2: >=6 leader changes/24h = already unstable). Prints the BARE worst-member 24h increase and matches a value below 6. FAILS on >=6, on etcd not scraped (jq prints 'null'), and on an API/proxy error (empty stdout). MEASURED 2026-12-18: '41.01424105592219' (F-27a3f024: 41 in 24h, 494 in 7d) -> this premise FAILS TODAY. That is the gate working; the 1.20.5 plan carried the same gate and never ran (1.20.5 landed via a direct operator merge of #552). Never relax it in the plan: an override is an operator decision recorded in the window close-out (§6)."
+    why: "etcd base-rate rule (docs/sops/etcd.md §4.2: >=6 leader changes/24h = already unstable). Prints the BARE worst-member 24h increase and matches a value below 6. FAILS on >=6, on etcd not scraped (jq prints 'null'), and on an API/proxy error (empty stdout). KEPT UNCHANGED after the 2026-12-23 review: the churn is real, hits Cilium itself and has a known, removable cause (§1.7). MEASURED 2026-12-23 03:12Z: 24.0; lowest value in the last 6 days 7.0, so it does not pass by waiting. §3.0 (CI paused >= 24 h) is what makes it pass."
     run: kubectl get --raw '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=max(increase(etcd_server_leader_changes_seen_total%5B24h%5D))' | jq -r '.data.result[0].value[1]'
     expect_matches: "^[0-5](\\.\\d+)?$"
   - id: updatestrategy-is-rollingupdate
@@ -226,20 +226,22 @@ premises:                             # Every run: checked against plan-premises
     run: kubectl get cnp -n ci-runner ci-runner-lockdown -o jsonpath='{.spec.egress[0].toPorts[0].rules.dns[0].matchName}'
     expect_exact: "github.com"
 status: draft
-window: null                          # window agent assigns. Exclusive + 85 min => sun-attended or on-demand NOW.
-                                      # Sundays taken at authoring: 12-20 flux-oci-chart-sources, 12-27
-                                      # longhorn-priority-class-critical, 01-03 edot+otbr-recovery, 01-10 four plans.
-                                      # First free Sunday: 2027-01-17. Never nightly, never sat-attended.
+window: null                          # window agent assigns, only after the premise passes and a review. Exclusive, attended.
+                                      # Stamped 2026-12-23: sun 12-27, sat 01-02, sun 01-03, sat 01-09, sun 01-10, sat 01-16.
+                                      # sat 12-26 is suggested for kube-prometheus-stack-94.7.1 (exclusive).
+                                      # First free: sun-attended 2027-01-17. Never nightly.
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/auto-update.md
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/etcd.md
-generated: "2026-12-18"               # derived from the retired cilium-1.20.5 plan (git show c1450ed73:runbooks/
+  - docs/sops/ci-runner.md
+generated: "2026-12-23"               # derived from the retired cilium-1.20.5 plan (git show c1450ed73:runbooks/
                                       # maintenance/plans/cilium-1.20.5.md), every number re-measured live; the
-                                      # Lease-rename machinery dropped (rename completed on 2026-12-01).
-needs_replan: "premise-fail: etcd-leader-changes-24h-below-6: got '41.01424105592219', want match /^[0-5](\\.\\d+)?$/"
+                                      # Lease-rename machinery dropped (rename completed on 2026-12-01). Re-planned in place
+                                      # 2026-12-23: etcd gate analysed (§1.7), CI pause + stall gate added (§3.0, §2r, §3.7).
+needs_replan: "premise-fail: etcd-leader-changes-24h-below-6: got 24.0 on 2026-12-23 (limit < 6). Real condition, caused by CI disk writes; needs the operator's CI pause (3.0) or a lasting CI fix first"
 needs_replan_since: "2026-12-18"
 ---
 
@@ -255,8 +257,8 @@ last, with a CNI-ADD canary. **1.20.5 did not.** Its plan (`cilium-1.20.5`) stay
 on the etcd premise. The operator merged Renovate PR #552 directly on 2026-12-01
 (`6af9d21f7`, helm rev 27). Helm then rolled the DaemonSet with the chart default
 `maxUnavailable: 2`: agents on nuc14-02 and nuc14-03 restarted together at 08:39:14Z and
-nuc14-01 followed at 08:39:45Z. That went fine. HR has been Ready for 17 days with 0
-agent restarts, and the Lease rename completed (15/15 new format, 0 old). The result is
+nuc14-01 followed at 08:39:45Z. That went fine. HR is still Ready on 2026-12-23. The only
+agent restarts since then are two on nuc14-02, when that node rebooted on 2026-12-20, and the Lease rename completed (15/15 new format, 0 old). The result is
 one data point that an ungated roll worked at this patch level. It is not a reason to drop
 the gated roll for an attended plan. §6 records the operator choice.
 
@@ -276,7 +278,8 @@ marked breaking or action-required. How the rule maps onto this plan: attended s
 
 ### 1.3 What actually changes — measured, not assumed
 
-Both charts rendered against **our** `app/helm-values.yaml` on 2026-12-18 (1755 → 1755
+Both charts rendered against **our** `app/helm-values.yaml` on 2026-12-18, same result on
+2026-12-23 (1755 → 1755
 lines):
 
 ```
@@ -345,21 +348,68 @@ Behaviour changes that **could** have mattered. Each was checked live and each i
 | CNPs | 7 | 7 (unchanged) |
 | helm revision holding the current chart | 26 (1.20.4) | **27 (1.20.5, deployed, RollingUpdate, 0 OnDelete)** |
 | DaemonSet updateStrategy | RollingUpdate | RollingUpdate `maxSurge 0, maxUnavailable 2` |
-| etcd leader changes / 24h (worst member) | 11.0 — premise FAILS | **41.0 (494 in 7d) — premise FAILS**; raft term 1517 |
+| etcd leader changes / 24h (worst member) | 11.0 — premise FAILS | **41.0 — premise FAILS**, raft term 1517. On 2026-12-23: **24.0**, term 1627 (§1.7) |
 | Policy-enforced endpoints (`grep -c Enabled`) | window baseline | 21 (window baseline, re-measure in §2m) |
 
 ### 1.6 Security
 
-The agent-image record `F-4e146faa` is accepted under `[AR-029]` "already newest" on
-v1.20.5. Now that v1.20.6 is published, that premise no longer holds, and this plan moves
-the digest. Which rows the new image clears is assessed on the finding record, not here.
+The records are `F-773cd658` (agent image) and `F-25063ca3` (operator image). This plan moves
+both digests. Which rows the new images clear is assessed on the records, not here.
+
+### 1.7 The etcd gate: right as written, and why it fails
+
+Reviewed 2026-12-23 because the premise had failed since 2026-12-18. **Verdict: it measures a
+real condition. It stays at < 6 per 24 h.** All numbers are Prometheus, 2026-12-16 03:10Z to
+2026-12-23 03:10Z, in 5-minute buckets (1868 of 2016; the rest was lost to a Prometheus gap
+2026-12-18/19).
+
+**The elections are real.** All three members count the same events, and the raft term rose from
+1517 (12-18) to 1627 (12-23). In the etcd log of nuc14-01, the leader stepped down at 00:57:51Z
+on 12-23 ("quorum is not active") and the next leader was elected 3 seconds later.
+
+**They hit Cilium.** At 22:53Z on 12-22 `cilium-operator` lost its lease and exited ("Leader
+election lost"), one of 5 restarts in 7 days. All three agents logged `Failed to renew lease`
+for the VIP leases in the same minutes as the elections (22:53, 23:01, 00:32, 01:50Z). A roll in
+such a minute cannot tell a bad agent from a stalled apiserver, and §3.4b would stop halfway.
+
+**The cause is CI disk writes on the NVMe that also holds etcd** (F-2bc6acc6):
+
+| CI writes, cluster total (highest of the last two buckets) | Buckets | With an election | Election buckets per hour |
+|---|---|---|---|
+| under 10 MB/s | 1186 | 2 | 0.02 |
+| 10-30 MB/s | 279 | 9 | 0.4 |
+| 30-60 MB/s | 165 | 19 | 1.4 |
+| 60-100 MB/s | 178 | 37 | 2.5 |
+| 100 MB/s and more | 60 | 26 | 5.2 |
+
+82 of the 93 election buckets fall into the 22 % of the time with 30 MB/s or more. WAL fsync p99
+is 50 ms or worse in 34 % of those buckets, and in 0.6 % of the buckets under 10 MB/s. The network
+is not the cause: peer round-trip p99 is 6 ms. Longhorn is not the main cause either: with CI
+under 10 MB/s, its busiest 10 % (179 buckets) had 1 election. This is a correlation with a known
+mechanism, not a controlled test. §3.0 is that test.
+
+**Would another gate be better?**
+- *A shorter look-back: no.* After a full hour without an election, one still followed within
+  85 minutes in 36 % of cases. After six quiet hours: 34 %. The quiet hour of 03:10Z proves nothing.
+- *A higher threshold: no.* Nothing measured supports one.
+- *Its blind spot:* it counts the past. It could pass on a day with little CI, and a CI burst could
+  still hit the roll. So §2r adds a second gate: CI idle and etcd quiet right before the roll.
+
+**What has to happen first.** Waiting does not work: with a full 24 h of data behind it, the value
+never dropped below 7.0. One of these does:
+1. The operator approves a CI pause of at least 24 h before the window (§3.0). At 0.02 election
+   buckets per hour, about 0.5 are expected in 24 h, so the unchanged gate should pass.
+2. A lasting fix (F-2bc6acc6): less CI writing (`ci-git-object-cache` is a first step, its effect on
+   etcd is unproven) or CI work directories off the etcd disk.
 
 ---
 
 ## 2) Pre-checks
 
 Run from `/Users/mu/code/cberg-home-nextgen`, **after Step 0 of the window has
-settled**. Baselines taken before Step 0 make §4 diff against stale state.
+settled**. Baselines taken before Step 0 make §4 diff against stale state. Two things come
+earlier: **§2n runs directly before the CI pause, and §3.0 (the pause) at least 24 h before the
+window.** With the pause, the `ci-runner` pod quota is 0 and refuses the §2n canaries.
 
 ```bash
 cd /Users/mu/code/cberg-home-nextgen
@@ -368,9 +418,9 @@ helm repo update cilium >/dev/null   # premise chart-1.20.6-is-published reads t
 #   PASS: every premise PASS, exit 0.
 #   A first FAIL naming only no-kustomization-in-flight / no-helmrelease-in-flight is Step 0
 #   still settling: wait ~60s and re-run ONCE. Any other FAIL, or a second FAIL, is a stop.
-#   KNOWN 2026-12-18: etcd-leader-changes-24h-below-6 FAILS (got '41.01424105592219'). Do NOT relax it.
-#   Wait for the churn findings (F-27a3f024 / F-2bc6acc6) to clear, or get an explicit operator
-#   override recorded in the window close-out (§6).
+#   KNOWN 2026-12-23: etcd-leader-changes-24h-below-6 FAILS (24.0). Do NOT relax it. It should pass
+#   after 24 h of paused CI (§1.7, §3.0). Anything else is an operator override, recorded in the
+#   window close-out (§6).
 ```
 
 The gates below use `$( )`, `>`, loops or `gh`, which the premise runner refuses, so run
@@ -389,14 +439,12 @@ for p in $(kubectl get pods -n kube-system -l k8s-app=cilium -o name); do
 done
 #   PASS: "Stopped(0) Degraded(0) OK(n)" x3 (measured OK(341) on nuc14-02).
 
-# c) Did Renovate open a PR since authoring? (pr: null at authoring)
-gh pr list --state open --search "cilium in:title" --json number,title,headRefName
-#   EMPTY [] -> use the direct edit in §3.2 (the default path).
-#   A PR exists -> its diff must be EXACTLY the two version lines below, CI green, or STOP:
-#     gh pr diff <N> | grep -E '^[+-][^+-]'
-#       -      version: 1.20.5 / +      version: 1.20.6 / -    version: 1.20.5 / +    version: 1.20.6
-#     gh pr checks <N>     # every line pass
-#   Then merge it in §3.2 instead of the direct edit (docs commit still separate), record its number.
+# c) Renovate PR #760 must still be open and unmerged, with nothing but the two version lines.
+gh pr view 760 --json state,title
+gh pr diff 760 | grep -E '^[+-][^+-]'
+#   PASS: OPEN, and exactly: -      version: 1.20.5 / +      version: 1.20.6 / -    version: 1.20.5 / +    version: 1.20.6
+#   FAIL: MERGED = the change is already live, stop and retire the plan. Another version in the diff =
+#   the target moved, re-plan. Do not merge #760: §3.2 makes the same edit plus the docs.
 
 # e) LB table baseline (domain-free, VIPs only).
 kubectl get svc -A -o json | .venv/bin/python3 -c "
@@ -437,7 +485,7 @@ kubectl get pods -n media -l app.kubernetes.io/name=memory-machine --no-headers 
 #   Then run the §4.7c block (edot-collector ingress enforcement) once as a baseline.
 #   PASS: "edot ingress=Enabled". A baseline FAIL makes §4.7c informational; record why.
 
-# n) FQDN canary BASELINE — run the §4.9 block now, unchanged. PASS: ALLOW PASS and DENY PASS
+# n) FQDN canary BASELINE — run the §4.9 block unchanged, BEFORE the CI pause (§3.0). PASS: ALLOW PASS and DENY PASS
 #    on all three nodes. If the baseline itself fails, §4.9 is INFORMATIONAL for this window:
 #    record why; never let a pre-existing state trigger a CNI rollback.
 
@@ -497,11 +545,94 @@ helm get manifest cilium -n kube-system --revision "$(cat /tmp/cilium-rollback-r
 #   FAIL: AssertionError, or count != 0 — STOP; the rollback target is not a clean RollingUpdate 1.20.5.
 ```
 
+**r) Stall gate: CI idle and etcd quiet for the last 30 minutes.** Run it as the last check before
+§3.4a, and again before §3.4b if the last PASS is older than 10 minutes.
+
+```bash
+cat > /tmp/cilium-stall-gate.py <<'GATE'
+import json, subprocess, sys, urllib.parse
+# cilium-1.20.6 stall gate: exit 0 = CI idle and etcd quiet for the last 30 min; exit 1 = do not roll.
+AT = sys.argv[1] if len(sys.argv) > 1 else ''          # optional unix time = negative control in the past
+B = '/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query='
+def q(e):
+    p = subprocess.run(['kubectl', 'get', '--raw', B + urllib.parse.quote(e, safe='') + ('&time=' + AT if AT else '')],
+                       capture_output=True, text=True)
+    if p.returncode: return []
+    return [float(x['value'][1]) for x in json.loads(p.stdout)['data']['result']]
+bad = 0
+def chk(name, vals, n, ok):
+    global bad
+    good = len(vals) == n and all(v == v and ok(v) for v in vals); bad += not good
+    print('ok  ' if good else 'BAD ', name, [round(v, 3) for v in vals])
+CI = 'namespace=~"ci-runner|arc-build",container!=""'
+chk('leader changes 30m, 3 members, 0', q('increase(etcd_server_leader_changes_seen_total[30m])'), 3, lambda v: v == 0)
+chk('every member always had a leader', q('min_over_time(etcd_server_has_leader[30m])'), 3, lambda v: v == 1)
+chk('WAL fsync worst 5m-p99 < 0.050 s', q('max_over_time(histogram_quantile(0.99,sum by(instance,le)(rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))[30m:1m])'), 3, lambda v: v < .05)
+chk('CI disk writes, worst 5m < 10 MB/s', q('max_over_time((sum(rate(container_fs_writes_bytes_total{%s}[5m]))/1e6 or vector(0))[30m:1m])' % CI), 1, lambda v: v < 10)
+chk('cadvisor is scraped (control)', q('count(count by(instance)(container_fs_writes_bytes_total{namespace="monitoring"}))'), 1, lambda v: v == 3)
+if not AT:
+    r = subprocess.run(['kubectl', 'get', 'autoscalingrunnersets', '-A', '-o', 'jsonpath={.items[*].spec.maxRunners}'], capture_output=True, text=True)
+    chk('5 runner pools at maxRunners 0', [float(x) for x in r.stdout.split()], 5, lambda v: v == 0)
+print('STALL-GATE ' + ('FAIL' if bad else 'PASS')); sys.exit(1 if bad else 0)
+GATE
+python3 -I /tmp/cilium-stall-gate.py
+#   PASS: last line "STALL-GATE PASS", exit 0. FAIL: any "BAD" line; missing data also counts as BAD.
+#   On FAIL wait 10 min and run it again, for at most 30 min. Then defer the plan and do §3.7.
+```
+
+Both ways of failing were measured on 2026-12-23. Now, with CI not paused: two BAD lines (CI writes
+12.0 MB/s, pools not at 0). For 2026-12-21 15:50Z (unix time as argument): three BAD lines (5 leader
+changes, fsync 1.226 s, CI writes 162 MB/s). A full PASS has not been seen yet, because CI was never
+paused. The 10 MB/s limit is the edge of the table in §1.7.
+
 ---
 
 ## 3) Steps
 
-**Mandatory order: 3.1 → 3.4a → 3.2 → 3.4b → 3.4c → 3.6.**
+**Mandatory order: 3.0 (>= 24 h before) → 3.1 → 3.4a → 3.2 → 3.4b → 3.4c → §4.1-§4.8 → 3.7 → §4.9
+→ rest of §4 → 3.6.** If the plan stops, is deferred or rolls back at any point after §3.0, do §3.7.
+
+### 3.0 Pause CI, at least 24 h before the window (needs the operator's OK)
+
+Every GitHub job for The Ninth Banner, Absenty and Rainbow Rescue then waits in GitHub's queue, and
+new test shards are refused. Running jobs finish. Ask the operator first and name the end time; tell
+the Ninth Banner session. The 24 h start when the last running job
+has ended, up to 3.5 h after the pause. They must be over at the 03:30 nightly before the window: its
+Step 0a runs `plan-refine.py`, which clears a `premise-fail` flag once all premises pass. The plan
+then still needs a review, a slot and a GO. For a Sunday window: pause by Friday 23:00.
+
+```bash
+(
+set -e
+cd /Users/mu/code/cberg-home-nextgen
+B=kubernetes/apps
+P1=$B/arc-build/absenty-build-runners/app/helmrelease.yaml
+P2=$B/arc-build/rainbow-rescue-build-runners/app/helmrelease.yaml
+P3=$B/arc-build/the-ninth-banner-build-runners/app/helmrelease.yaml
+P4=$B/ci-runner/the-ninth-banner-browser-runners/app/helmrelease.yaml
+P5=$B/ci-runner/the-ninth-banner-runners/app/helmrelease.yaml
+Q=$B/ci-runner/the-ninth-banner-tests/app/resource-limits.yaml
+test -z "$(git status --porcelain -- $P1 $P2 $P3 $P4 $P5 $Q)" || { echo 'STOP: someone is editing these files'; exit 1; }
+sed -i '' -e 's/^    minRunners: [0-9][0-9]*$/    minRunners: 0/' -e 's/^    maxRunners: [0-9][0-9]*$/    maxRunners: 0/' $P1 $P2 $P3 $P4 $P5
+sed -i '' 's/^    pods: "33"$/    pods: "0"/' $Q
+test "$(cat $P1 $P2 $P3 $P4 $P5 | grep -c '^    m[ai][xn]Runners: 0$')" = 10 || { echo 'STOP: not all pools at 0'; exit 1; }
+grep -q '^    pods: "0"$' $Q || { echo 'STOP: shard quota not at 0'; exit 1; }
+git diff --stat -- $P1 $P2 $P3 $P4 $P5 $Q          # PASS: 6 files, 8 insertions, 8 deletions
+git commit --only $P1 $P2 $P3 $P4 $P5 $Q -m 'chore(ci-runner): pause CI before the cilium 1.20.6 roll (plan cilium-1.20.6)'
+git log -1 --format=%s; git show --stat HEAD         # subject must be yours; exactly these 6 files
+git rev-parse HEAD > /tmp/cilium-ci-pause-sha.txt
+git push origin main
+)
+cat /tmp/cilium-ci-pause-sha.txt                     # copy it into the window record: /tmp may be gone tomorrow
+# within 5 min: 0 on all 5 pools
+kubectl get autoscalingrunnersets -A -o custom-columns='N:.metadata.name,MIN:.spec.minRunners,MAX:.spec.maxRunners'
+# empty once the running jobs have ended (test shards up to 90 min, simulations up to 3.5 h)
+kubectl get pods -A | grep -e '^ci-runner ' -e '^arc-build ' | grep -v Completed
+```
+
+If a `STOP:` line appears after the `sed`, nothing was committed: undo with `git checkout --` on the
+six files. The two `sed` lines were dry-tested on copies on 2026-12-23: 8 changed lines in 6 files.
+`longhorn-priority-class-critical` uses the same six edits. If its pause is still active, do not add a second one.
 
 ### 3.1 Active-update marker (application-update.md §Step 1b)
 
@@ -561,9 +692,9 @@ kubectl get pods -n kube-system -l k8s-app=cilium --no-headers -o custom-columns
 (The cilium Kustomization lives in `kube-system` (verified: `ks/cilium` and `ks/cilium-config`
 in kube-system, Ready), not `flux-system`.)
 
-### 3.2 Land the version pins + docs (direct edit; or merge the PR found in §2c)
+### 3.2 Land the version pins + docs (direct edit)
 
-Dry-tested on scratch copies 2026-12-18. Each pin edit changed exactly one line
+Dry-tested on scratch copies 2026-12-18, pins again 2026-12-23. Each pin edit changed exactly one line
 (`12c12 version: 1.20.5 → 1.20.6` in the HelmRelease, `21c21` in the helmfile). The docs
 edit changed exactly the 4 Cilium rows (`20c20`, `110c110`, `127c127`, `211c211`), which
 still say 1.20.4 (F-bbedd327). The docs regex accepts 1.20.4 or 1.20.5, so a concurrent doc
@@ -625,11 +756,8 @@ kubectl -n kube-system rollout status deploy/cilium-operator --timeout=5m
 )
 ```
 
-*If §2c found a Renovate PR:* run `gh pr merge <N> --squash --delete-branch && git fetch origin main && git merge --ff-only origin/main`.
-Then run `git log -1 --format=%H -- kubernetes/apps/kube-system/cilium/app/helmrelease.yaml > /tmp/cilium-bump-sha.txt`.
-Commit the docs edit on its own: run only the `docs/infrastructure.md` half of the python
-block, then `git commit --only docs/infrastructure.md` with a `docs(infra): cilium 1.20.6`
-message. Continue from the `flux reconcile` line above.
+Do not merge PR #760 as well. Once `main` has the new version, Renovate should close it by itself;
+if it is still open the next day, close it by hand.
 
 ### 3.3 (none — the config Kustomization is out of scope)
 
@@ -739,6 +867,24 @@ under OnDelete.
 runbooks/update-marker.sh clear cilium
 ```
 
+### 3.7 Un-pause CI (after §4.8, and on every stop, deferral or rollback)
+
+It comes before §4.9 because the FQDN canaries need the `ci-runner` pod quota back.
+
+```bash
+cd /Users/mu/code/cberg-home-nextgen
+git log -1 --format='%H %s' "$(cat /tmp/cilium-ci-pause-sha.txt)"   # must be the §3.0 commit; if the file is gone: git log --grep='pause CI before the cilium'
+git revert --no-edit "$(cat /tmp/cilium-ci-pause-sha.txt)"
+git log -1 --format=%s; git show --stat HEAD                       # your revert; the same 6 files, 8 insertions, 8 deletions
+git push origin main
+kubectl get autoscalingrunnersets -A -o custom-columns='N:.metadata.name,MIN:.spec.minRunners,MAX:.spec.maxRunners'
+#   PASS within 5 min: absenty 0/1, ninth-banner-build 1/2, rainbow-rescue 0/1, browser 0/1, ninth-banner 1/5
+kubectl get resourcequota -n ci-runner ci-runner-quota -o jsonpath='{.spec.hard.pods}{"\n"}'   # PASS: 33
+```
+
+Tell the operator and the Ninth Banner session that CI runs again. Queued jobs start at once, so expect
+a write burst and possibly elections. The roll is finished by then; do not read them as a Cilium fault.
+
 ---
 
 ## 4) Verification
@@ -766,7 +912,8 @@ CONTENTS ASSERTION: all 3 agents report version 1.20.6 and none 1.20.5 — measu
 count by (version)(cilium_version), compared to the 2026-12-18 baseline {1.20.5: 3}.
 CONTENTS ASSERTION: the DNS proxy forwards real queries after the roll — increase of
 cilium_policy_l7_total{proxy_type="fqdn",rule="forwarded"} over 10 min starting AFTER the
-roll, floor > 0 (cumulative read 2728724 on 2026-12-18; CI pods query continuously).
+roll, floor > 0. Read it AFTER §4.9: with CI idle the 10-min increase was 0 in 62 of 264 samples (7 d to
+2026-12-23), so without the canaries' own lookups this gate can fail for no reason.
 CONTROL: metric cilium_version — count by version; gate: ==3 at 1.20.6, EMPTY at 1.20.5
 CONTROL: metric up — job="cilium-agent"; gate: count(up==1) == 3 (measured 3)
 CONTROL: metric cilium_policy_l7_total — proxy_type="fqdn", rule="forwarded"; gate: increase > 0
@@ -781,7 +928,7 @@ q() { curl -s --get http://localhost:9090/api/v1/query --data-urlencode "query=$
 q 'count(cilium_version{version="1.20.6"})'        # PASS: ['3']
 q 'count(cilium_version{version="1.20.5"})'        # PASS: EMPTY
 q 'count(up{job="cilium-agent"} == 1)'             # PASS: ['3']  (also guards the #50434 metrics-server change)
-# wait until >= 10 min after §3.4b completed, then:
+# >= 10 min after §3.4b completed AND within 5 min after the §4.9 canaries finished:
 q 'sum(increase(cilium_policy_l7_total{proxy_type="fqdn",rule="forwarded"}[10m]))'   # PASS: > 0
 q 'sum(cilium_endpoint_state{endpoint_state=~"waiting-for-identity|regenerating|restoring"})'  # PASS: ['0']
 q 'sum(cilium_endpoint_state{endpoint_state="ready"})'                                # PASS: > 0
@@ -918,7 +1065,7 @@ for N in k8s-nuc14-01 k8s-nuc14-02 k8s-nuc14-03; do kubectl -n default delete po
 #   OutOfcpu/OutOfmemory in describe first (nodeName bypasses the scheduler).
 ```
 
-Objects verified live 2026-12-18: nodes `k8s-nuc14-01/02/03`, `svc/echo-server` :8080 in
+Objects verified live 2026-12-18 (premises re-run 2026-12-23): nodes `k8s-nuc14-01/02/03`, `svc/echo-server` :8080 in
 `default`, 0 netpol / 0 CNP in `default`, and `busybox:1.38.0` cached on all 3 nodes via
 `ds/security/falco-log-rotate` (3 ready). The pod CIDR is `10.69.0.0/16` (`cilium-dbg status`
 Masquerading line).
@@ -926,7 +1073,8 @@ Masquerading line).
 **4.9 — The L7 DNS / toFQDNs path works and still ENFORCES, on every node.** The 1.20.6
 FQDN-stall fix sits on this path (§1.4), and no other gate exercises it. The canary runs in
 `ci-runner`, where CNP `ci-runner-lockdown` allows DNS only for `github.com`,
-`registry.npmjs.org` and `**.cluster.local`.
+`registry.npmjs.org` and `**.cluster.local`. Needs CI un-paused (§3.7): with the pod quota at 0 the
+canaries are refused.
 
 ```bash
 for N in k8s-nuc14-01 k8s-nuc14-02 k8s-nuc14-03; do
@@ -1059,37 +1207,29 @@ passed. Never pull it for a transient blip during the roll.
 
 ## 6) Interference notes
 
-- **CURRENTLY NOT RUNNABLE: etcd gate.** Premise `etcd-leader-changes-24h-below-6` read
-  **41.0 on 2026-12-18** (F-27a3f024: 494 in 7d; raft term 1517). Root-cause work sits in
-  F-2bc6acc6 (disk / WAL fsync) and the blocked `etcd-timeouts-5000-500`. The predecessor
-  plan carried the same gate and never ran. 1.20.5 reached the cluster only because the
-  operator merged #552 directly, outside every gate. **This is an operator decision, not a
-  planner one.** `docs/sops/etcd.md` §4.2's base-rate rule names "node roll, switch
-  firmware, big Longhorn operation". An agent-only DaemonSet roll is not on that list, but
-  it restarts the agents on all three control-plane nodes and re-lists every object against
-  the apiserver. The choices are:
-  - (a) wait for churn < 6/24h;
-  - (b) GO with an explicit recorded override; the per-node Talos etcd gate (§2o) and the
-    "+1 leader change max per node" gate in §3.4b still apply;
-  - (c) merge the Renovate PR when it appears, as with #552, and accept the ungated
-    `maxUnavailable: 2` roll.
+- **CURRENTLY NOT RUNNABLE: etcd gate.** 24.0 leader changes in 24 h on 2026-12-23, limit < 6.
+  Cause and evidence in §1.7. Operator decision:
+  - (a) **CI pause of at least 24 h** (§3.0). The gate stays as it is and should pass. Cost: no CI
+    builds or tests for that time.
+  - (b) **Short CI pause (from about 4 h before) and an explicit override of the 24 h count.** §2r and
+    the per-node gates in §3.4b then carry the etcd check. `longhorn-priority-class-critical` does it
+    this way, because the 24 h count still contains the CI hours before the pause. Measured support:
+    0.02 election buckets per hour with CI under 10 MB/s. The premise would then have to be replaced by a
+    planner and reviewed; this plan does not do it on its own.
+  - (c) Wait for the lasting CI fix (F-2bc6acc6). No date.
+  - (d) Merge #760 directly, as with #552: no gates, up to two agents at a time.
 
-  Under (b) or (c), run §4.4b/§4.5/§4.8/§4.9 afterwards anyway.
+  Under (d), run §4.4b/§4.5/§4.8/§4.9 afterwards anyway.
 - **Attended + solo, both hard.** `exclusive: true` keeps every other plan out of the slot
-  in both directions, and `autonomy_override: human-gated` keeps it out of `nightly`. Slot:
-  **sun-attended** (180 budget) or an operator-triggered **on-demand NOW run**. **Not
-  sat-attended**: 85 > 70 usable. Sundays taken at authoring: 12-20 `flux-oci-chart-sources`
-  (listed), 12-27 `longhorn-priority-class-critical` (listed), 01-03, 01-10. First free
-  Sunday: **2027-01-17**.
-- **`flux-oci-chart-sources` Stage 6 touches the same HelmRelease.** If it executes first
-  (12-20) and moves `helmrelease/cilium` to a `chartRef`/OCI source, premise
+  in both directions, and `autonomy_override: human-gated` keeps it out of `nightly`. 95 min fits
+  sat-attended (160 usable) and sun-attended (220). First free slot: **sun-attended 2027-01-17**.
+- **`flux-oci-chart-sources` Stage 6 touches the same HelmRelease.** It ran
+  partially on 2026-12-20 and did not touch cilium (the premise passes). If Stage 6 runs first
+  and moves `helmrelease/cilium` to a `chartRef`/OCI source, premise
   `repo-pin-still-1.20.5` fails, because the `version:` line moves or disappears. §3.2 must
   then be re-planned against the new layout. Do not hand-patch the sed.
-- **Reciprocity owed.** Most `conflicts_with` plans still list the retired `cilium-1.20.5`
-  or no cilium plan at all. `exclusive` makes that non-blocking for scheduling. Owners of
-  `flux-oci-chart-sources`, `envoy-gateway-1.10.1`, `coredns-1.50.10`,
-  `kube-prometheus-stack-94.7.1` and `talos-linux-1.14.6` should swap `cilium-1.20.5` →
-  `cilium-1.20.6`.
+- **Reciprocity owed.** `talos-linux-1.14.6`, `envoy-gateway-1.10.1` and `otbr-0.4.0` still name the
+  retired `cilium-1.20.5`; it should read `cilium-1.20.6`. `exclusive` makes that non-blocking.
 - **No dual-announcer window this time.** Lease names are identical in 1.20.5 and 1.20.6.
   A VIP moves only when its holder's agent restarts, so expect one ARP flip per VIP held by
   the rolling node. Long-lived TCP to VIPs (mosquitto .15, HA .24 websockets, MA .29
