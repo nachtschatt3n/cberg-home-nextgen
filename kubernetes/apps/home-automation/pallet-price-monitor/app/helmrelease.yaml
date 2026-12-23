@@ -45,7 +45,7 @@ spec:
           app:
             image:
               repository: ghcr.io/nachtschatt3n/pellet-price-monitor
-              tag: sha-52722cd
+              tag: sha-e4b3a95
               pullPolicy: IfNotPresent
             env:
               - { name: TZ, value: "Europe/Berlin" }

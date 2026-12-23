@@ -125,6 +125,26 @@ spec:
         category: home-automation
         component: pallet-price-monitor
         severity: warning
+    # Complements PalletCriticalSourceStale: that rule watches the WRITE
+    # timestamp, which cannot see a source that keeps re-writing the same stale
+    # value (parser stuck on a cached/wrong element). The app exports the
+    # number of consecutive runs with an identical headline value; 20 runs is
+    # ~10 days at 2 runs/day, already a long streak, so no `for` delay.
+    - alert: PalletSourceValueFrozen
+      annotations:
+        description: |
+          Pellet-price-monitor source `{{ $labels.source }}` is still writing,
+          but its headline value has been identical for {{ $value | printf "%.0f" }}
+          consecutive runs. The parser is likely stuck on a cached or wrong
+          element. Check the source page and the scraper logs.
+        summary: Pellet-price-monitor source {{ $labels.source }} value is frozen
+      expr: |
+        pellet_source_value_unchanged_runs{source=~"heizpellets24|holzpellets_net|esyoil"} >= 20
+      for: 0m
+      labels:
+        category: home-automation
+        component: pallet-price-monitor
+        severity: warning
 # NOTE: the pellet BUY signal is intentionally NOT an alert. Alertmanager/
 # Telegram alerts are for IT-OPERATIONS only; a favourable buy window is a
 # business/informational signal, not an ops problem. It's surfaced via the
