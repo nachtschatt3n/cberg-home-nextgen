@@ -115,6 +115,8 @@ premises:
     why: "The rollback lives on these two claims; both must be Bound before anything is scaled to 0."
     run: kubectl get pvc -n security -o jsonpath='{range .items[*]}{.metadata.name}={.status.phase}{"\n"}{end}' | grep -c -e '^wazuh-manager-master-wazuh-manager-master-0=Bound$' -e '^wazuh-indexer-data-wazuh-indexer-0=Bound$'
     expect_exact: "2"
+needs_replan: "premise-fail: manager-live-4.14.11: got 'wazuh/wazuh-manager:4.14.12', want exactly 'wazuh/wazuh-manager:4.14.11'; indexer-live-4.14.11: got 'wazuh/wazuh-indexer:4.14.12', want exactly 'wazuh/wazuh-indexer:4.14.11'; dashboard-live-4.14.11: got 'wazuh/wazuh-dashboard:4.14.12', want exactly 'wazuh/waz"
+needs_replan_since: "2026-12-23"
 ---
 
 # wazuh-5.0.0 - Wazuh 4.14.11 -> 5.0.0 (manager, indexer, dashboard, agent)

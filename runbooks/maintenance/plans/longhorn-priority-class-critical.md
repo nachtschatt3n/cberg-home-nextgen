@@ -88,10 +88,10 @@ conflicts_with:
   - n8n-2.50.17                        # (a) edits deployment/n8n, which this plan scales to 0
   - alerting-deadman-and-am-ha         # (a) edits the same prometheus/alertmanager CRs this plan pauses
   - cilium-1.20.6                      # (b) CNI roll under a cluster-wide detach/reattach
-  - redisinsight-3.12                  # (b) detaches redisinsight-data under its roll
   - talos-hardware-watchdog            # (b) reboots nuc14-03
   - voice-support-0.4.0                # (b) detaches voice-support-data (no backup) mid-Recreate
   - wazuh-5.0.0                        # (b) detaches the wazuh volumes during its migration
+  # plan-refine 2026-12-23: dead ref(s) redisinsight-3.12 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same

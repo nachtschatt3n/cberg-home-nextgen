@@ -44,6 +44,8 @@ premises:
 sops_refs:
   - docs/sops/ci-runner.md
 generated: "2026-12-23"
+needs_replan: "premise-fail: not-applied-yet: REFUSED: command contains '||' \u2014 premises must be a simple pipeline"
+needs_replan_since: "2026-12-23"
 ---
 
 # CI: read Git data from a per-node image instead of downloading it in every job
