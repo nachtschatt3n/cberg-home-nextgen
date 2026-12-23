@@ -1,0 +1,60 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splitfairy-backup-probe
+  namespace: monitoring
+data:
+  probe.py: |
+    import base64, datetime, json, os, ssl, sys, time, urllib.request
+
+    ES = os.environ.get("ES_URL", "https://elasticsearch-es-http.monitoring.svc:9200")
+    PUSH = "http://prometheus-pushgateway.monitoring:9091/metrics/job/splitfairy-backup-probe"
+    EVENTS = ("backup_succeeded", "backup_failed", "backup_overdue", "backup_state_failed")
+    AUTH = "Basic " + base64.b64encode((os.environ["ES_USER"] + ":" + os.environ["ES_PASSWORD"]).encode()).decode()
+    CTX = ssl.create_default_context(cafile=os.environ.get("ES_CA", "/certs/ca.crt"))
+
+
+    def newest(event):
+        """Unix time of the newest line with this event, 0 if the log stream holds none."""
+        query = {
+            "size": 20,
+            "sort": [{"@timestamp": "desc"}],
+            "query": {"bool": {"filter": [
+                {"term": {"resource.attributes.k8s.namespace.name": "my-software-production"}},
+                {"term": {"resource.attributes.service.name": "splitfairy"}},
+                # The app's JSON is stored unparsed in this one keyword field.
+                {"wildcard": {"body.text": {"value": '*"event":"' + event + '"*'}}},
+            ]}},
+        }
+        req = urllib.request.Request(
+            # No partial results: a missing shard must fail the run, not hide a line.
+            ES + "/logs-generic-default/_search?allow_partial_search_results=false",
+            data=json.dumps(query).encode(),
+            headers={"Authorization": AUTH, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, context=CTX, timeout=30) as res:
+            result = json.load(res)
+        if result["timed_out"] or result["_shards"]["failed"]:
+            raise RuntimeError("incomplete search result")
+        for hit in result["hits"]["hits"]:
+            try:
+                line = json.loads(hit["_source"]["body"]["text"])
+            except ValueError:
+                continue
+            if line.get("event") == event:
+                return line["time"] / 1000
+        return 0
+
+
+    # Any error ends the run before the push. The old timestamps then stay and keep ageing.
+    seen = {event: newest(event) for event in EVENTS}
+    out = ["# TYPE splitfairy_backup_last_event_timestamp_seconds gauge"]
+    for event, ts in seen.items():
+        out.append('splitfairy_backup_last_event_timestamp_seconds{event="%s"} %.3f' % (event, ts))
+        print(event, datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat() if ts else "none")
+    out += ["# TYPE splitfairy_backup_probe_last_success_timestamp_seconds gauge",
+            "splitfairy_backup_probe_last_success_timestamp_seconds %d" % time.time()]
+    body = "\n".join(out) + "\n"
+    if os.environ.get("DRY_RUN") == "true":
+        sys.exit(print(body))
+    urllib.request.urlopen(urllib.request.Request(PUSH, data=body.encode(), method="PUT"), timeout=15).close()

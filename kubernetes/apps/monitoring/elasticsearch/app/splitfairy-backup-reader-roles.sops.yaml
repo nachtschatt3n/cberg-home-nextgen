@@ -1,0 +1,26 @@
+# Role for the Splitfairy backup probe: read the pod log stream, nothing else.
+# No cluster privileges. The Basic license has no document-level security, so
+# the role covers the whole stream, not only Splitfairy's lines.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: elasticsearch-splitfairy-backup-reader-roles
+  namespace: monitoring
+stringData:
+  roles.yml: ENC[AES256_GCM,data:srdNob5FPessmO2Df6M99fXbUk2DVH5g5s4dpiFoasxvm87Hm5Fv/CQ79AxRmkxwTcg0Mm9pOZ2BVeFHxuTbzIDi2vCXZ+jbsMFk0Xt2vIpLmPHK2nFCc+vAEJt0EMWoKLve+8bK9VmR0W9sAidaUBucLg==,iv:MJKTEoQCL0l3ABBhTgex6FvRalou7G60XAhMaS8FQL8=,tag:hpDQ3w2MTQOXarX+1ZYlhQ==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB6aWNKVG5BR3lsaGZSSjNB
+        UElIUjQzMGY4UFN5bGoySS9GcGp4ZU0va3lvCmd5ZmdZSy9mY0VUdmNTMjJKZ2Vy
+        bTVRamI4MDM5RXUrbS95NXJ4ZU1UQjgKLS0tIGdBWXI2U0FYNGJWamtrd29SRGxR
+        eGtGWmtZSHE5N2kycDlxbzM2M0RkbG8KuuNRtuYMPXKy2MAPdJkTc+qrHTp8xLrL
+        N7PKMWfdQians6rVWw/m0pnEqSaIDJ74OJGn2SORtuSMWZjpUy+EeA==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1nw624gkjpl0sattullahnekdswjcvsgarf8gwwyf9jdqc0zm9enqyp2pf6
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-22T12:32:12Z"
+  mac: ENC[AES256_GCM,data:42gRJYS5/UV/pfRw1Mav2BR7Voforu3wubRKbLAVpeBdJUckPqfe9aMXBCXAJeE1aUwqySamp86Nf3pHNgxJPIbZmGY20Rp41w1RYjLh1X5u3VtdKXvqOnlktDH6Xp7SYMJ9hs1Tjn/b2n5vZCI1tf0JPaCLRAwJjsHfPkXRz0I=,iv:271ZaO8jiCFNWaVEktyoyilK7fQKNT7aWQDsge30LY4=,tag:J9m7J5oa76tzD22pDauURA==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3

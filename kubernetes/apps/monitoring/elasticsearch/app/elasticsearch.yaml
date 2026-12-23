@@ -9,8 +9,10 @@ spec:
   auth:
     roles:
       - secretName: elasticsearch-ci-runner-roles
+      - secretName: elasticsearch-splitfairy-backup-reader-roles
     fileRealm:
       - secretName: ci-runner-reader
+      - secretName: splitfairy-backup-reader
   http:
     tls:
       selfSignedCertificate:

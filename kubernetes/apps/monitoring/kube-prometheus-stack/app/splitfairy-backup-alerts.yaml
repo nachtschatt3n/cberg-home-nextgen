@@ -1,0 +1,93 @@
+---
+# Backup alerts for splitfairy. The series come from the CronJob
+# monitoring/splitfairy-backup-probe, which reads the app's log events from
+# Elasticsearch (event names: docs/operations/monitoring.md in the app repo).
+# A value of 0 means that no such line is in the 14 days of logs.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+  name: splitfairy-backup-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: splitfairy.backup
+      interval: 60s
+      rules:
+        - alert: SplitfairyBackupOverdue
+          # Daily at 01:00 Berlin. 26h covers the 25-hour autumn day plus the
+          # 30-minute job limit. The second branch is the app's own verdict.
+          expr: |
+            (time() - max(splitfairy_backup_last_event_timestamp_seconds{event="backup_succeeded"}))
+            and
+            (
+              time() - max(splitfairy_backup_last_event_timestamp_seconds{event="backup_succeeded"}) > 26 * 3600
+              or
+              max(splitfairy_backup_last_event_timestamp_seconds{event="backup_overdue"})
+                > max(splitfairy_backup_last_event_timestamp_seconds{event="backup_succeeded"})
+            )
+          for: 10m
+          labels:
+            severity: critical
+            category: backup
+            component: splitfairy
+          annotations:
+            summary: No successful Splitfairy backup in the last 26 hours
+            description: >-
+              The last backup_succeeded log line is {{ $value | humanizeDuration }} old,
+              or the app reported backup_overdue. Either the backup fails, the app is
+              down, or its logs did not reach Elasticsearch. Check the newest directory
+              in /data/backups first: if today's snapshot is there, only the log line
+              is missing (as on 2026-12-19) and the alert clears with the next backup.
+        - alert: SplitfairyBackupFailed
+          # Not "newer than the last success": the app logs backup_state_failed
+          # just BEFORE backup_succeeded, so that comparison would never fire.
+          expr: |
+            time() - max by (event) (
+              splitfairy_backup_last_event_timestamp_seconds{event=~"backup_failed|backup_state_failed"}
+            ) < 2 * 3600
+          labels:
+            severity: warning
+            category: backup
+            component: splitfairy
+          annotations:
+            summary: "Splitfairy logged {{ $labels.event }}"
+            description: >-
+              Splitfairy logged {{ $labels.event }} {{ $value | humanizeDuration }} ago.
+              A failed backup is retried every 10 minutes; the field reason in the log
+              line names the cause. Clears 2 hours after the last such line.
+        - alert: SplitfairyBackupProbeStale
+          expr: |
+            time() - max(splitfairy_backup_probe_last_success_timestamp_seconds) > 3600
+          for: 15m
+          labels:
+            severity: warning
+            category: backup
+            component: splitfairy
+          annotations:
+            summary: The Splitfairy backup probe has not succeeded for over an hour
+            description: >-
+              CronJob monitoring/splitfairy-backup-probe runs every 15 minutes and last
+              succeeded {{ $value | humanizeDuration }} ago. SplitfairyBackupFailed is
+              blind until it works again. Check its latest Job and Elasticsearch.
+        - alert: SplitfairyBackupMetricMissing
+          # Without the series the rules above match nothing and look healthy.
+          expr: |
+            sum(
+              absent(splitfairy_backup_last_event_timestamp_seconds{event="backup_succeeded"})
+              or
+              absent(splitfairy_backup_probe_last_success_timestamp_seconds)
+            )
+          for: 1h
+          labels:
+            severity: warning
+            category: backup
+            component: splitfairy
+          annotations:
+            summary: Splitfairy backup metrics are missing, its backup is unmonitored
+            description: >-
+              Prometheus has no series from the splitfairy-backup-probe CronJob. It never
+              ran, was removed, or the Pushgateway is down.

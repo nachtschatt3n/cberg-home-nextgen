@@ -1,0 +1,83 @@
+---
+# Reads the backup events of my-software-production/splitfairy from the pod
+# logs in Elasticsearch and pushes the time of the newest one per event to the
+# Pushgateway. Rules: kube-prometheus-stack/app/splitfairy-backup-alerts.yaml.
+#
+# It pushes TIMESTAMPS, never ages: the Pushgateway keeps the last value for
+# ever, so an age would freeze when this job stops. On any error it pushes
+# nothing and fails.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: splitfairy-backup-probe
+  namespace: monitoring
+spec:
+  schedule: "4,19,34,49 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      # Shorter than KubeJobFailed's 15m: SplitfairyBackupProbeStale reports a
+      # probe that keeps failing, one failed run is not worth an alert.
+      ttlSecondsAfterFinished: 600
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              # Same pin as obs-recovery-cronjob.yaml.
+              image: docker.io/library/python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "/script/probe.py"]
+              env:
+                # Read-only login, declared through ECK in this folder.
+                - name: ES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: splitfairy-backup-reader
+                      key: username
+                - name: ES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: splitfairy-backup-reader
+                      key: password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 48Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /script
+                  readOnly: true
+                - name: es-certs
+                  mountPath: /certs
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: splitfairy-backup-probe
+            - name: es-certs
+              secret:
+                secretName: elasticsearch-es-http-certs-public
+                items:
+                  - key: tls.crt
+                    path: ca.crt

@@ -1,0 +1,28 @@
+# Elasticsearch file-realm user (ECK spec.auth.fileRealm) for the CronJob
+# splitfairy-backup-probe.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: splitfairy-backup-reader
+  namespace: monitoring
+type: kubernetes.io/basic-auth
+stringData:
+  username: ENC[AES256_GCM,data:DxkmqFkS7JcBS/HpVZwNQPPeFjTmd0Dd,iv:Y3hzwIuT5+164gfXzMTDC4sUnuMVofeMAIZ6awSERwo=,tag:NB/kvvniugD7XdNILXc9FQ==,type:str]
+  password: ENC[AES256_GCM,data:Ca/bBEAjNtBw+1O1lM2onk5wTfjcDSbENCU++iHrGx7XYrI7eb3TcnFKhi4YB6rw,iv:h7GqDCZeH2RAINiimWR4imB/yEibRPQV/jZ2qF4/O1M=,tag:M1Dt7i0GGKrHkakUB0gPng==,type:str]
+  roles: ENC[AES256_GCM,data:gm4CsJnGEWBHPsIe3YU3RgtoT3ab8Cvs,iv:OgYP5TfzRl4ovaVAfeDsNxy025OT+BBykXEr7mVcQD0=,tag:as071+baZUT1Xy9+R2wAjw==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBMelhyeHV3MkJ0S2xyTjFV
+        bUVyT2ZKRFlLZlVGb1o0bitzVTBySGxzWG1RCjlLUjluU0ZqZG1YN3IzaFVDWDZW
+        L2ViSDBIVDAzL2NobWJhWUVpa0pTejAKLS0tIG5DTXVLSWU3UEdBQ3lJRGkwWUNT
+        Wm9hMlhaLzZnOHpFUldOK3VUcy9LQ28KXWW02jtzlXLmjDzkyYq/F1/PcbhLiQcW
+        /ItJlC+h0B4AZWidtbHbpSVOxFsCv3xyhtBRDxymjzA7M2xuYksJZw==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1nw624gkjpl0sattullahnekdswjcvsgarf8gwwyf9jdqc0zm9enqyp2pf6
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-22T12:32:12Z"
+  mac: ENC[AES256_GCM,data:Dm5M5dsl2AoWo5SI1UagLPPpOpI+fTqwgBx/bTpXgJKhy1QJuU1vXLW/QmE2O9eDTjApKMLRxktpwiI1Rji1/LreYfDIaBw6bSIHEo/tFT7bvVCLixci2izUYPGdRxLKshx9ThIZvKegKxVu+VQLsa7WpFE4zVleOoF5StHZyDw=,iv:+GpJg9LamkdHoT8TEaUTS6v3sYCrszha+VpPP5e9yWY=,tag:IXP1rCuSzx8YFWNhrYOS9Q==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3
