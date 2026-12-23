@@ -1,8 +1,8 @@
 # SOP: Immich Photo Library
 
 > Description: Deploy and operate Immich — the self-hosted family photo/video library — as a read-only **external-library viewer** over the iCloud backup on the UniFi NAS, with Intel-iGPU ML face detection, Authentik OIDC SSO, and full Prometheus + Elasticsearch observability.
-> Version: `2026.09.20`
-> Last Updated: `2026-09-20`
+> Version: `2026.12.23`
+> Last Updated: `2026-12-23`
 > Owner: `cberg-agent / media`
 
 ---
@@ -27,8 +27,8 @@ deletes the originals (`:ro` CIFS mount).
 | Namespace | `media` (privileged PSA — ML needs `/dev/dri`) |
 | Source of truth | `kubernetes/apps/media/immich/` (GitOps) |
 | Components | `immich-server`, `immich-machine-learning`, `immich-postgres` (VectorChord), `immich-redis` |
-| Version | `v3.2.2` (server + ML pinned identical) |
-| DB image | `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0` (`DB_VECTOR_EXTENSION=vectorchord`) |
+| Version | the image tags in `app/helmrelease.yaml`; server and ML are normally on the same release |
+| DB image | Postgres 16 with VectorChord, `ghcr.io/immich-app/postgres:16-vectorchord…`, exact tag in `app/postgres-helmrelease.yaml` (`DB_VECTOR_EXTENSION=vectorchord`) |
 | Originals | RO CIFS `cifs-immich-icloud-backup` → `/libraries` (`//NAS/backups` subdir `icloud-backup`) |
 | Generated data | **CIFS `cifs-immich-cache` → `immich-data` (/data)** — 500Gi, moved off Longhorn 2026-08-25 (`5707b01a`). Longhorn only for `immich-ml-cache` (/cache) and `immich-pg-data-16` (the PG14 `immich-pg-data` was retired 2026-12-21). There is **no `immich-upload` PVC** |
 | ML accel | Intel **iGPU** (OpenVINO, `gpu.intel.com/i915`) — **not** the NPU. CPU fallback = plain image tag |
@@ -134,7 +134,7 @@ file system**; `kubectl get sc cifs-immich-icloud-backup -o jsonpath='{.reclaimP
 = `Retain`; storage-safety Test 1 & 2 print `OK`; the class is in the
 storage-safety Retain table.
 
-**T3 — Database/extensions**: `\dx` lists `vchord` + `vectors`; `/api/server/version`
+**T3 — Database/extensions**: `\dx` lists `vchord` + `vector` (the older `vectors` extension is not installed); `/api/server/version`
 and `/api/server/statistics` respond; no migration errors in the server log.
 
 **T4 — ML / iGPU (NPU→iGPU correction)**: `/dev/dri` shows `renderD128`; the pod
@@ -192,7 +192,7 @@ alerts** cluster-wide (Watchdog excluded); edot ES-rejection rate still 0.
 | Server `redirect_uri mismatch` on SSO | callback URL missing from blueprint | Add the exact URL as a `strict` redirect_uri; re-encrypt configmap; wait for Reloader |
 | SSO works but no user created | Auto Register disabled | Enable it in Immich Admin → OAuth |
 | External assets show but thumbnails fail | `immich-data` PVC full or perms | **No dedicated PVC alert exists** — `immich-alerts.yaml` carries only the six readiness/restart alerts, so check capacity directly (`kubectl -n media exec deploy/immich-server -- df -h /data`) and verify fsGroup 1000 on `/data` |
-| `\dx` missing `vchord`/`vectors` | wrong PG image or `DB_VECTOR_EXTENSION` | Must be the immich `postgres:14-vectorchord…` image + `vectorchord` |
+| `\dx` missing `vchord`/`vector` | wrong PG image or `DB_VECTOR_EXTENSION` | Must be the immich `postgres:16-vectorchord…` image + `vectorchord` |
 | Immich indexed but library empty | wrong import path or scan not run | Import path must be `/libraries/<user>/photos`; kick a scan |
 | Immich writes appear on the NAS | mount not read-only | SC must carry `ro`; PVC/PV `Retain`; STOP and re-check per storage-safety |
 
