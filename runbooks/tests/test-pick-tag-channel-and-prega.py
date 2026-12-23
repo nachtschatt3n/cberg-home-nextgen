@@ -42,6 +42,17 @@ check("control: other repos never consult the channel",
       v._pick_latest_semver_tag(n8n, "2.44.5", "example/other") == "2.46.4")
 type(v)._stable_channel_cache.clear()
 real = cav.requests.get
+# F-ef4ed9db: `stable` is frozen since n8n 3.0; the 2.x pointer is `release-v2`.
+class _Tags:
+    def raise_for_status(self): pass
+    def json(self): return {"stable": "2.49.9", "release-v2": "2.50.19", "beta": "2.51.0"}
+cav.requests.get = lambda *a, **k: _Tags()
+try:
+    got = v._pick_latest_semver_tag(["2.49.9", "2.50.17", "2.50.19", "2.51.0", "3.8.1"], "2.49.9", "n8nio/n8n")
+finally:
+    cav.requests.get = real
+check("n8n: follows release-v2, not the frozen stable tag; beta and 3.x not offered", got == "2.50.19", got)
+type(v)._stable_channel_cache.clear()
 def boom(*a, **k): raise RuntimeError("offline")
 cav.requests.get = boom
 try:

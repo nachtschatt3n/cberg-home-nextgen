@@ -196,7 +196,11 @@
       // NOT help (verified by local dry-run): once the datasource is overridden
       // to npm, Renovate skips the digest stage that honours it. So the channel
       // pointer is read from the `n8n-stable` custom datasource below, which
-      // returns exactly one release (the `stable` dist-tag) and no digest.
+      // returns exactly one release and no digest.
+      //
+      // 2026-12-23 (F-ef4ed9db): the pointer is `release-v2`, not `stable`. Since 3.0
+      // n8n is no longer published to npm, so `stable` is frozen at 2.49.9 while the
+      // maintained 2.x line still moves `release-v2`. Adopting 3.x needs another source.
       "matchDatasources": ["docker"],
       "matchPackageNames": ["n8nio/n8n"],
       "overrideDatasource": "custom.n8n-stable",
@@ -560,13 +564,13 @@
       "enabled": false
     }
   ],
-  // The `stable` npm dist-tag of n8n as a single-release datasource (see the n8nio/n8n
+  // The `release-v2` npm dist-tag of n8n as a single-release datasource (see the n8nio/n8n
   // packageRule). The dist-tags endpoint is tiny, unlike the full packument.
   "customDatasources": {
     "n8n-stable": {
       "defaultRegistryUrlTemplate": "https://registry.npmjs.org/-/package/n8n/dist-tags",
       "format": "json",
-      "transformTemplates": ["{\"releases\": [{\"version\": stable}]}"]
+      "transformTemplates": ["{\"releases\": [{\"version\": `release-v2`}]}"]
     }
   },
   "customManagers": [

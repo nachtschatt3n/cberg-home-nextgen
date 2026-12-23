@@ -1,7 +1,7 @@
 # SOP: auto-update — SAFE Renovate PRs auto-applied at Step 0 of each maintenance window (sweep is read-only)
 
-> Version: `2026.12.12`
-> Last Updated: `2026-12-12`
+> Version: `2026.12.23`
+> Last Updated: `2026-12-23`
 
 ## 1) Description
 
@@ -670,8 +670,9 @@ Two properties to hold on to:
 Where upstream publishes a real dist-tag, pin Renovate to the channel pointer
 instead of the highest semver (`n8nio/n8n`: first `followTag: "stable"`, 2026-09-12,
 `12de99ef`; then an npm datasource override; since 2026-11-02 the `n8n-stable`
-custom datasource in `.github/renovate.json5`, which returns only the `stable`
-dist-tag). Renovate then proposes only what upstream has actually promoted, so the
+custom datasource in `.github/renovate.json5`, which returns one
+dist-tag: `stable` until 2026-12-23, now `release-v2`, because `stable` is frozen since n8n 3.0
+left npm, F-ef4ed9db). Renovate then proposes only what upstream has actually promoted, so the
 beta stops being re-proposed every time the pre-release line advances. **Do not
 use `overrideDatasource: npm` for an image**: the npm datasource attaches the
 tarball sha512 integrity as the release digest and the flux manager appends it to
@@ -707,7 +708,7 @@ cannot catch the WIDENING of. As of `2026.11.25` that is all 41 deny entries (`*
 | `*frigate*` | `max: patch` (added 2026-09-15, F-71dc3610) — patch ALLOWED, minor held: a 0.x MINOR is a release-line move with config + sqlite migrations, and the read-only ConfigMap config cannot be auto-migrated (safe-mode-with-zero-cameras failure is invisible to probes) |
 | `*mariadb*` | `max: patch` — patch ALLOWED, minor and major held |
 | `*mcpo*` | held at every update_type |
-| `*n8nio/n8n*` | `max: patch` (added 2026-09-10 as `*n8n*`; narrowed 2026-09-26 to the image, because the 8gears n8n CHART has no beta channel and was being held under the image's reason) — patch ALLOWED (stable line), minor held: n8n ships its beta/next channel on the next MINOR line with no prerelease marker in the tag |
+| `*n8nio/n8n*` | FULL hold since 2026-12-23 (was `max: patch`) — 2.x patches carry schema migrations as well, and a tag revert does not undo them. PLAN lane only. (Narrowed 2026-09-26 from `*n8n*` to the image: the 8gears n8n CHART is not covered) |
 | `*nocodb*` | `max: patch` — patch ALLOWED, minor held, which is the case that matters: a calver month hop parses as `minor` and runs one-way knex migrations |
 | `*nextcloud-mcp*` | `max: patch` (narrowed 2026-09-12) — patch ALLOWED, minor held **with its own reason**, matched BEFORE `*nextcloud*` |
 | `*nextcloud-redis*` | held **with its own reason**, matched BEFORE `*nextcloud*` |

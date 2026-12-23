@@ -10,7 +10,8 @@ release as `newDigest`, Renovate copies it into the update, and the flux
 manager's replacement template appends `@{{newDigest}}`. `pinDigests: false` is
 NOT a fix -- once the datasource is npm the digest stage that honours it is
 skipped. The channel pointer now comes from a custom datasource that returns one
-release (the `stable` dist-tag) and no digest.
+release (since 2026-12-23 the `release-v2` dist-tag: `stable` is frozen, F-ef4ed9db)
+and no digest.
 
 This test pins the config shape. The behavioural proof is the dry-run recorded in
 the commit; re-run it when touching the rule:
@@ -58,8 +59,8 @@ check("custom datasource n8n-stable is defined", bool(ds), cfg.get("customDataso
 check("it reads the npm `n8n` dist-tags endpoint",
       "registry.npmjs.org/-/package/n8n/dist-tags" in str(ds.get("defaultRegistryUrlTemplate")), ds)
 tpl = " ".join(ds.get("transformTemplates") or [])
-check("it yields exactly the `stable` tag as the one release, with no digest field",
-      "stable" in tpl and "newDigest" not in tpl and "digest" not in tpl.lower(), tpl)
+check("it yields exactly the `release-v2` tag as the one release, with no digest field",
+      "`release-v2`" in tpl and "stable" not in tpl and "newDigest" not in tpl and "digest" not in tpl.lower(), tpl)
 check("followTag is gone (the docker/npm tag map it needed is not used)",
       "followTag" not in rule, rule)
 check("pinDigests is not relied on (it is a no-op for this path)",

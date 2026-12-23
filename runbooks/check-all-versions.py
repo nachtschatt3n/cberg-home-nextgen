@@ -2022,14 +2022,17 @@ class VersionChecker:
                     return _CAP_UNKNOWN
         return None
 
-    # repository -> npm package whose `stable` dist-tag is the release channel
-    # pointer (image tags mirror npm versions). Same source as renovate.json5's
-    # `n8n-stable` datasource.
-    _STABLE_CHANNEL_NPM = {'n8nio/n8n': 'n8n'}
+    # repository -> (npm package, dist-tag) that is the release channel pointer
+    # (image tags mirror npm versions). Same source as renovate.json5's
+    # `n8n-stable` datasource. n8n: `release-v2`, not `stable` (F-ef4ed9db):
+    # since 3.0 n8n is no longer published to npm and `stable` is frozen at
+    # 2.49.9, while the maintained 2.x line moves `release-v2`. When we adopt
+    # 3.x, npm is unusable: switch both to the GitHub releases.
+    _STABLE_CHANNEL_NPM = {'n8nio/n8n': ('n8n', 'release-v2')}
     _stable_channel_cache: Dict[str, Any] = {}
 
     def _stable_channel_ceiling(self, repository):
-        """4-tuple version key of the project's `stable` channel for repos in
+        """4-tuple version key of the project's stable-channel pointer for repos in
         _STABLE_CHANNEL_NPM, None when the repo has no channel rule, or
         _CAP_UNKNOWN when the pointer cannot be read (recorded, fail-closed)."""
         repo = str(repository or '').split('://')[-1].lower()
@@ -2037,19 +2040,20 @@ class VersionChecker:
             if repo.startswith(pfx):
                 repo = repo[len(pfx):]
         repo = repo.split(':')[0]
-        pkg = self._STABLE_CHANNEL_NPM.get(repo)
-        if not pkg:
+        channel = self._STABLE_CHANNEL_NPM.get(repo)
+        if not channel:
             return None
+        pkg, dist_tag = channel
         cache = type(self)._stable_channel_cache
         if pkg in cache:
             return cache[pkg]
         try:
             r = requests.get(f"https://registry.npmjs.org/-/package/{pkg}/dist-tags", timeout=15)
             r.raise_for_status()
-            stable = str(r.json().get('stable') or '')
+            stable = str(r.json().get(dist_tag) or '')
             key = self._semver_tag_key(stable)
             if not stable or key[:3] == (0, 0, 0):
-                raise ValueError(f"unusable stable pointer {stable!r}")
+                raise ValueError(f"unusable {dist_tag} pointer {stable!r}")
             out = key[:4]
         except Exception as e:
             _DEGRADED.record(f"image {repo}", 'npm dist-tags',

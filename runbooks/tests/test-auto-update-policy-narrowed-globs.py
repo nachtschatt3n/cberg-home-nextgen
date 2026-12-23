@@ -79,9 +79,9 @@ check("PR lane: chart depName `n8n` minor is not held",
       au.policy_block(POLICY, "n8n", "minor") is None)
 r = item_rule("n8n", "image", "n8nio/n8n", "minor")
 check("the n8nio/n8n IMAGE minor IS held (direct-bump lane, by repo)",
-      r is not None and r.get("max") == "patch", r)
-check("... and its patch is ALLOWED (max: patch)",
-      item_rule("n8n", "image", "n8nio/n8n", "patch") is None)
+      r is not None and r.get("max") is None, r)
+check("... and its patch is held too (patches carry migrations, F-ef4ed9db)",
+      item_rule("n8n", "image", "n8nio/n8n", "patch") is not None)
 check("PR lane: depName `n8nio/n8n` minor IS held, docker.io spelling too",
       au.policy_block(POLICY, "n8nio/n8n", "minor") is not None
       and au.policy_block(POLICY, "docker.io/n8nio/n8n", "minor") is not None)

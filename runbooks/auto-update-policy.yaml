@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.12.12"
+version: "2026.12.23"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -441,12 +441,15 @@ deny:
   # The chart now goes through the ordinary gates. The image is matched by
   # repository in both lanes (Renovate depName `n8nio/n8n`; coverage.py
   # denied_for_item checks each image repo after the component key).
+  #
+  # FULL HOLD since 2026-12-23 (operator; F-ef4ed9db), was `max: patch`. 2.x
+  # PATCHES carry schema migrations too (2.50.17 alone added two), and Step 0's
+  # auto-revert is a tag revert, which is not a rollback on a migrated database.
   - match: "*n8nio/n8n*"
-    reason: "n8n ships its beta/next channel on the next MINOR line (2.39.x today) with no
-      prerelease marker in the tag, so a bare semver bump can carry a beta unattended. Patch
-      bumps stay on the stable line and remain safe to auto-merge. Minor+ is PLAN lane only,
-      attended, after confirming npm dist-tag `stable` actually points at the target."
-    max: patch
+    reason: "n8n patches as well as minors can carry one-way schema migrations, and a tag revert
+      does not undo them. PLAN lane only: backup, rehearsal on a copy, then the bump (see plan
+      n8n-2.50.17). The beta channel rides the same tags without a prerelease marker, so confirm
+      that npm dist-tag `release-v2` points at or above the target."
   # MUST stay above "*immich*": first match wins, and the glob below would
   # otherwise attach the Immich SERVER's forward-only-DB-migration reason to the
   # redis sidecar. immich-redis is a plain app-template HelmRelease running
