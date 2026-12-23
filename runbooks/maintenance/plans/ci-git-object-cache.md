@@ -8,7 +8,7 @@ target: "file contents come from a read-only OCI image volume, pulled once per n
 update_type: refactor
 risk: medium                          # a volume whose image cannot be pulled leaves every NEW runner pod waiting: CI stops.
                                       # No production workload and no user data involved.
-est_duration_min: 60                  # test pod 15, commit + roll 10, one real CI run 25, checks 10
+est_duration_min: 60                  # test pods 15 (three nodes in turn + negative control; a guess until timed), commit + roll 10, one real CI run 25, checks 10
 needs_reboot: false
 exclusive: false
 autonomy_override: human-gated        # attended run; operator GO given in chat 2026-12-23 (review and test pods first)
@@ -16,17 +16,17 @@ touches:
   namespaces: [ci-runner]
   resources:
     - helmrelease/the-ninth-banner-runners
-    - "pod/git-cache-test (ci-runner, transient)"
+    - "pod/git-cache-test-* (ci-runner, transient: one per node + one negative control)"
     - file/docs/sops/ci-runner.md
-  shared: [etcd]                      # one ~2.2 GB image pull per node
+  shared: [etcd]                      # per node: one image pull, ~2.4 GB down + ~2.4 GB unpacked
 depends_on: []
 conflicts_with: [longhorn-priority-class-critical, cilium-1.20.6, talos-linux-1.14.6, etcd-timeouts-5000-500]
 security_ref: null
 capability_change: false
 rollback_class: git-revert
 finding_refs: []
-review: null
-status: draft                         # waits for: second review after the 2026-12-23 fixes, and the image (§3 step 1)
+review: ready-for-go@2026-12-23      # plan-reviewer-agent, second pass on 6b0b2535b
+status: vetted                        # waits for the image (§3 step 1) and its digest
 window: null
 premises:
   - id: image-volume-enabled
@@ -99,6 +99,7 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
    checkout still succeeded); with blobs only it is silent.
 
    ```bash
+   IMAGE=ghcr.io/nachtschatt3n/<package name>
    mkdir -p cache/objects/pack cache/objects/info
    git cat-file --batch-all-objects --batch-check='%(objecttype) %(objectname)' \
      | awk '$1=="blob"{print $2}' > blobs.txt
@@ -167,6 +168,8 @@ leader changes under the limit of 6 per 24 h (`docs/sops/etcd.md`).
 
 ## 4. Verification
 
+The pod has two containers: use `kubectl exec -n ci-runner <pod> -c runner -- ...` for items 1 to 3.
+
 1. A new runner pod is Running, and `kubectl exec` shows a `.pack` file larger than 1 GB under `/git-cache/objects/pack`.
 2. In a running `unit` or `checks` job, right after checkout, in `/runner/_work/the-ninth-banner/the-ninth-banner`:
    `du -sm .git` is below 1,000 **and** `du -sm --exclude=.git .` is above 2,000. The second value rules out the
@@ -199,5 +202,7 @@ image GC), about 2.4 GB per image version.
   Talos discards the compressed layer afterwards. Pull outside the nightly
   window and not together with a node roll.
 - `longhorn-priority-class-critical` sets the runner pools to 0 during its window: do not run both on the same day.
+  The same applies to `cilium-1.20.6` (it edits the same HelmRelease), `talos-linux-1.14.6` and
+  `etcd-timeouts-5000-500`.
 - The other half of the checkout (the files, 2.9 GB) is not solved here. Leaving the 3D assets out of jobs that do
   not need them is a change in the game repo, proposed to that session separately.
