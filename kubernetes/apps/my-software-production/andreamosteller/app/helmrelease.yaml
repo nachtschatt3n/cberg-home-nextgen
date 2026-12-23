@@ -84,16 +84,9 @@ spec:
         ports:
           http:
             port: *port
-    # Envoy migration PHASE 3: Ingress -> HTTPRoute on envoy-EXTERNAL.
-    #
-    # NO external-dns target annotation. With --source=gateway-httproute
-    # external-dns reads the target from the parent GATEWAY and silently
-    # ignores it on the route; it is already set on Gateway/envoy-external.
-    # Putting it here took a hostname dark publicly on 2026-09-07.
-    #
-    # NO SecurityPolicy / ext-auth. This app authenticates in-app and never
-    # had nginx forward-auth; adding ext-auth would put a second login in
-    # front of an app that already has one.
+    # LAN-ONLY since 2026-12-23 (operator): this is the new, unfinished design.
+    # The public site is andreamosteller-legacy on the custom domain. To publish
+    # it again, change the parentRef back to envoy-external.
     #
     # rules omitted deliberately: exactly one enabled Service, so
     # app-template defaults the backendRef to it.
@@ -105,7 +98,7 @@ spec:
         parentRefs:
           - group: gateway.networking.k8s.io
             kind: Gateway
-            name: envoy-external
+            name: envoy-internal
             namespace: network
             # https only. The http listener is owned cluster-wide by
             # httproute-https-redirect, which 301s every host.
@@ -115,7 +108,7 @@ spec:
         annotations:
           gethomepage.dev/enabled: "true"
           gethomepage.dev/name: "Andrea Mosteller"
-          gethomepage.dev/description: "andreamosteller.com production site"
+          gethomepage.dev/description: "New design of the portfolio site (unfinished, LAN-only)"
           gethomepage.dev/group: "Software Development"
           gethomepage.dev/icon: "mdi-web"
     persistence:

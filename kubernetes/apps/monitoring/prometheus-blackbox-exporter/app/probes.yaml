@@ -124,7 +124,9 @@ spec:
         probe_class: http
         probe_component: vaultwarden
 ---
-# Legacy static andreamosteller.com site (internal/test hostname for now).
+# Live portfolio site (andreamosteller-legacy) on its public custom domain (since 2026-12-23;
+# before that the second, now LAN-only, hostname). Resolves to Cloudflare, so
+# this covers DNS, edge, tunnel, gateway and pod.
 apiVersion: monitoring.coreos.com/v1
 kind: Probe
 metadata:
@@ -143,7 +145,7 @@ spec:
   targets:
     staticConfig:
       static:
-        - https://legacy-andreamosteller.${SECRET_DOMAIN}/healthz
+        - https://${SECRET_DOMAIN_ANDREAMOSTELLER}/healthz
       labels:
         probe_class: http
         probe_component: andreamosteller-legacy
