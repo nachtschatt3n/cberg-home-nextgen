@@ -326,10 +326,16 @@ import urllib.parse  # noqa: E402  (used by Harness.sessions)
 
 def resolve_console(h, repo=REPO):
     """(sid, None) for the single ops-console pane, else (None, reason)."""
+    # Compare REAL paths: ~/code is a symlink, and the harness reports whichever
+    # spelling the pane's shell resolved, so a text compare matches zero panes.
+    root = os.path.realpath(repo)
     try:
-        cands = [s for s in h.sessions()
-                 if str(s.get("path", "")).rstrip("/") == repo
-                 or str(s.get("path", "")).startswith(repo + "/")]
+        cands = []
+        for s in h.sessions():
+            path = str(s.get("path") or "")
+            real = os.path.realpath(path) if path.startswith("/") else ""
+            if real == root or real.startswith(root + "/"):
+                cands.append(s)
     except Exception as e:  # noqa: BLE001
         return None, f"harness unreachable: {type(e).__name__}: {e}"
     if len(cands) != 1:

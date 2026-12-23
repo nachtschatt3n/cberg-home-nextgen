@@ -420,6 +420,25 @@ def test_identity_and_dry_run():
           p.tick() == "typed" and not typed(h) and any("would type" in m for m in logs))
 
 
+def test_symlinked_repo():
+    """~/code became a symlink on 2026-12-05 and the text compare then matched
+    zero panes, so every alert push fell back to Telegram."""
+    with tempfile.TemporaryDirectory() as d:
+        real, link = Path(d) / "real", Path(d) / "link"
+        (real / "repo").mkdir(parents=True)
+        (real / "repo-other").mkdir()
+        link.symlink_to(real)
+
+        def sid(path, repo):
+            return cp.resolve_console(FakeHarness(
+                sessions=[{"session_id": "S", "path": str(path)}]), repo=str(repo))[0]
+        check("symlink repo, real pane path -> matched", sid(real / "repo", link / "repo") == "S")
+        check("real repo, symlink pane path -> matched", sid(link / "repo", real / "repo") == "S")
+        check("NEG: sibling with the same prefix -> no match",
+              sid(real / "repo-other", link / "repo") is None)
+        check("NEG: empty pane path -> no match", sid("", link / "repo") is None)
+
+
 def main() -> int:
     print("test-console-push")
     test_classifier()
@@ -433,6 +452,7 @@ def main() -> int:
     test_enter_guard()
     test_startup_selftest()
     test_identity_and_dry_run()
+    test_symlinked_repo()
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} -> {', '.join(FAILURES)}")
