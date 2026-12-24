@@ -21,6 +21,10 @@
 # message. Only requests whose system prompt opens with OpenClaw's own first
 # line are touched; other clients (oc8) and anything unexpected pass as sent.
 # SSE is relayed as it arrives.
+#
+# One "access " line per request (not /healthz): caller IP, client headers,
+# method, path without query, status, timings, request bytes. Never bodies or
+# credentials. Summarise: runbooks/ollama-toolfix-callers.py
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,14 +33,22 @@ metadata:
 data:
   proxy.py: |
     """Minimal streaming proxy: fix tool_call argument encoding for Ollama."""
-    import hashlib, json, os
+    import hashlib, json, os, sys, time
+    from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import urllib.request, urllib.error
 
     UPSTREAM = os.environ.get("OLLAMA_UPSTREAM", "http://192.168.30.111:11434").rstrip("/")
     PORT = int(os.environ.get("PORT", "8080"))
+    # Longest silence tolerated from Ollama. Must exceed the slowest client's
+    # own timeout (Sure: OPENAI_REQUEST_TIMEOUT=1800).
+    TIMEOUT = int(os.environ.get("UPSTREAM_TIMEOUT", "1900"))
     HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
            "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
+
+    def log(line):
+        sys.stdout.write(line + "\n")   # one write, so threads cannot split it
+        sys.stdout.flush()
 
     def _fix_tool_args(payload):
         """arguments: object -> JSON string, in messages[] and any tool_calls."""
@@ -184,65 +196,105 @@ data:
             n = _fix_tool_args(payload)
             if n:
                 out = json.dumps(payload).encode()
-                print(f"toolfix: rewrote {n} tool-call argument(s)", flush=True)
+                log(f"toolfix: rewrote {n} tool-call argument(s)")
         except Exception as exc:          # never block a request on the fix
-            print(f"toolfix: passthrough (unparsed body: {type(exc).__name__})", flush=True)
+            log(f"toolfix: passthrough (unparsed body: {type(exc).__name__})")
             return body
         try:
             names = _share_prefix(payload)
             if names:
                 out = json.dumps(payload).encode()
-                print(f"cachefix: moved {','.join(names)} "
-                      f"prefix={_prefix_id(payload)}", flush=True)
+                log(f"cachefix: moved {','.join(names)} "
+                    f"prefix={_prefix_id(payload)}")
         except Exception as exc:
-            print(f"cachefix: passthrough ({type(exc).__name__})", flush=True)
+            log(f"cachefix: passthrough ({type(exc).__name__})")
         return out
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, fmt, *args):  # keep pod logs quiet but useful
+        def log_message(self, fmt, *args):  # replaced by _access
             pass
 
-        def _proxy(self, method):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
-            body = _rewrite(self.path, body)
+        def _access(self, started, status, first, size, err=None):
+            now = time.monotonic()
+            head = self.headers if hasattr(self, "headers") else {}
+            path = (getattr(self, "path", "") or "-").split("?", 1)[0]
+            ms = lambda t: int((t - started) * 1000)
+            ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            line = (f"access ts={ts} ip={self.client_address[0]} "
+                    f"method={self.command or '-'} "
+                    f"path={json.dumps(path[:200])[1:-1]} status={status} "
+                    f"ttfb_ms={ms(first) if first else -1} dur_ms={ms(now)} "
+                    f"bytes_in={size} "
+                    f"ua={json.dumps((head.get('User-Agent') or '')[:120])}")
+            if head.get("X-Client"):
+                line += f" xclient={json.dumps(head.get('X-Client')[:80])}"
+            if err:
+                line += f" err={err}"
+            log(line)
 
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
-            req = urllib.request.Request(UPSTREAM + self.path, data=body or None,
-                                         headers=headers, method=method)
+        def send_error(self, code, message=None, explain=None):
+            # unsupported method or malformed request: still one line
+            self._access(time.monotonic(), int(code), None, 0, "Rejected")
+            super().send_error(code, message, explain)
+
+        def _reply(self, code, content_type, data):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _proxy(self, method):
+            started = time.monotonic()
+            status, first, size, err, sent = 499, None, 0, None, False
             try:
-                with urllib.request.urlopen(req, timeout=600) as up:
-                    self.send_response(up.status)
-                    for k, v in up.headers.items():
-                        if k.lower() not in HOP:
-                            self.send_header(k, v)
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.end_headers()
-                    while True:                     # stream SSE straight through
-                        # read1 returns what has arrived; read() would wait
-                        # for the full size and hold tokens back.
-                        chunk = up.read1(65536)
-                        if not chunk:
-                            break
-                        self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
-                        self.wfile.flush()
-                    self.wfile.write(b"0\r\n\r\n")
-            except urllib.error.HTTPError as e:
-                data = e.read()
-                self.send_response(e.code)
-                self.send_header("Content-Type", e.headers.get("Content-Type", "application/json"))
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-            except Exception as exc:
-                data = json.dumps({"error": {"message": f"toolfix proxy: {exc}"}}).encode()
-                self.send_response(502)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                size = len(body)
+                body = _rewrite(self.path, body)
+
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+                req = urllib.request.Request(UPSTREAM + self.path, data=body or None,
+                                             headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=TIMEOUT) as up:
+                        self.send_response(up.status)
+                        for k, v in up.headers.items():
+                            if k.lower() not in HOP:
+                                self.send_header(k, v)
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.end_headers()
+                        status, sent = up.status, True
+                        while True:                     # stream SSE straight through
+                            # read1 returns what has arrived; read() would wait
+                            # for the full size and hold tokens back.
+                            chunk = up.read1(65536)
+                            if not chunk:
+                                break
+                            first = first or time.monotonic()
+                            self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
+                            self.wfile.flush()
+                        self.wfile.write(b"0\r\n\r\n")
+                except urllib.error.HTTPError as e:
+                    data = e.read()
+                    status, sent, first = e.code, True, time.monotonic()
+                    self._reply(e.code, e.headers.get("Content-Type", "application/json"), data)
+                except (BrokenPipeError, ConnectionResetError):
+                    raise
+                except Exception as exc:
+                    err = type(exc).__name__
+                    if sent:          # mid-stream: a second response would corrupt it
+                        self.close_connection = True
+                    else:
+                        data = json.dumps({"error": {"message": f"toolfix proxy: {exc}"}}).encode()
+                        status = 502
+                        self._reply(502, "application/json", data)
+            except (BrokenPipeError, ConnectionResetError):
+                err, self.close_connection = "ClientGone", True
+            finally:
+                self._access(started, status, first, size, err)
 
         def do_POST(self):
             self._proxy("POST")
@@ -257,7 +309,7 @@ data:
             self._proxy("GET")
 
     if __name__ == "__main__":
-        print(f"ollama-toolfix listening :{PORT} -> {UPSTREAM}", flush=True)
+        log(f"ollama-toolfix listening :{PORT} -> {UPSTREAM}")
         ThreadingHTTPServer(("", PORT), Handler).serve_forever()
 ---
 apiVersion: apps/v1
@@ -277,9 +329,9 @@ spec:
       labels:
         app.kubernetes.io/name: ollama-toolfix
       annotations:
-        # The script is read once at start; this forced the first rollout that
-        # picked up the streaming and prefix changes.
-        ollama-toolfix/script-revision: "2"
+        # The script is read once at start; bump this to force a rollout
+        # (reloader also restarts it on a ConfigMap change).
+        ollama-toolfix/script-revision: "3"
     spec:
       automountServiceAccountToken: false
       securityContext:
