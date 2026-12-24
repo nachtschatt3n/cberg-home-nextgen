@@ -58,7 +58,7 @@ conflicts_with:
   - longhorn-1.13.0                   # (b) storage swap under Prom TSDB/AM volumes; (c) G4/G6 unjudgeable during re-attach
   - longhorn-priority-class-critical  # (a) edits prometheus/alertmanager CR spec kps re-applies; (b) re-attaches all volumes
   - mealie-3.32.0                     # (c) KSM replaced = source of its 4.6 CONTROL kube_pod_status_ready; its pre-check 2.1
-  - pgvector-fleet-1.0.0              # (c) KSM replaced = only source of its section-4 CONTROL gates
+  # 2026-12-24: dead ref pgvector-fleet-1.0.0 pruned (executed nightly 2026-12-23, retired ef5e87b6d)
   - talos-linux-1.14.6                # (b) node roll + etcd bump; (c) 24h Prom lookback, never same day (section 1.6)
   - redis-fleet-8.12.2                # (c) KSM replaced = source of its section-4 GATING CONTROL (9 ready pods)
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
@@ -75,8 +75,9 @@ finding_refs: [F-ec382720, F-679e160b]   # `policy-cli.py finding list --grep ku
                                          # chart 94.4.0 → 94.7.1 (minor)", no longer "94.4.0 -> 94.6.0") and
                                          # F-679e160b (security, KSM v2.20.0 image). F-fc936789 is a plan-template finding about
                                          # alert-gate keys (honoured in section 4, G6), not something this plan answers.
-status: draft    # 2026-12-22 re-planned in place on values ac1df5ab1 (target and steps unchanged); needs a plan-reviewer pass
-window: null     # was sat-attended:2026-12-26. A draft is not schedulable, so the stamp is released; SUGGESTED slot after
+status: vetted    # HUMAN-GATED: needs an operator GO before Saturday 2026-12-26 09:00
+review: ready-for-go@2026-12-24   # plan-reviewer 2026-12-24: needs-fix with 2 text fixes, applied verbatim (G6 triage, dead ref); 15/15 premises PASS
+window: "sat-attended:2026-12-26"   # exclusive; released on the 2026-12-22 re-plan, re-assigned after the review. Earlier note: SUGGESTED slot after
                  # review: sat-attended:2026-12-26 again (section 6). exclusive: true -> alone in the slot; 40/160 min.
                  # Attended with an operator GO: derived class is HUMAN-GATED (matches no pre-approved class).
 premises:
@@ -468,6 +469,17 @@ print("COMPARE_FAIL" if bad else "COMPARE_PASS")
 for m in bad: print("  -", m)
 sys.exit(1 if bad else 0)
 PY
+cat > "$SCR/newalerts.py" <<'PY'
+import json, subprocess, sys
+P = "/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules?type=alert"
+b, a = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+new = sorted(set(a["firing"]) - set(b["firing"]))
+g = json.loads(subprocess.check_output(["kubectl", "get", "--raw", P], text=True))["data"]["groups"]
+print("NEW_ALERTS", new if new else "none")
+for x in (r for y in g for r in y["rules"] if r["name"] in new):
+    at = sorted(z["activeAt"] for z in x.get("alerts", []))
+    print("-", x["name"], "| state", x["state"], "| activeAt", at[0] if at else "none", "| expr", " ".join(x["query"].split()))
+PY
 ```
 
 6. **Webhook probe manifests** (used by G8; a server-side dry run persists nothing):
@@ -518,6 +530,8 @@ kubectl create --dry-run=server -f "$SCR/good-rule.yaml" 2>&1 | grep -c 'created
 
 ## 3) Steps
 
+Re-export SCR (section 2) and F (step 3.1) in every new shell.
+
 All cluster changes are GitOps. No `flux reconcile`, no `helm upgrade`, no `kubectl apply/delete` in the happy path.
 
 1. **Edit the pin.** BSD sed dry-tested 2026-12-12 and 2026-12-22 on a scratch copy of `helmrelease.yaml`; `diff` printed exactly
@@ -552,12 +566,15 @@ All cluster changes are GitOps. No `flux reconcile`, no `helm upgrade`, no `kube
 
 ## 4) Verification
 
+Re-export SCR (section 2) and F (step 3.1) in every new shell.
+
 ```bash
 python3 "$SCR/snap.py" "$SCR/after.json"
 python3 "$SCR/cmp.py" "$SCR/before.json" "$SCR/after.json" kube-prometheus-stack-94.7.1 v2.21.0 v2.20.0
 ```
 
-PASS = `COMPARE_PASS` (exit 0) **and** G1 **and** G8. Each gate, what it reads, and what its failure prints:
+PASS = G1 **and** G8 **and** either `COMPARE_PASS` (exit 0), or `COMPARE_FAIL` whose ONLY line is `G6 NEW firing alerts [...]`
+with every listed alert accepted by the G6 triage below. Each gate, what it reads, and what its failure prints:
 
 - **G1 Helm release (floor).**
   `kubectl get hr -n monitoring kube-prometheus-stack -o jsonpath='{.status.history[0].chartVersion} {.status.history[0].status} {.status.conditions[?(@.type=="Ready")].status}'`
@@ -616,8 +633,14 @@ PASS = `COMPARE_PASS` (exit 0) **and** G1 **and** G8. Each gate, what it reads, 
   Prometheus -> Alertmanager path delivered after the change). **Keyed by alertname on purpose** (F-fc936789): the KSM
   pod move changes the `instance` label of every `kube_*` series, so an instance-keyed comparison would report every
   pre-existing KSM-derived alert as "new". Failures print `G6 NEW firing alerts [...]`, `G6 Watchdog NOT firing ...`,
-  `G6 Alertmanager Watchdog not refreshed: ...`. A new firing alert is triaged, not waved through: only an alert with a
-  cause outside this change (name it) may be accepted. The two Frigate rules (both `critical`) read Frigate's own metrics,
+  `G6 Alertmanager Watchdog not refreshed: ...`. A new firing alert is triaged, not waved through. Run
+  `python3 "$SCR/newalerts.py" "$SCR/before.json" "$SCR/after.json"`; it prints each new alert's state, `activeAt` and `expr`.
+  Accept an alert only if BOTH hold: (i) its `expr` reads no `kube_*`, `prometheus_*` or `alertmanager_*` series and no
+  `up`/`absent()` of a target in this stack, OR its `activeAt` is earlier than `$SCR/commit-time.txt`; (ii) the outside
+  cause is named in the window record. `InfoInhibitor` is accepted if the info-severity alert behind it is accepted.
+  Anything else is a G6 FAIL. Expect this: replayed over 2026-12-19..24 with no change running, a new alertname appeared
+  within 30 minutes in 23% of start times and was still there at the 10-minute re-run in 17%. The etcd alerts
+  (`EtcdLeaseRenewalErrorsHigh`, `etcdHighNumberOfLeaderChanges`) are plausible here and read no series of this stack. The two Frigate rules (both `critical`) read Frigate's own metrics,
   not KSM: if one fires, check the Frigate pod and G4's Frigate pool first.
   CONTROL: metric ALERTS — the always-firing Watchdog series (chart rule group `general.rules`, shipped by the chart, so
   it is not in the repo-manifest alert oracle of `plan-premises.py --controls`; premise `watchdog-control-is-firing`
@@ -640,10 +663,13 @@ Do not accept "HelmRelease Ready" as the result: on its own it is G1, the floor.
 
 ## 5) Rollback
 
+Re-export SCR (section 2) and F (step 3.1) in every new shell.
+
 Nothing in this change is forward-only: CRD schemas are identical, KSM is stateless (no PVC), no data directory or
 schema changes, Prometheus and Alertmanager are not restarted. The rollback is a plain revert and is symmetric.
 
-1. Trigger: `COMPARE_FAIL` on G2, G3 (beyond the single-liveness-restart caveat), G4, G5, G5b, G6 or G7, or G8 printing `0`,
+1. Trigger: `COMPARE_FAIL` on G2, G3 (beyond the single-liveness-restart caveat), G4, G5, G5b, G7, a G6 Watchdog line, or a
+   G6 new alert that the section 4 triage does NOT accept, or G8 printing `0`,
    still present after one re-run 10 minutes later; or G1 not `94.7.1 deployed True` 15 minutes after the push; or a
    KSM CrashLoopBackOff in step 3.4 (do not wait 15 minutes for that one).
 2. Revert and push (separate calls; verify the subject):
@@ -662,6 +688,7 @@ schema changes, Prometheus and Alertmanager are not restarted. The rollback is a
    python3 "$SCR/snap.py" "$SCR/rollback.json"
    python3 "$SCR/cmp.py" "$SCR/before.json" "$SCR/rollback.json" kube-prometheus-stack-94.4.0 v2.20.0 v2.21.0   # COMPARE_PASS
    ```
+   A `G6 NEW firing alerts` line here is triaged with `newalerts.py before.json rollback.json` under the same rule.
    In rollback mode `cmp.py` asserts the reverse: KSM self-reports `:v2.20.0`, the v2.21-only metric is gone and the
    `node` label series are back.
 5. If the HelmRelease stays `False` after the revert (exhausted remediation), the SOP's manual path applies:
@@ -697,8 +724,8 @@ schema changes, Prometheus and Alertmanager are not restarted. The rollback is a
   whose only exposure to an etcd stall is a helm-controller leader loss mid-upgrade; pre-check 3 refuses to start within
   60 minutes of a helm-controller restart (0 restarts on the current pod, 2026-12-22), and
   HelmRelease upgrades have kept completing under the same condition (e.g. `ci-runner/the-ninth-banner-browser-runners`
-  deployed 2026-12-12T10:14Z). If the reviewer or operator wants the flux-oci hard gate here too, it can be copied
-  verbatim from that plan's section 2(0). The KSM restart re-lists all
+  deployed 2026-12-12T10:14Z). Do NOT copy the flux-oci hard gate here: on 2026-12-24 each member showed about 50 leader changes in 24 h
+(its limit is 6), so it would be unreachable, while helm-controller stayed at 0 restarts. Pre-check 3 is the gate. The KSM restart re-lists all
   watched resources once; the current KSM pod already does this whenever its liveness probe restarts it.
 - **Reciprocity (re-measured 2026-12-22 over every open plan's frontmatter):** no open plan names a superseded kps plan in
   `conflicts_with` any more. `cilium-1.20.6` and `coredns-1.50.10` list this plan without being listed here; the scheduler
