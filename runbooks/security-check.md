@@ -1577,16 +1577,18 @@ exempts `managed` outposts, or if an empty/failed probe reads as clean).
 ## 14. Wazuh SIEM Findings
 
 Pulls SIEM-identified issues from the Wazuh indexer (`security/wazuh-indexer:9200`,
-admin auth from `wazuh-secret`). Three slices over the last 24h:
+login from `wazuh-secret`). Three slices over the last 24h:
 
 ```bash
-# Port-forward + admin password (script handles this; manual equivalent below)
+# Port-forward + indexer login (script handles this; manual equivalent below)
 mise exec -- kubectl port-forward -n security svc/wazuh-indexer 9201:9200 &
-ADMIN=$(mise exec -- kubectl get secret wazuh-secret -n security \
+IDX_USER=$(mise exec -- kubectl get secret wazuh-secret -n security \
+  -o jsonpath='{.data.INDEXER_USERNAME}' | base64 -d)
+IDX_PW=$(mise exec -- kubectl get secret wazuh-secret -n security \
   -o jsonpath='{.data.INDEXER_PASSWORD}' | base64 -d)
 
 # 1. High-severity (level >= 12) — auto-CRITICAL
-curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
+curl -sk -u "$IDX_USER:$IDX_PW" -H 'Content-Type: application/json' \
   -X POST 'https://localhost:9201/wazuh-alerts-*/_search' -d '{
     "size":0,
     "query":{"bool":{"must":[
@@ -1599,7 +1601,7 @@ curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
 # 2. Medium (level 7-11) bucketed by rule.groups — flag concerning categories
 #    above 5-event threshold: authentication_failed, web_attack, attack,
 #    intrusion_detection, privilege_escalation, rootcheck, syscheck, ids
-curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
+curl -sk -u "$IDX_USER:$IDX_PW" -H 'Content-Type: application/json' \
   -X POST 'https://localhost:9201/wazuh-alerts-*/_search' -d '{
     "size":0,
     "query":{"bool":{"must":[
@@ -1610,7 +1612,7 @@ curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
   }'
 
 # 3a. UniFi event flow check (warns at 0/24h)
-curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
+curl -sk -u "$IDX_USER:$IDX_PW" -H 'Content-Type: application/json' \
   -X POST 'https://localhost:9201/wazuh-alerts-*/_search' -d '{
     "size":0,
     "query":{"bool":{"must":[
@@ -1620,7 +1622,7 @@ curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
   }'
 
 # 3b. K8s container alerts (level >= 5) — warns at >100/24h (noisy app or rule mis-tune)
-curl -sk -u "admin:$ADMIN" -H 'Content-Type: application/json' \
+curl -sk -u "$IDX_USER:$IDX_PW" -H 'Content-Type: application/json' \
   -X POST 'https://localhost:9201/wazuh-alerts-*/_search' -d '{
     "size":0,
     "query":{"bool":{"must":[

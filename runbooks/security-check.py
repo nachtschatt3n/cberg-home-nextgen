@@ -898,6 +898,7 @@ class WazuhPortForward:
     exec (see module note above)."""
 
     def __init__(self):
+        self._user = None
         self._password = None
         self._pod = "wazuh-indexer-0"
         self._ns = "security"
@@ -912,16 +913,18 @@ class WazuhPortForward:
             self._pod = pod
         raw = run(
             "kubectl get secret wazuh-secret -n security "
-            "-o jsonpath='{.data.INDEXER_PASSWORD}'"
+            "-o jsonpath='{.data.INDEXER_USERNAME} {.data.INDEXER_PASSWORD}'"
         )
         try:
             import base64
-            self._password = base64.b64decode(raw.strip("'")).decode()
+            user, password = raw.strip().strip("'").split()
+            self._user = base64.b64decode(user).decode()
+            self._password = base64.b64decode(password).decode()
         except Exception as e:
             DEGRADED.record("wazuh_setup", "Wazuh indexer credentials",
-                            f"could not decode wazuh-secret INDEXER_PASSWORD: "
+                            f"could not decode wazuh-secret INDEXER_USERNAME/PASSWORD: "
                             f"{type(e).__name__}")
-            self._password = None
+            self._user = self._password = None
         return self
 
     def __exit__(self, *_):
@@ -930,7 +933,7 @@ class WazuhPortForward:
     def query(self, body: dict, index: str = "wazuh-alerts-*", timeout: int = 15) -> dict | None:
         return _exec_search(
             self._ns, self._pod, self._container,
-            f"admin:{self._password}" if self._password else None,
+            f"{self._user}:{self._password}" if self._password else None,
             index, body, timeout,
         )
 

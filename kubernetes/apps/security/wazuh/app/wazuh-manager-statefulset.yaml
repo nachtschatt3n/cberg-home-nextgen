@@ -39,6 +39,9 @@ spec:
         checksum/unifi-decoder: "cf5ce44ba559"
         checksum/envoy-decoder: "6f62f6342128"
         checksum/wazuh-local-rules: "3889de918173"
+        # The entrypoint copies INDEXER_USERNAME/PASSWORD into filebeat.yml and its
+        # keystore only at start: bump the date whenever they change in wazuh-secret.
+        checksum/indexer-credential: "2026-12-24"
     spec:
       securityContext:
         fsGroup: 999
