@@ -68,7 +68,7 @@ capability_change: false              # same-behaviour patch: #33480 rewrites ho
 rollback_class: backup-restore        # the deny rule's contract for every immich server move. For THIS hop the measured primary rollback
                                       # is a plain git revert (no migration, so v3.4.2 starts on the unchanged schema, §5.1); the DB
                                       # restore (§5.3) is the contingency for data damage only.
-backup_gate: "§3.1 fresh plain-SQL pg_dump of database immich from deploy/immich-postgres (PostgreSQL 16.10) AFTER the pre-checks and BEFORE either tag edit is pushed, streamed to $HOME/immich-backups/pre-3.4.3/immich.sql.gz on the Mac under set -o pipefail. PASS = gzip -t ok AND size >= 300000000 bytes (Immich's own nightly gzip of the same DB = 422,058,696 B on 2026-12-17) AND the stream ends with '-- PostgreSQL database dump complete' AND the 'COPY public.' block count equals the live public BASE TABLE count (85 on 2026-12-17) AND the dump's newest kysely_migrations row is 1792568637987-AddAssetOwnerIdUpdateIdIndex. Secondary layers: today's Immich 02:00 nightly dump (immich-db-backup-<date>T020000-v3.4.2-pg16.10.sql.gz, copied to the Mac in §3.1) and the 23:00Z Longhorn backup of pvc-300bd871-d960-4e7e-be03-ff2179e67e0c (immich-pg-data-16) FRESH < 26h."
+backup_gate: "§3.1 fresh plain-SQL pg_dump of database immich from deploy/immich-postgres (PostgreSQL 16.16) AFTER the pre-checks and BEFORE either tag edit is pushed, streamed to $HOME/immich-backups/pre-3.4.3/immich.sql.gz on the Mac under set -o pipefail. PASS = gzip -t ok AND size >= 300000000 bytes (Immich's own nightly gzip of the same DB = 422,058,696 B on 2026-12-17) AND the stream ends with '-- PostgreSQL database dump complete' AND the 'COPY public.' block count equals the live public BASE TABLE count (85 on 2026-12-17) AND the dump's newest kysely_migrations row is 1792568637987-AddAssetOwnerIdUpdateIdIndex. Secondary layers: today's Immich 02:00 nightly dump (immich-db-backup-<date>T020000-v3.4.2-pg16.16.sql.gz, copied to the Mac in §3.1) and the 23:00Z Longhorn backup of pvc-300bd871-d960-4e7e-be03-ff2179e67e0c (immich-pg-data-16) FRESH < 26h."
 restore_proof: "§3.2: the §3.1 dump is restored into a SCRATCH database immich_restoretest on the same immich-postgres instance (psql -v ON_ERROR_STOP=1, Immich's documented search_path rewrite) and, BEFORE either tag edit is pushed, count(*) of asset, asset_face, person, \"user\", album and library in immich_restoretest must equal the §2.5 live counts, the public BASE TABLE count must be 85, the newest kysely_migrations row must be 1792568637987-AddAssetOwnerIdUpdateIdIndex, and pg_extension must list vchord and vector. Any mismatch or a psql error = STOP, do not push. The scratch DB is dropped at the end of §3.2 by its exact name (never DROP DATABASE immich here)."
 finding_refs: [F-c25dcac4, F-162bdc99]  # F-c25dcac4: security, server v3.4.2 fixable findings filed as AR-029 "already newest" - a newer
                                         # tag now exists, so this bump answers it. F-162bdc99: the same shape on ML v3.4.1-openvino.
@@ -123,7 +123,7 @@ premises:
     expect_exact: "1"
   - id: immich-postgres-is-pg16
     why: >-
-      The dump/restore commands, the 85-table baseline and the nightly dump name (-pg16.10) were
+      The dump/restore commands, the 85-table baseline and the nightly dump name (-pg16.16) were
       measured on the PG16 instance (moved 2026-12-01, df4e8cbf5). A different engine line invalidates §3.
     run: |-
       kubectl get deploy immich-postgres -n media -o jsonpath='{.spec.template.spec.containers[0].image}'
@@ -283,7 +283,7 @@ Second copy for the §5.3 fallback - today's Immich nightly dump, read through t
 mounts `/data`; read-only use of the CIFS share):
 ```bash
 set -o pipefail
-N="immich-db-backup-$(TZ=Europe/Berlin date +%Y%m%d)T020000-v3.4.2-pg16.10.sql.gz"
+N="immich-db-backup-$(TZ=Europe/Berlin date +%Y%m%d)T020000-v3.4.2-pg16.16.sql.gz"
 kubectl exec -n media deploy/immich-server -c main -- cat "/data/backups/$N" > "$HOME/immich-backups/pre-3.4.3/nightly.sql.gz" \
   || echo "NIGHTLY COPY FAILED"
 gzip -t "$HOME/immich-backups/pre-3.4.3/nightly.sql.gz" && stat -f %z "$HOME/immich-backups/pre-3.4.3/nightly.sql.gz"   # ~422 MB (422,058,696 B on 2026-12-17)
@@ -481,7 +481,7 @@ PASS = `POD_IS_NEW`, line count > 0, `Finished running migrations` >= 2, replay 
 makes the gate meaningless: re-read after 60 s, and if still empty use `--previous` and treat it as FAIL. (Note the
 log carries ANSI colour codes; the patterns above match through them - measured on the live log.)
 
-4.12 Next morning (not a window gate): `/data/backups` holds `immich-db-backup-<date>T020000-v3.4.3-pg16.10.sql.gz` of
+4.12 Next morning (not a window gate): `/data/backups` holds `immich-db-backup-<date>T020000-v3.4.3-pg16.16.sql.gz` of
 roughly 422 MB. Then, once the sweep re-scans both images and agrees, close `F-c25dcac4` and `F-162bdc99` with
 `runbooks/policy-cli.py finding close <id> --commit $BUMP` (resp. `$BUMP_ML`).
 

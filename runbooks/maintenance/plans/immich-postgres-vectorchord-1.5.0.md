@@ -45,8 +45,8 @@ backup_gate: "§3.4 dump B: plain pg_dump of database immich taken with immich-s
 restore_proof: "§3.2: dump A (same command, same day) is restored into a scratch pod on emptyDir that first runs the CURRENT digest; all 85 table counts must equal the dump's. The pod is then switched in place to the exact TARGET digest and §3.6 is run on it (ALTER EXTENSION, index rebuild, recall check), and then switched back to the CURRENT digest to prove rollback path A. Any failed gate = STOP before production is touched."
 finding_refs: [F-b885c3e4, F-eb4693ac]
 review: ready-for-go@2026-12-23   # plan-reviewer, delta 2026-12-23: ready-for-go once REVERT_IMAGE is replaced with the tested version (done)
-status: vetted
-window: null                          # suggested: nightly:2026-12-29 (§6), not earlier; waiting for the operator to confirm the date. NOT sun-attended:2026-12-27.
+status: executed
+window: null                          # executed 2026-12-24 on demand, operator present. Open: §4.5 (web search by the operator), §4.6 (next dump job)
 premises:
   - id: postgres-image-is-current
     why: "The sed, the rollback digest and the 0.4.3 -> 1.5.0 path were all measured on this pin."
