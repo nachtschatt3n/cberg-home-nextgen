@@ -87,7 +87,7 @@ spec:
 
     # -- A list of Ollama API endpoints. These can be added in lieu of automatically installing the Ollama Helm chart, or in addition to it.
     ollamaUrls:
-      - http://192.168.30.111:11434
+      - http://ollama-toolfix.ai.svc.cluster.local
 
     websocket:
       # -- Enables websocket support in Open WebUI with env `ENABLE_WEBSOCKET_SUPPORT`
