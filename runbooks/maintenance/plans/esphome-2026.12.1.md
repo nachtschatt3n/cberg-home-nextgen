@@ -27,7 +27,7 @@ rollback_class: git-revert
 finding_refs: [F-a7210e32, F-2135641a, F-ba1b53ad]   # security driver, this version finding, and the superseded 2026.11.3 patch finding
 status: vetted
 review: ready-for-go@2026-12-21   # plan-reviewer re-review of fb674c644: 0 blocking, 4/4 premises PASS
-window: "nightly:2026-12-24"   # AUTO-NIGHT; 12-22 (pgvector-fleet) and 12-23 (absenty) run alone
+window: "nightly:2026-12-25"   # AUTO-NIGHT; was 12-24, the window never started (iTerm on the Mac hung); operator moved it 2026-12-24
 premises:
   - id: esphome-live-image
     why: >-
