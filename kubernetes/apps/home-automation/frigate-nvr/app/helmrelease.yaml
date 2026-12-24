@@ -54,7 +54,7 @@ spec:
     env:
       TZ: "Europe/Berlin"
       LIBVA_DRIVER_NAME: "iHD"
-      OPENAI_BASE_URL: "http://192.168.30.111:11434/v1"
+      OPENAI_BASE_URL: "http://ollama-toolfix.ai.svc.cluster.local/v1"
       # Cap glibc malloc arenas at one. frigate runs ~177 threads and per-thread
       # arenas fragment badly; upstream discussion #23007 measures steady-state RSS
       # roughly halved. This is glibc behaviour, NOT the CUDA pinned-host-memory

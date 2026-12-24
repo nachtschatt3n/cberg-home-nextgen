@@ -1,8 +1,8 @@
 # SOP: Paperless-ngx Document Management
 
 > Description: Operating standard for paperless-ngx and its full ingestion pipeline — Epson ES-580W scanner → SMB inbox → validator → consume, email ingestion, native AI (LLM suggestions + RAG), OCR tuning, and library curation.
-> Version: `2026.11.16`
-> Last Updated: `2026-11-16`
+> Version: `2026.12.24`
+> Last Updated: `2026-12-24`
 > Owner: `paperless-agent` (global, `~/.claude/agents/paperless-agent.md`)
 
 ---
@@ -43,7 +43,7 @@ metadata curation.
 | CIFS shares | `//<NAS>/paperless_ngx` → `consume`, `media`, `export`, `log`, `inbox` — StorageClasses `cifs-paperless-*`, **reclaim=Retain** |
 | Scanner | Epson ES-580W `192.168.32.201` (IoT VLAN), duplex sheet-feed; SMB destination in panel **Presets** |
 | Mail | document mailbox @ `imap.gmx.net:993` (SSL); MailRule id 1 |
-| Native AI | `ai_enabled=True` · LLM suggestions `ollama`/`gemma4:26b-mlx`/`http://192.168.30.111:11434` (timeout 45s) · embeddings (RAG) `ollama`/`nomic-embed-text:latest`/same endpoint. **DB-stored** (`paperless.models.ApplicationConfiguration`), not GitOps — see §4a. paperless-gpt/paperless-ai retired 2026-08-24. |
+| Native AI | `ai_enabled=True` · LLM suggestions `ollama`/`gemma4:26b-mlx`/`http://ollama-toolfix.ai.svc.cluster.local` (the Ollama proxy, since 2026-12-24; timeout 45s) · embeddings (RAG) `ollama`/`nomic-embed-text:latest`/same endpoint. **DB-stored** (`paperless.models.ApplicationConfiguration`), not GitOps — see §4a. paperless-gpt/paperless-ai retired 2026-08-24. |
 
 **OCR parallelism cap (rule, since 2026-11-16).** `PAPERLESS_THREADS_PER_WORKER`
 is handed to ocrmypdf as `jobs`; unset, it defaults to `floor(cpu_count /
@@ -145,18 +145,18 @@ ac = ApplicationConfiguration.objects.first()
 ac.ai_enabled = True
 ac.llm_backend = 'ollama'                      # LLMBackend choices: openai-like, ollama
 ac.llm_model = 'gemma4:26b-mlx'
-ac.llm_endpoint = 'http://192.168.30.111:11434'
+ac.llm_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
 ac.llm_request_timeout = 45                     # fail fast; code default is 120
 ac.llm_embedding_backend = 'ollama'             # LLMEmbeddingBackend: openai-like, huggingface, ollama
 ac.llm_embedding_model = 'nomic-embed-text:latest'
-ac.llm_embedding_endpoint = 'http://192.168.30.111:11434'
+ac.llm_embedding_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
 ac.save()
 "
 ```
 
 Current cluster state (set 2026-08-24, LLM model + timeout changed 2026-09-04):
 `ai_enabled=True`, `llm_backend=ollama`, **`llm_model=gemma4:26b-mlx`**,
-`llm_endpoint=http://192.168.30.111:11434`, **`llm_request_timeout=45`**,
+`llm_endpoint=http://ollama-toolfix.ai.svc.cluster.local`, **`llm_request_timeout=45`**,
 `llm_embedding_backend=ollama`, `llm_embedding_model=nomic-embed-text:latest`
 (already pulled/pinned on the shared Ollama host — used by AnythingLLM, AFFiNE,
 Nextcloud context_chat; see `docs/ai-usage-map.md`), `llm_embedding_endpoint`
@@ -509,3 +509,4 @@ AI titles on German docs; foreign-language invoices scoring low on a German dict
 | `2026.09.26` | 2026-09-26 | paperless-ngx 3.1.3 -> 3.2.1 (search index schema v1 -> v2 rebuild at startup): add §6a item 4 with the measured rebuild budget (`READY_AFTER` 115 s for 977 docs vs a 150 s stock startup budget) and the index-membership check. |
 | `2026.10.26` | 2026-10-26 | §2 cache: `paperless-redis` image `redis:8.10.0-alpine` -> `8.10.1-alpine` (matches `app/redis-deployment.yaml` and the live Deployment). Also records the 2026-10-22 change that shipped without a version bump (`b08ba359`, plan `paperless-db-13.0.2`): §2 DB row `paperless-db` image `mariadb:12.3.3` -> `13.0.2` (rolling line, community support ends 2026-12-31). |
 | `2026.11.16` | 2026-11-16 | 6Gi OOMKill during a sequential payslip import (5-page doc, ocrmypdf "5 workers concurrently" under force mode). Root cause: `THREADS_PER_WORKER` unset defaults to cpu_count (18), so per-doc peak scaled with page count. Fix: `PAPERLESS_THREADS_PER_WORKER=2` + `TASK_WORKERS=1` explicit, limit 6Gi -> 8Gi, request 2Gi -> 3Gi; new cluster-wide `ContainerOOMKilled` alert. Added the "OCR parallelism cap" rule to §2 and updated the OOM troubleshooting row + verification test 5. |
+| `2026.12.24` | 2026-12-24 | `llm_endpoint` and `llm_embedding_endpoint` now point at the in-cluster `ollama-toolfix` proxy. Model, backend and context size unchanged (no re-index). |
