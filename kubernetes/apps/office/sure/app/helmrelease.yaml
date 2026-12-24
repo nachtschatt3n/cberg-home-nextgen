@@ -470,6 +470,10 @@ spec:
     web:
       enabled: true
       replicas: 1
+      # OPENAI_URI_BASE (sure-secret) points at the ollama-toolfix proxy. Sure
+      # has no reloader, so this annotation is what rolled the pods onto it.
+      podAnnotations:
+        sure/llm-endpoint: ollama-toolfix
       resources:
         requests:
           cpu: 100m
@@ -496,6 +500,8 @@ spec:
     worker:
       enabled: true
       replicas: 1
+      podAnnotations:
+        sure/llm-endpoint: ollama-toolfix
       resources:
         requests:
           cpu: 100m
