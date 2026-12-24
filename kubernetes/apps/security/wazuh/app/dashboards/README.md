@@ -17,7 +17,7 @@ doesn't ship.
 Run from this machine (kubectl + cluster access):
 
 ```bash
-ADMIN=$(mise exec -- kubectl get secret wazuh-secret -n security -o jsonpath='{.data.INDEXER_PASSWORD}' | base64 -d)
+ADMIN=$(mise exec -- kubectl get secret wazuh-secret -n security -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
 POD=$(mise exec -- kubectl get pod -n security -l app=wazuh-dashboard -o jsonpath='{.items[0].metadata.name}')
 
 # Stream the NDJSON into the pod (image has no `tar`, so kubectl cp doesn't work)

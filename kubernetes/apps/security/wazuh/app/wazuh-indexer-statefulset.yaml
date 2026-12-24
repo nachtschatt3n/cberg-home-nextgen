@@ -25,7 +25,7 @@ spec:
       annotations:
         # Bump to force a pod roll when opensearch.yml changes (the config is
         # mounted via subPath, which does not receive live ConfigMap updates).
-        checksum/indexer-config: "pathdata-fix-2026-07-14"
+        checksum/indexer-config: "internal-users-2026-12-24"
     spec:
       initContainers:
         - name: volume-mount-hack
@@ -97,6 +97,12 @@ spec:
               mountPath: /usr/share/wazuh-indexer/config/opensearch-security/roles_mapping.yml
               subPath: roles_mapping.yml
               readOnly: true
+            # User list. Read from disk only when the security index does not
+            # exist; after a change run securityadmin.sh -f <file> -t internalusers.
+            - name: wazuh-internal-users
+              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/internal_users.yml
+              subPath: internal_users.yml
+              readOnly: true
             - name: wazuh-certs
               mountPath: /usr/share/wazuh-indexer/config/certs/root-ca.pem
               subPath: root-ca.pem
@@ -136,6 +142,9 @@ spec:
         - name: wazuh-saml-config
           secret:
             secretName: wazuh-saml-config
+        - name: wazuh-internal-users
+          secret:
+            secretName: wazuh-internal-users
         - name: wazuh-certs
           secret:
             secretName: wazuh-certs

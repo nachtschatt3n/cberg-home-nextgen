@@ -13,6 +13,10 @@ spec:
     metadata:
       labels:
         app: wazuh-dashboard
+      annotations:
+        # The entrypoint builds the keystore (indexer login) from the env only at
+        # start: bump the date whenever DASHBOARD_* changes in wazuh-secret.
+        checksum/indexer-credential: "2026-12-24"
     spec:
       containers:
         - name: wazuh-dashboard
@@ -35,6 +39,18 @@ spec:
                 secretKeyRef:
                   name: wazuh-secret
                   key: API_PASSWORD
+            # Indexer login. It ends up in the keystore, which overrides
+            # opensearch_dashboards.yml, so it is not set there.
+            - name: DASHBOARD_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: wazuh-secret
+                  key: DASHBOARD_USERNAME
+            - name: DASHBOARD_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wazuh-secret
+                  key: DASHBOARD_PASSWORD
             - name: WAZUH_API_URL
               value: "https://wazuh-manager-master:55000"
           ports:

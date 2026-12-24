@@ -16,6 +16,7 @@ resources:
   - envoy-decoder-configmap.yaml
   - wazuh-local-rules-configmap.yaml
   - secret.sops.yaml
+  - wazuh-internal-users.sops.yaml
   - certs-secret.sops.yaml
   - wazuh-saml-config.sops.yaml
   - wazuh-app-config.sops.yaml
