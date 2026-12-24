@@ -146,7 +146,7 @@ ac.ai_enabled = True
 ac.llm_backend = 'ollama'                      # LLMBackend choices: openai-like, ollama
 ac.llm_model = 'gemma4:26b-mlx'
 ac.llm_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
-ac.llm_request_timeout = 45                     # fail fast; code default is 120
+ac.llm_request_timeout = 900                    # operator choice 2026-12-24; code default is 120
 ac.llm_embedding_backend = 'ollama'             # LLMEmbeddingBackend: openai-like, huggingface, ollama
 ac.llm_embedding_model = 'nomic-embed-text:latest'
 ac.llm_embedding_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
@@ -154,9 +154,9 @@ ac.save()
 "
 ```
 
-Current cluster state (set 2026-08-24, LLM model + timeout changed 2026-09-04):
+Current cluster state (set 2026-08-24, LLM model changed 2026-09-04, endpoint + timeout changed 2026-12-24):
 `ai_enabled=True`, `llm_backend=ollama`, **`llm_model=gemma4:26b-mlx`**,
-`llm_endpoint=http://ollama-toolfix.ai.svc.cluster.local`, **`llm_request_timeout=45`**,
+`llm_endpoint=http://ollama-toolfix.ai.svc.cluster.local`, **`llm_request_timeout=900`**,
 `llm_embedding_backend=ollama`, `llm_embedding_model=nomic-embed-text:latest`
 (already pulled/pinned on the shared Ollama host — used by AnythingLLM, AFFiNE,
 Nextcloud context_chat; see `docs/ai-usage-map.md`), `llm_embedding_endpoint`
@@ -167,10 +167,11 @@ same as `llm_endpoint`. `llm_embedding_chunk_size`/`llm_context_size` left
 Why `-mlx` (2026-09-04): the shared Ollama host moved to the MLX build of the
 26b model. Both 26b variants together are ~37 GB on a 48 GB machine, so every
 consumer still naming the GGUF tag `gemma4:26b` causes it to be pulled back into
-memory alongside the MLX one. `llm_request_timeout=45` (down from the inherited
-120) is deliberate: the suggestions path is button-only, and a user who clicks it
-should get an honest early failure rather than holding a slot in an overbooked
-queue for two minutes. **Caveat:** paperless is only one of ~13 consumers of the
+memory alongside the MLX one. `llm_request_timeout=900` (operator decision
+2026-12-24): the 45 s fail-fast value set on 2026-09-04 made most suggestions
+fail, because a `gemma4:26b-mlx` suggestion takes ~30-55 s (measured both direct
+and through `ollama-toolfix`) before any queueing on the shared host. The
+operator prefers a slow suggestion to a failed one. **Caveat:** paperless is only one of ~13 consumers of the
 GGUF tag (see `docs/ai-usage-map.md`) and the only one that never fires
 unattended — migrating it alone does not stop the GGUF being loaded.
 
@@ -510,3 +511,4 @@ AI titles on German docs; foreign-language invoices scoring low on a German dict
 | `2026.10.26` | 2026-10-26 | §2 cache: `paperless-redis` image `redis:8.10.0-alpine` -> `8.10.1-alpine` (matches `app/redis-deployment.yaml` and the live Deployment). Also records the 2026-10-22 change that shipped without a version bump (`b08ba359`, plan `paperless-db-13.0.2`): §2 DB row `paperless-db` image `mariadb:12.3.3` -> `13.0.2` (rolling line, community support ends 2026-12-31). |
 | `2026.11.16` | 2026-11-16 | 6Gi OOMKill during a sequential payslip import (5-page doc, ocrmypdf "5 workers concurrently" under force mode). Root cause: `THREADS_PER_WORKER` unset defaults to cpu_count (18), so per-doc peak scaled with page count. Fix: `PAPERLESS_THREADS_PER_WORKER=2` + `TASK_WORKERS=1` explicit, limit 6Gi -> 8Gi, request 2Gi -> 3Gi; new cluster-wide `ContainerOOMKilled` alert. Added the "OCR parallelism cap" rule to §2 and updated the OOM troubleshooting row + verification test 5. |
 | `2026.12.24` | 2026-12-24 | `llm_endpoint` and `llm_embedding_endpoint` now point at the in-cluster `ollama-toolfix` proxy. Model, backend and context size unchanged (no re-index). |
+| `2026.12.24` | 2026-12-24 | `llm_request_timeout` 45 -> 900 (operator decision): suggestions took ~30-55 s and timed out at 45 s. Verified after the proxy switch: embeddings 3 s, a suggestion 29 s, `document_llmindex update` clean. |
