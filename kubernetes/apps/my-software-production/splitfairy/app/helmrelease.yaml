@@ -56,7 +56,7 @@ spec:
               # or un-pins the shared model for ~15 other apps.
               # docs/ai-usage-map.md, docs/sops/ai-integration.md.
               - name: OLLAMA_URL
-                value: http://192.168.30.111:11434
+                value: http://ollama-toolfix.ai.svc.cluster.local
               - name: OLLAMA_MODEL
                 value: gemma4:26b-mlx
               # Absolute base URL for links in emails (weekly settle-up
