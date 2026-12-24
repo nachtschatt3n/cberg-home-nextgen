@@ -19,7 +19,11 @@
 # prompt cache survives a switch from one agent to another (_share_prefix). The
 # few per-agent blocks move, text unchanged, to the start of the first user
 # message. Only requests whose system prompt opens with OpenClaw's own first
-# line are touched; other clients (oc8) and anything unexpected pass as sent.
+# line are touched; other clients and anything unexpected pass as sent.
+# This is the in-cluster front door to Ollama for every cluster app, Home
+# Assistant's camera alarm included, hence two replicas and a graceful drain.
+# Native /api requests and responses (NDJSON streams, images, keep_alive,
+# think) are relayed byte for byte.
 # SSE is relayed as it arrives.
 #
 # One "access " line per request (not /healthz): caller IP, client headers,
@@ -33,7 +37,7 @@ metadata:
 data:
   proxy.py: |
     """Minimal streaming proxy: fix tool_call argument encoding for Ollama."""
-    import hashlib, json, os, sys, time
+    import hashlib, json, os, signal, sys, threading, time
     from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import urllib.request, urllib.error
@@ -43,8 +47,14 @@ data:
     # Longest silence tolerated from Ollama. Must exceed the slowest client's
     # own timeout (Sure: OPENAI_REQUEST_TIMEOUT=1800).
     TIMEOUT = int(os.environ.get("UPSTREAM_TIMEOUT", "1900"))
+    # Request bodies are held in memory; larger ones are refused with 413.
+    MAX_BODY = int(os.environ.get("MAX_BODY_BYTES", str(128 * 1024 * 1024)))
+    # On SIGTERM: keep serving while endpoints drop away, then finish what runs.
+    LINGER_SECONDS = float(os.environ.get("LINGER_SECONDS", "5"))
+    DRAIN_SECONDS = float(os.environ.get("DRAIN_SECONDS", "600"))
     HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-           "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
+           "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length",
+           "expect"}
 
     def log(line):
         sys.stdout.write(line + "\n")   # one write, so threads cannot split it
@@ -190,6 +200,9 @@ data:
         """Body to send upstream; the original bytes unless something changed."""
         if not body or "chat/completions" not in path:
             return body
+        # nothing to do: do not parse (image requests are large)
+        if b'"tool' not in body and b"running inside OpenClaw" not in body:
+            return body
         out = body
         try:
             payload = json.loads(body)
@@ -209,6 +222,25 @@ data:
         except Exception as exc:
             log(f"cachefix: passthrough ({type(exc).__name__})")
         return out
+
+    class BadRequest(Exception):
+        def __init__(self, code):
+            super().__init__(code)
+            self.code = code
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None              # hand redirects to the client unchanged
+
+    OPENER = urllib.request.build_opener(NoRedirect)
+    DRAINING = threading.Event()
+    LOCK = threading.Lock()
+    inflight = 0
+
+    def _count(step):
+        global inflight
+        with LOCK:
+            inflight += step
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -239,78 +271,149 @@ data:
             self._access(time.monotonic(), int(code), None, 0, "Rejected")
             super().send_error(code, message, explain)
 
-        def _reply(self, code, content_type, data):
-            self.send_response(code)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def _proxy(self, method):
-            started = time.monotonic()
-            status, first, size, err, sent = 499, None, 0, None, False
-            try:
+        def _read_body(self):
+            if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
                 length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length) if length else b""
+                if length > MAX_BODY:
+                    raise BadRequest(413)
+                data = self.rfile.read(length) if length > 0 else b""
+                if len(data) < length:
+                    raise ConnectionResetError
+                return data
+            parts, total = [], 0
+            while True:
+                try:
+                    size = int(self.rfile.readline(1024).split(b";", 1)[0].strip(), 16)
+                except ValueError:
+                    raise BadRequest(400)
+                if size == 0:
+                    break
+                total += size
+                if size < 0 or total > MAX_BODY:
+                    raise BadRequest(413 if size > 0 else 400)
+                data = self.rfile.read(size)
+                if len(data) < size or self.rfile.read(2) != b"\r\n":
+                    raise BadRequest(400)
+                parts.append(data)
+            while self.rfile.readline(8192) not in (b"\r\n", b"\n", b""):
+                pass                                     # trailers
+            return b"".join(parts)
+
+        def _reply(self, code, headers, data):
+            self.send_response(code)
+            for k, v in headers:
+                if k.lower() not in HOP:
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            if self.close_connection or DRAINING.is_set():
+                self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def _error(self, code, message):
+            data = json.dumps({"error": {"message": f"toolfix proxy: {message}"}}).encode()
+            self._reply(code, [("Content-Type", "application/json")], data)
+
+        def _relay(self, up):
+            """Send an upstream response on as it arrives; time of first byte."""
+            bodyless = self.command == "HEAD" or up.status in (204, 304)
+            chunked = not bodyless and self.request_version == "HTTP/1.1"
+            self.send_response(up.status)
+            for k, v in up.headers.items():
+                if k.lower() not in HOP or (bodyless and k.lower() == "content-length"):
+                    self.send_header(k, v)
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            if DRAINING.is_set() or not (chunked or bodyless):
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.started_response = up.status
+            first = None
+            while not bodyless:                      # stream straight through
+                # read1 returns what has arrived; read() would wait for the
+                # full size and hold tokens back.
+                chunk = up.read1(65536)
+                if not chunk:
+                    break
+                first = first or time.monotonic()
+                self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk)
+                                 if chunked else chunk)
+                self.wfile.flush()
+            if chunked:
+                self.wfile.write(b"0\r\n\r\n")
+            return first
+
+        def _proxy(self):
+            started = time.monotonic()
+            first, size, err = None, 0, None
+            status, self.started_response = 499, None
+            _count(1)
+            try:
+                body = self._read_body()
                 size = len(body)
                 body = _rewrite(self.path, body)
-
                 headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
-                req = urllib.request.Request(UPSTREAM + self.path, data=body or None,
-                                             headers=headers, method=method)
+                if not body and self.command not in ("POST", "PUT", "PATCH"):
+                    body = None
+                req = urllib.request.Request(UPSTREAM + self.path, data=body,
+                                             headers=headers, method=self.command)
                 try:
-                    with urllib.request.urlopen(req, timeout=TIMEOUT) as up:
-                        self.send_response(up.status)
-                        for k, v in up.headers.items():
-                            if k.lower() not in HOP:
-                                self.send_header(k, v)
-                        self.send_header("Transfer-Encoding", "chunked")
-                        self.end_headers()
-                        status, sent = up.status, True
-                        while True:                     # stream SSE straight through
-                            # read1 returns what has arrived; read() would wait
-                            # for the full size and hold tokens back.
-                            chunk = up.read1(65536)
-                            if not chunk:
-                                break
-                            first = first or time.monotonic()
-                            self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
-                            self.wfile.flush()
-                        self.wfile.write(b"0\r\n\r\n")
+                    with OPENER.open(req, timeout=TIMEOUT) as up:
+                        first = self._relay(up)
+                        status = up.status
                 except urllib.error.HTTPError as e:
                     data = e.read()
-                    status, sent, first = e.code, True, time.monotonic()
-                    self._reply(e.code, e.headers.get("Content-Type", "application/json"), data)
-                except (BrokenPipeError, ConnectionResetError):
-                    raise
-                except Exception as exc:
-                    err = type(exc).__name__
-                    if sent:          # mid-stream: a second response would corrupt it
-                        self.close_connection = True
-                    else:
-                        data = json.dumps({"error": {"message": f"toolfix proxy: {exc}"}}).encode()
-                        status = 502
-                        self._reply(502, "application/json", data)
+                    status, first = e.code, time.monotonic()
+                    self._reply(e.code, e.headers.items(), data)
             except (BrokenPipeError, ConnectionResetError):
                 err, self.close_connection = "ClientGone", True
+                status = self.started_response or status
+            except BadRequest as exc:
+                status, err, self.close_connection = exc.code, "BadRequest", True
+                self._error(exc.code, "request body rejected")
+            except Exception as exc:
+                err = type(exc).__name__
+                if self.started_response:   # a second response would corrupt it
+                    status, self.close_connection = self.started_response, True
+                else:
+                    status = 502
+                    self._error(502, exc)
             finally:
+                _count(-1)
                 self._access(started, status, first, size, err)
 
-        def do_POST(self):
-            self._proxy("POST")
+        def _handle(self):
+            if self.path == "/healthz" and self.command in ("GET", "HEAD"):
+                return self._reply(200, [], b"ok")
+            self._proxy()
 
-        def do_GET(self):
-            if self.path == "/healthz":
-                self.send_response(200)
-                self.send_header("Content-Length", "2")
-                self.end_headers()
-                self.wfile.write(b"ok")
-                return
-            self._proxy("GET")
+        do_GET = do_POST = do_HEAD = do_DELETE = _handle
+        do_PUT = do_PATCH = do_OPTIONS = _handle
+
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 128          # default 5 resets bursts
+
+        def handle_error(self, request, client_address):
+            name = sys.exc_info()[0].__name__      # never the message or data
+            if name != "ConnectionResetError":
+                log(f"toolfix: connection error {name}")
+
+    def _drain(server):
+        DRAINING.set()
+        log(f"toolfix: draining inflight={inflight}")
+        time.sleep(LINGER_SECONDS)
+        deadline = time.monotonic() + DRAIN_SECONDS
+        while inflight and time.monotonic() < deadline:
+            time.sleep(0.2)
+        server.shutdown()
 
     if __name__ == "__main__":
         log(f"ollama-toolfix listening :{PORT} -> {UPSTREAM}")
-        ThreadingHTTPServer(("", PORT), Handler).serve_forever()
+        server = Server(("", PORT), Handler)
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(
+            target=_drain, args=(server,), daemon=True).start())
+        server.serve_forever()
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -320,7 +423,13 @@ metadata:
   annotations:
     configmap.reloader.stakater.com/reload: ollama-toolfix-script
 spec:
-  replicas: 1
+  replicas: 2
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: ollama-toolfix
@@ -331,9 +440,30 @@ spec:
       annotations:
         # The script is read once at start; bump this to force a rollout
         # (reloader also restarts it on a ConfigMap change).
-        ollama-toolfix/script-revision: "3"
+        ollama-toolfix/script-revision: "4"
     spec:
       automountServiceAccountToken: false
+      # linger 5 s + drain 600 s for requests already running
+      terminationGracePeriodSeconds: 620
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: ollama-toolfix
+              # only among pods of one revision, so a rollout cannot push a
+              # new pod onto the node we are avoiding
+              matchLabelKeys: ["pod-template-hash"]
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            # k8s-nuc14-02 hung twice in the week of 2026-12-21
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: ["k8s-nuc14-02"]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -372,9 +502,9 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 48Mi
+              memory: 64Mi
             limits:
-              memory: 128Mi
+              memory: 512Mi
           volumeMounts:
             - name: script
               mountPath: /app
@@ -383,6 +513,17 @@ spec:
         - name: script
           configMap:
             name: ollama-toolfix-script
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ollama-toolfix
+  namespace: ai
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ollama-toolfix
 ---
 apiVersion: v1
 kind: Service

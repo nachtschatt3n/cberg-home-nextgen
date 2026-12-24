@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""Requests per caller from the ollama-toolfix access log.
+"""Requests per caller from the ollama-toolfix access log, all replicas.
 
 Usage: mise exec -- python3 runbooks/ollama-toolfix-callers.py [--since 24h]
 
-Reads the running pod's log, so history ends at its last restart or log
+Expected callers (namespace/workload): ai/openclaw, ai/oc8-*, ai/open-webui,
+ai/anythingllm, ai/next-ai-draw-io, office/sure-web, office/sure-worker,
+office/paperless-ngx, office/affine, office/nextcloud, home-automation/frigate,
+home-automation/n8n, home-automation/home-assistant, my-software-production/
+splitfairy, the-ninth-banner and ninth-banner-5. bank-refresh runs on the Mac
+and calls Ollama directly, so it never appears.
+
+Home Assistant uses the host network: its requests carry its node's IP and are
+listed as "hostNetwork <node>".
+
+Reads the running pods' logs, so history ends at their last restart or log
 rotation. Older lines are in Elasticsearch (logs-generic-default, 14 days).
 IPs are matched to the pods that exist now; a replaced pod shows as unknown.
 """
@@ -22,14 +32,26 @@ def kubectl(*args):
 
 since = sys.argv[2] if sys.argv[1:2] == ["--since"] else "24h"
 pods = {}
-for pod in json.loads(kubectl("get", "pods", "-A", "-o", "json"))["items"]:
+for node in json.loads(kubectl("get", "nodes", "-o", "json"))["items"]:
+    for address in node["status"]["addresses"]:
+        if address["type"] == "InternalIP":
+            pods[address["address"]] = "hostNetwork " + node["metadata"]["name"]
+items = json.loads(kubectl("get", "pods", "-A", "-o", "json"))["items"]
+# finished pods first, so a running pod that reuses an IP wins
+for pod in sorted(items, key=lambda p: p["status"].get("phase") == "Running"):
     ip = pod["status"].get("podIP")
     if ip and not pod["spec"].get("hostNetwork"):
-        name = re.sub(r"(-[a-f0-9]{8,10})?-[a-z0-9]{5}$", "", pod["metadata"]["name"])
-        pods[ip] = f"{pod['metadata']['namespace']}/{name}"
+        meta = pod["metadata"]
+        name = meta["name"]
+        for owner in meta.get("ownerReferences", [])[:1]:
+            name = owner["name"]
+            if owner["kind"] in ("ReplicaSet", "Job"):
+                name = name.rsplit("-", 1)[0]
+        pods[ip] = f"{meta['namespace']}/{name}"
 
 rows = collections.defaultdict(list)
-log = kubectl("logs", "-n", "ai", "deploy/ollama-toolfix", f"--since={since}")
+log = kubectl("logs", "-n", "ai", "-l", "app.kubernetes.io/name=ollama-toolfix",
+              "--tail=-1", f"--since={since}")
 for line in log.splitlines():
     if line.startswith("access "):
         f = dict(re.findall(r"(\w+)=(\S+)", line.split(' ua="')[0]))
