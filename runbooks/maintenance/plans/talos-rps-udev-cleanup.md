@@ -3,7 +3,7 @@ plan_id: talos-rps-udev-cleanup
 component: talos
 pr: null                              # no Renovate PR: sweep finding F-0bd64736; operator asked for a plan in chat 2026-12-21
 kind: infra
-current: "patches/global/machine-network-rps.yaml carries two udev RUN+=\"/bin/sh -c ...\" rules (rps_cpus 3ffff, rps_flow_cnt 4096). They are in the LIVE machine config on all 3 nodes (HEAD render dry-run = 'No changes', 2026-12-21) but NEVER run: Talos has no /bin/sh. Live rps_cpus 00000 and rps_flow_cnt 0 on rx-0..3 of enp86s0 on all 3 nodes; rps_sock_flow_entries 0"
+current: "patches/global/machine-network-rps.yaml carries two udev RUN+=\"/bin/sh -c ...\" rules (rps_cpus 3ffff, rps_flow_cnt 4096). They are in the LIVE machine config on all 3 nodes (HEAD render dry-run = 'No changes', 2026-12-21; 2026-12-24: content equal on all 3, document order differs on 01) but NEVER run: Talos has no /bin/sh. Live rps_cpus 00000 and rps_flow_cnt 0 on rx-0..3 of enp86s0 on all 3 nodes; rps_sock_flow_entries 0"
 target: "machine-network-rps.yaml deleted + its talconfig.yaml line removed, hot-applied (--mode=no-reboot) to all 3 nodes. Kernel RPS state UNCHANGED (stays 00000/0). docs/sops/talos-upgrade.md stops claiming 3ffff. RPS stays off; enabling it is a separate, operator-decided plan (§7)"
 update_type: refactor
 risk: low                             # the diff removes two rules that never executed; no kernel value, no service, no pod changes.
@@ -36,7 +36,7 @@ exclusive: false
 security_ref: null                    # no security driver
 capability_change: false              # FACT: removes rules that never ran; live rps_cpus/rps_flow_cnt stay 00000/0 (asserted in §4.1)
 rollback_class: git-revert            # nothing forward-only: re-apply the HEAD render (before commit) or git revert + render + apply (after)
-restore_proof: "§2.4: the HEAD render ($W/head) dry-run against every node prints 'No changes' — the rollback artifact IS the live config, proven before the first forward apply."
+restore_proof: "§2.4: cfgcmp.py compares the HEAD render ($W/head) with the live config of every node by content (document order ignored) and prints removed_binsh=0 other=0, proven before the first forward apply."
 finding_refs: [F-0bd64736]
 premises:
   - id: live-rule-present-11
@@ -127,8 +127,9 @@ premises:
     why: "As boot-id-11, for k8s-nuc14-03."
     run: talosctl read /proc/sys/kernel/random/boot_id --nodes 192.168.55.13
     expect_exact: "4bb61a14-989a-4042-a073-8d7763c962d6"
-status: draft
-window: null
+status: vetted
+review: ready-for-go@2026-12-24   # plan-reviewer: 2 blocking, applied and re-checked; 22/22 premises PASS
+window: "sun-attended:2027-01-17"   # see §6
 sops_refs:
   - docs/sops/talos-upgrade.md
   - docs/troubleshooting/node-reboot-observability.md
@@ -161,7 +162,7 @@ rules were written.
 | softnet `dropped`, all CPUs | 0 | 0 | 0 |
 | softnet `time_squeeze`, sum of all CPUs | ~270 over 39 d | 15 over 20 h | ~355 over 39 d |
 | udevd ring buffer lines that are this failure | 7915 / 7949 | 7847 / 7946 | 7839 / 7873 |
-| HEAD render vs live (dry-run) | No changes | No changes | No changes |
+| HEAD render vs live (dry-run, 2026-12-21; 2026-12-24: content equal, document order differs on 01) | No changes | No changes | No changes |
 
 **Why removing the rules beats making them work.** The finding offers two fixes: rewrite the rule
 without a shell, or drop it. This plan takes the drop and keeps RPS **off**, for these reasons:
@@ -244,13 +245,38 @@ flux get kustomizations -A | awk 'NR==1 || $5 != "True"'        # header only
 **2.4 Restore proof: HEAD equals live on every node.**
 
 ```bash
-for n in 1 2 3; do echo "== 0$n"; talosctl apply-config --dry-run --nodes 192.168.55.1$n \
-  -f $W/head/kubernetes-k8s-nuc14-0$n.yaml 2>&1 | tail -2; done
+cat > $W/cfgcmp.py <<'EOF'
+import subprocess, sys, yaml
+ip, render = sys.argv[1], sys.argv[2]
+def docs(text):
+    out = {}
+    for d in yaml.safe_load_all(text):
+        if d:
+            key = (d.get("kind", "v1alpha1"), d.get("name", ""))
+            if key in out: sys.exit(f"ABORT duplicate document {key}")
+            out[key] = d
+    return out
+raw = subprocess.run(["talosctl", "get", "machineconfig", "v1alpha1", "--nodes", ip, "-o", "yaml"],
+                     capture_output=True, text=True, check=True).stdout
+live = docs(next(d for d in yaml.safe_load_all(raw) if d)["spec"])
+new = docs(open(render).read())
+if len(live) < 2 or len(new) < 2: sys.exit("ABORT: a config was not read")
+K = ("v1alpha1", "")
+lr, nr = live[K]["machine"]["udev"]["rules"], new[K]["machine"]["udev"]["rules"]
+binsh = [r for r in lr if r not in nr and "/bin/sh -c" in r]
+live[K]["machine"]["udev"]["rules"] = [r for r in lr if r not in binsh]
+other = sorted("/".join(k) for k in set(live) | set(new) if live.get(k) != new.get(k))
+print(f"{ip} docs={len(live)} removed_binsh={len(binsh)} other={len(other)} {other}")
+EOF
+for n in 1 2 3; do .venv/bin/python3 $W/cfgcmp.py 192.168.55.1$n $W/head/kubernetes-k8s-nuc14-0$n.yaml; done
 ```
 
-PASS: all three print `No changes.`, as measured 2026-12-21. Anything else means an undeployed
-change is already in HEAD (another plan's commit not yet applied). STOP: this plan must not apply
-someone else's change.
+PASS: all three print `docs=20 removed_binsh=0 other=0 []`. The comparison ignores document ORDER on purpose:
+since 2026-12-22 nuc14-01 holds SysfsConfig and KmsgLogConfig in the other order, so a plain dry-run diff is not
+empty there although the content is identical. It prints document names only, never values. Shown to fail on
+2026-12-24: a render with the old `ip_local_port_range` gave `other=1 ['v1alpha1/']`, and a changed kmsg URL gave
+`other=1 ['KmsgLogConfig/ship-kmsg-to-otel']`. Anything else means an undeployed change is in HEAD. STOP: this plan
+must not apply someone else's change.
 
 ## 3. Steps
 
@@ -261,13 +287,14 @@ for n in 1 2 3; do ip=192.168.55.1$n
   for q in 0 1 2 3; do echo "$ip rx-$q $(talosctl read /sys/class/net/enp86s0/queues/rx-$q/rps_cpus --nodes $ip) $(talosctl read /sys/class/net/enp86s0/queues/rx-$q/rps_flow_cnt --nodes $ip)"; done
   echo "$ip carrier $(talosctl read /sys/class/net/enp86s0/carrier_changes --nodes $ip)"
 done | tee $W/pre-state.txt
+kubectl get pods -A | grep -c -v -e Running -e Completed > $W/pods-pre.txt
 ```
 
 **3.2 Edit the repo** (dry-tested on a scratch copy 2026-12-21; BSD sed):
 
 ```bash
 sed -i '' '/machine-network-rps\.yaml/d' kubernetes/bootstrap/talos/talconfig.yaml
-git rm -q kubernetes/bootstrap/talos/patches/global/machine-network-rps.yaml
+rm kubernetes/bootstrap/talos/patches/global/machine-network-rps.yaml
 git diff -- kubernetes/bootstrap/talos/talconfig.yaml
 ```
 
@@ -282,17 +309,18 @@ Expected diff, the only hunk:
 
 ```bash
 ( cd kubernetes/bootstrap/talos && talhelper genconfig >/dev/null )
-for n in 1 2 3; do talosctl apply-config --dry-run --nodes 192.168.55.1$n \
-  -f kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-0$n.yaml > $W/dry-0$n.txt 2>&1
-  echo "0$n reboot_line=$(grep -c 'Applied configuration without a reboot' $W/dry-0$n.txt) removed=$(grep -c '^-  .*bin/sh' $W/dry-0$n.txt) other_changes=$(grep -E '^[-+] ' $W/dry-0$n.txt | grep -v -c 'bin/sh')"
+for n in 1 2 3; do f=kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-0$n.yaml
+  talosctl apply-config --dry-run --nodes 192.168.55.1$n -f $f > $W/dry-0$n.txt 2>&1
+  echo "0$n reboot_line=$(grep -c 'Applied configuration without a reboot' $W/dry-0$n.txt)"
+  .venv/bin/python3 $W/cfgcmp.py 192.168.55.1$n $f
 done
 ```
 
-GATE (measured 2026-12-21 against the same edit): every node prints `reboot_line=1 removed=2
-other_changes=0`. The diff is exactly the two `SUBSYSTEM=="net" ... RUN+="/bin/sh -c ..."` lines
-under `machine.udev.rules`. The `renderD*` and i915 `ATTR{gt/gt0/rps_max_freq_mhz}` rules stay.
-Any other value: STOP, `git reset -q HEAD -- kubernetes/bootstrap/talos && git checkout -- kubernetes/bootstrap/talos`
-(nothing has been applied yet).
+GATE: every node prints `reboot_line=1` and `docs=20 removed_binsh=2 other=0 []`. The only content change is the two
+`SUBSYSTEM=="net" ... RUN+="/bin/sh -c ..."` rules under `machine.udev.rules`. On nuc14-01 the raw dry-run file may
+also show SysfsConfig/KmsgLogConfig changing places. That is order only, and the apply normalises it. The `renderD*` and i915 `ATTR{gt/gt0/rps_max_freq_mhz}` rules stay.
+Any other value: STOP, `git reset -q HEAD -- kubernetes/bootstrap/talos && git checkout -- kubernetes/bootstrap/talos`,
+then render again with `talhelper genconfig` (nothing has been applied yet).
 
 **3.4 Apply one node at a time: 03, then 01, then 02** (02 is the node with the NIC history, so it
 goes last). For each node, run §3.5 and the §4.2 gate before the next node.
@@ -488,23 +516,23 @@ for n in 1 2 3; do talosctl read /sys/class/drm/card1/gt/gt0/rps_max_freq_mhz --
 ```
 
 PASS: `4` and `1500` on every node. A wrongly cut rule list would print `2`/`0`, or the iGPU would
-show its uncapped RP0 of `2200`. Note that the value is not re-triggered by this change, so this
-reads the persisted state.
+show its uncapped RP0 of `2200`. The apply replays `add` for all devices, so the iGPU rule is
+evaluated again. The value was already 1500, so this check proves it was not lost, not that the rule fired.
 
 **4.4 No link disturbance.** Carrier counters are unchanged versus `$W/pre-state.txt` (§3.5, repeated
 at the end), and no uplink alert fires:
 
-CONTROL: metric node_network_carrier_changes_total — `increase(node_network_carrier_changes_total{device="enp86s0"}[1h])` must be 0 on all 3 instances at the end of the window (live 2026-12-21: 8 / 2 / 8, one series per node, so an empty result is a scrape failure, not a pass).
+CONTROL: metric node_network_carrier_changes_total — `increase(node_network_carrier_changes_total{device="enp86s0"}[2h])` must be 0 on all 3 instances at the end of the window (live 2026-12-21: 8 / 2 / 8, one series per node, so an empty result is a scrape failure, not a pass).
 CONTROL: alertname NodeUplinkCarrierFlap — INFORMATIONAL only, not a gate: record whether it fired between the first apply and 45 min after the last. It is boot-guarded (> 35 min uptime) and scrape-dependent. The gates are the increase query below and the exact carrier_changes values in §3.5.
 
 ```bash
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090 >/dev/null 2>&1 & PF=$!; sleep 3
-curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=increase(node_network_carrier_changes_total{device="enp86s0"}[1h])' \
+curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=increase(node_network_carrier_changes_total{device="enp86s0"}[2h])' \
   | python3 -c "import sys,json; r=json.load(sys.stdin)['data']['result']; print(len(r), [round(float(x['value'][1]),2) for x in r]); sys.exit(0 if len(r)==3 and all(float(x['value'][1])==0 for x in r) else 1)" && echo CARRIER_OK
 kill $PF 2>/dev/null
 ```
 
-**4.5 Floor:** 3 nodes Ready, `talosctl etcd status` 3 members, and `kubectl get pods -A | grep -c -v -e Running -e Completed` no higher than before the window.
+**4.5 Floor:** 3 nodes Ready, `talosctl etcd status` 3 members, and `kubectl get pods -A | grep -c -v -e Running -e Completed` no higher than `$W/pods-pre.txt` (§3.1).
 
 ## 5. Rollback
 
@@ -516,13 +544,14 @@ restores the dead rules exactly as they were.
   talosctl apply-config --mode=no-reboot --nodes $ip -f $W/head/kubernetes-k8s-nuc14-0N.yaml
   git checkout -- kubernetes/bootstrap/talos/talconfig.yaml docs/sops/talos-upgrade.md
   git reset -q HEAD kubernetes/bootstrap/talos/patches/global/machine-network-rps.yaml && git checkout -- kubernetes/bootstrap/talos/patches/global/machine-network-rps.yaml
+  ( cd kubernetes/bootstrap/talos && talhelper genconfig >/dev/null )   # clusterconfig/ is gitignored: bring it back to HEAD
   ```
 - **After the commit:** `git revert --no-edit <sha>`, then `git show --stat HEAD` (4 paths, plan file restored), `git push`, then
   `( cd kubernetes/bootstrap/talos && talhelper genconfig >/dev/null )` and
   `talosctl apply-config --mode=no-reboot --nodes 192.168.55.1N -f kubernetes/bootstrap/talos/clusterconfig/kubernetes-k8s-nuc14-0N.yaml`
   for N = 3, 1, 2. Reopen the finding. policy-cli has no `reopen`. `finding add` with the IDENTICAL
   section/subsection/title re-derives the same fingerprint. The original row has an EMPTY subsection: do not pass
-  `--subsection` (with `--subsection plan_driver` the id becomes F-023a7798, verified via `_finding_fingerprint`). This so it creates a new open row under the same id `F-0bd64736`:
+  `--subsection` (with `--subsection plan_driver` the id becomes F-023a7798, verified via `_finding_fingerprint`). It creates a new open row under the same id `F-0bd64736`:
   ```bash
   .venv/bin/python3 runbooks/policy-cli.py finding add --section plan --severity deferred --component talos \
     --plan talos-rps-udev-cleanup \
@@ -530,32 +559,37 @@ restores the dead rules exactly as they were.
   ```
   Confirm with `finding show F-0bd64736` (status `new`, `resolved_at None`).
 - **Confirm the cluster is back:** `talosctl get machineconfig --nodes=<ip> -o yaml | grep -c rps_cpus` reads `2` on every node, and
-  a HEAD-render dry-run prints `No changes.` (as in §2.4). `rps_cpus` reads 00000 both before and after the rollback. That is expected:
+  `cfgcmp.py` against the HEAD render prints `removed_binsh=0 other=0 []` (as in §2.4). `rps_cpus` reads 00000 both before and after the rollback. That is expected:
   the restored rules are dead again.
 - No HA voice-link gate: no step restarts Home Assistant or reboots a node.
 
 ## 6. Interference notes
 
-- **No reboot, no pod restarts.** The dry-run diff is confined to `machine.udev.rules`, and Talos
-  reloads the udev rules. kubelet, etcd, containerd and Cilium are untouched. The §3.6 fallback adds
+- **No reboot, no pod restarts.** The content change is confined to `machine.udev.rules`. Talos then
+  reloads udevd AND replays an `add` event for every device on that node (`udevadm trigger --type=devices --action=add`,
+  then subsystems, then `settle`; v1.14.1 `controllers/files/udev.go`), including enp86s0, the disks and the iGPU. No
+  service restarts. Precedent: the iGPU rule change of 2026-12-21 03:20-03:24Z took the same path on all 3 nodes with 0
+  carrier changes and 0 etcd leader changes. This is why §3.5 re-reads `carrier_changes` after each node. A rollback apply
+  replays the events too, so the old `Failed` lines return in a burst. That is expected. The §3.6 fallback adds
   one short-lived hostNetwork debug pod per node at most.
 - **HEAD and live must move together.** Every Talos plan renders from HEAD and asserts its own
   dry-run diff. Between §3.2 and the end of §3.4, HEAD and the live config differ, so no other
   `talosctl apply-config` may run in that span. Hence the same-object `conflicts_with` entries. After
   §3.8 lands, HEAD equals live again and other Talos plans see an unchanged diff. Their `current:`
   text does not mention RPS, so they need no edit.
-- **NIC-link experiment:** this plan does not touch the I226-V, ASPM, the link or the
-  nic-link-watchdog. The operator's precondition (the 24 h check passes first) is enforced by
+- **NIC-link experiment:** this plan changes no I226-V, ASPM, link or watchdog setting; enp86s0 only
+  receives a replayed udev `add` event. nuc14-03's clean-day count restarts at 2026-12-22 17:31Z (ASPM A/B test). The operator's precondition (the 24 h check passes first) is enforced by
   pre-check 2.1 and the four NIC premises. A future ENABLE-RPS plan (§7) is different: it changes the
   receive path of the NIC under test and should wait for the full ASPM soak (link drops came every
   1-2 days, so wait at least 7 clean days), not only the 24 h check.
 - **cilium-1.20.6** is `exclusive: true`, so the two can never share a slot. The entry is kept for
   symmetry with that plan's own Talos-machine-config conflicts. Reciprocity is not written into the
   other plans' files (planner scope: this file only).
-- **Requested window: `sat-attended:2026-12-26`.** It must come after the 2026-12-21 23:53 CET check
-  reports PASS and a plan-reviewer vets this draft. 80 min exceeds the nightly window's ~70 schedulable
-  minutes (90 - 20 Step-0 reserve), so a `nightly` works only as a slot with nothing else in it. The
-  scheduler assigns `window:`; this file keeps `window: null`. `sun-attended` is not needed (no reboot).
+- **Window: `sun-attended:2027-01-17`.** The 2026-12-21 23:53 CET check passed (reviewed 2026-12-24).
+  `sat-attended:2026-12-26` went to kube-prometheus-stack-94.7.1 and `sun-attended:2026-12-27` to
+  longhorn-priority-class-critical, both exclusive; `sun-attended:2027-01-03` is wanted by trmnl-ha next to
+  otbr-thread-rcp-recovery (no room for 80 more). 80 min does not fit a nightly (~70 schedulable minutes). No reboot is
+  needed, so any attended window works.
 
 ## 7. Not in this plan: turning RPS on (operator decision)
 

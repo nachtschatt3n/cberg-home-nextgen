@@ -2,77 +2,68 @@
 plan_id: wazuh-5.0.0
 component: wazuh-manager-master
 also_covers: [wazuh-indexer, wazuh-dashboard, wazuh-agent]
-pr: 744                               # Renovate "feat(container)!: Update Wazuh group ( 4.14.11 -> 5.0.0 )", OPEN, touches the four
-                                      # image lines only. It MUST NOT be merged (section 1.3): a 5.0 image on the 4.x manifests does not
-                                      # start on the 4.x claims. This plan replaces it; close #744 as superseded in Stage C.
+pr: 744                               # Renovate "Update Wazuh group ( 4.14.12 -> 5.0.0 )", OPEN 2026-12-24, touches the four image lines
+                                      # only. It MUST NOT be merged (section 1.3). Close it as superseded in step C4.
 kind: image
-current: "4.14.11"                    # all four images, git AND live (sts/wazuh-manager-master, sts/wazuh-indexer, deploy/wazuh-dashboard,
-                                      # ds/wazuh-agent), measured 2026-12-17.
+current: "4.14.12"                    # all four images, git AND live, measured 2026-12-24 16:27 CET
 target: "5.0.0 (wazuh stack: manager, indexer, dashboard, agent) - side-by-side re-platform, NOT an in-place image bump"
-                                      # GitHub v5.0.0 (wazuh/wazuh) published 2026-12-15T12:52Z, marked Latest, not pre-release.
-                                      # Docker Hub tags 5.0.0 exist for all four images (pushed 2026-12-15 09:47-09:55Z).
-                                      # wazuh/wazuh-kubernetes v5.0.0 published 2026-12-15T21:19Z.
+                                      # v5.0.0 is still the only 5.x release (2026-12-24). The four Docker Hub 5.0.0 tags were re-read the same day.
 update_type: migration
-risk: high                            # Upstream: "A 4.x deployment cannot be upgraded in place." Every config file, every custom
-                                      # decoder/rule, the index layout, the credential model, the agent protocol and the syslog
-                                      # receiver change. The SIEM is the household's detection layer and feeds the sweep's
-                                      # security section; a silent 5.0 that indexes nothing reads as "all quiet".
-est_duration_min: 210                 # Stage B (parallel 5.0 stack, no agents) 80 + Stage C (cutover) 130. Stage A (authoring) is
-                                      # NOT window time - it is git work that must be merged and reviewed before this plan is runnable.
-                                      # If Stage B's gates are not green by T+90, Stage C moves to the next sun-attended window.
+risk: high                            # Upstream: "A 4.x deployment cannot be upgraded in place." Config, decoders, rules, index layout, accounts,
+                                      # agent protocol and syslog receiver all change. A 5.0 that indexes nothing looks like "all quiet".
+est_duration_min: 210                 # Stage B 80 + Stage C 130. Stage A (authoring) is git work, NOT window time.
+                                      # If the Stage B gates are not green by T+90, Stage C moves to another sun-attended window.
 needs_reboot: false
 touches:
-  namespaces: [security, wazuh-5]     # wazuh-5 is NEW (upstream k8s migration guide: never apply 5.0 in the 4.x namespace)
+  namespaces: [security, wazuh-5, monitoring]   # wazuh-5 is NEW; monitoring = the PrometheusRule only
   resources:
-    - statefulset/security/wazuh-manager-master     # Stage C: replicas 0 (claim retained, untouched = rollback)
-    - statefulset/security/wazuh-indexer            # Stage C: replicas 0 (claim retained)
+    - statefulset/security/wazuh-manager-master     # Stage C: replicas 0 (claim kept = rollback)
+    - statefulset/security/wazuh-indexer            # Stage C: replicas 0 (claim kept)
     - deployment/security/wazuh-dashboard           # Stage C: replicas 0
-    - daemonset/security/wazuh-agent                # Stage C: image 4.14.11 -> 5.0.0, endpoint -> wazuh-5 manager, enrollment token
-    - service/security/wazuh-syslog-unifi           # Stage C: removed; LB IP 192.168.55.27 moves to the new rsyslog receiver
-    - httproute/security/wazuh-dashboard            # Stage C: hostname wazuh.${SECRET_DOMAIN} moves to the 5.0 dashboard
-    - backend/security/wazuh-dashboard-tls          # Stage C: replaced by a wazuh-5 Backend
-    - configmap/security/wazuh-config               # agent.conf rewritten for 5.0 (enrollment/server block)
+    - daemonset/security/wazuh-agent                # Stage C: image 5.0.0, token enrollment, new config, hostPath for agent identity
+    - service/security/wazuh-syslog-unifi           # Stage C: removed; 192.168.55.27 moves to wazuh-5 (or is released, decision D2)
+    - httproute/security/wazuh-dashboard            # Stage C: hostname moves to the 5.0 dashboard
+    - backend/security/wazuh-dashboard-tls          # Stage C: replaced by a Backend in wazuh-5
+    - configmap/security/wazuh-config               # NOT edited (the rollback needs it); 5.0 agents get their own ConfigMap
     - pvc/security/wazuh-manager-master-wazuh-manager-master-0   # NOT modified, NOT deleted (rollback)
     - pvc/security/wazuh-indexer-data-wazuh-indexer-0            # NOT modified, NOT deleted (rollback + 4.x alert history)
-    - "namespace/wazuh-5 + its sts/wazuh-manager-master, sts/wazuh-indexer, deploy/wazuh-dashboard, deploy/wazuh-syslog (new), new PVCs"
-    - kustomization/flux-system/wazuh-5             # new Flux Kustomization
-    - runbooks/security-check.py                    # slice 4 queries wazuh-alerts-* and 4.x rule ids; must move to 5.0 indices
+    - "namespace/wazuh-5 + its manager, indexer, dashboard, syslog/canary agent, secrets and new claims"
+    - kustomization/security/wazuh-5                # new Flux Kustomization; lives in ns security, like security/wazuh
+    - prometheusrule/monitoring/wazuh-alerts        # Stage B: selectors gain wazuh-5, plus an absence alert
+    - runbooks/security-check.py                    # section 13 reads wazuh-alerts-* and agent_control; must read 5.0 indices
   shared:
-    - storage/longhorn                # new dynamic PVCs for the 5.0 indexer + manager (StatefulSet claims)
-    - gateway/envoy                   # HTTPRoute + Backend for the dashboard on envoy-internal (no Gateway edit)
-    - authentik                       # dashboard SAML login; READ dependency + possibly a provider ACS/entity change (section 1.4)
-    - monitoring                      # wazuh-alerts PrometheusRule selects by pod/namespace; gates read Prometheus
-    - cilium-lb-ipam                  # 192.168.55.27 is re-homed from service/wazuh-syslog-unifi to the rsyslog receiver
-    - falco                           # Falco JSON -> agent logcollector -> manager path is re-implemented under the 5.0 engine
-    - sweep-security-section          # every Wazuh-derived finding (level>=12, attack/recon/web_scan volume) changes source
+    - storage/longhorn                # new 120Gi indexer claim (3 replicas) + manager/dashboard claims, several GB of writes a day
+    - gateway/envoy                   # HTTPRoute + Backend on envoy-internal (no Gateway edit)
+    - authentik                       # dashboard SAML login (existing provider, same hostname and ACS path)
+    - monitoring                      # wazuh-alerts PrometheusRule; gates read Prometheus
+    - cilium-lb-ipam                  # 192.168.55.27 moves between Services
+    - falco                           # Falco JSON file -> agent path is re-implemented under the 5.0 engine
+    - sweep-security-section          # every Wazuh-derived finding changes source
 depends_on: []
 conflicts_with:
-  - longhorn-priority-class-critical  # (b) scales down/detaches every volume incl. both wazuh claims and the new wazuh-5 claims
-  - longhorn-1.13.0                   # (b) one-way storage engine upgrade under the new indexer claim while it is first-written
-  - talos-linux-1.14.6                # (b) rolls all nodes: evicts the agent DaemonSet and both stacks mid-cutover
-  - envoy-gateway-1.10.1              # (b)+(c) swaps the gateway layer; the 4.4 dashboard/SAML gate cannot be attributed
-  - flux-oci-chart-sources            # (c) its stage 3 re-sources helmrelease/security/falco; the 4.3 Falco-ingest gate cannot be judged
+  - longhorn-priority-class-critical  # (b) detaches every volume, incl. both 4.x claims (the rollback) and the new claims
+  - longhorn-1.13.0                   # (b) one-way storage engine upgrade under claims that are being first-written
+  - talos-linux-1.14.6                # (b) rolls all nodes: evicts the agents and both stacks mid-cutover
+  - talos-hardware-watchdog           # (b) reboots nodes; gates 4.1 (no restarts) and 4.3 (per-node agents) cannot be judged
+  - cilium-1.20.6                     # (b) rolls the CNI and owns LB-IPAM, which must hand over 192.168.55.27
+  - envoy-gateway-1.10.1              # (b) swaps the gateway layer; the dashboard/SAML gate 4.6 cannot be judged
+  - authentik-2026.11.0               # (c) replaces the SAML identity provider; a failed login in 4.6 could not be attributed
+  - kube-prometheus-stack-94.7.1      # (c) restarts Prometheus and resets alert state; 4.1 and the CONTROL lines cannot be judged
+  - flux-oci-chart-sources            # (c) re-sources helmrelease/security/falco; the Falco part of 4.3 cannot be judged
 exclusive: false
-security_ref: F-f6c8f130              # image findings on the 4.14.11 stack; detail stays in sweep_findings (docs/sops/vulnerability-disclosure.md)
-capability_change: true               # HONEST: the syslog receiver leaves the manager (rsyslog + agent instead), XML rules become
-                                      # engine decoders + Sigma detectors, "alerts" become "findings" in new indices, new dashboard
-                                      # (health check, AI assistant key), new API RBAC defaults. User- and sweep-visible behaviour changes.
-rollback_class: backup-restore        # Primary rollback is a git revert of the Stage C commit: the 4.x claims are scaled to 0, never
-                                      # written by 5.0, never deleted. backup-restore (not git-revert) because the manager claim is the
-                                      # only copy of 4.x agent identity/RBAC and the indexer claim of 4.x alert history: if either is
-                                      # lost the revert alone does not restore them.
+security_ref: F-f6c8f130              # image findings; detail stays in sweep_findings (docs/sops/vulnerability-disclosure.md)
+capability_change: true               # XML rules become engine decoders + Sigma rules, "alerts" become "findings" in new indices, the manager
+                                      # loses its syslog receiver, accounts and dashboard change. Visible to the user and to the sweep.
+rollback_class: backup-restore        # First rollback is a git revert (the 4.x claims are scaled to 0, never written by 5.0). backup-restore
+                                      # because those claims are the only copy of the 4.x agent identities, API RBAC and alert history.
 backup_gate: "Both 4.x Longhorn volumes (pvc-a7b0cc31-d06f-455d-a0bd-c869b7e79eab manager, pvc-13694b98-5c6d-4fb5-b3a7-cb9837e2cabb
-  indexer) have a Completed Backup CR created AFTER the Stage C start minus 26h; if not, take a manual Longhorn backup of each (UI or
-  Backup CR) and wait for state Completed before the Stage C push (section 2.4)."
-restore_proof: "Section 2.5: restore the newest manager backup into scratch Longhorn volume wazuh4x-restoretest, mount it read-only in
-  a busybox pod in ns security, and assert wazuh/var/ossec/etc/client.keys and wazuh/var/ossec/queue/db/global.db exist with non-zero
-  size and wazuh/var/ossec/etc/ossec.conf contains '<connection>syslog</connection>'; then delete pod, PVC, PV and scratch volume. A
-  backup that does not restore is a NO-GO for Stage C."
-autonomy_override: human-gated        # credentials (enrollment token, new indexer/API passwords), kubectl exec steps, operator decision
+  indexer) have a Completed Backup CR younger than 26h at the Stage C start; if not, take a manual Longhorn backup of each and wait for
+  Completed before the Stage C push (section 2.4)."
+restore_proof: "Section 2.5: restore the newest manager backup into scratch volume wazuh4x-restoretest, mount it read-only in ns security and
+  assert that client.keys, global.db, rbac.db and ossec.conf exist with non-zero size. A backup that does not restore is a NO-GO for Stage C."
+autonomy_override: human-gated        # new credentials, kubectl exec steps, operator decisions D1-D5
 finding_refs: [F-f6c8f130, F-b70b2c8e, F-b1d8f581, F-178904c1, F-30f27c1e, F-66a99f23, F-79b483a8, F-8a3990f4]
-                                      # security image rows (manager/indexer/dashboard/agent) + the four version rows "4.14.11 -> 5.0.0
-                                      # (major)", queried 2026-12-17 via policy-cli finding list --grep wazuh.
-review: needs-fix@2026-12-18   # plan-reviewer 2026-12-18 (sweep d14e846f): 6 blocking — B3 Kustomization namespace is security not flux-system; §4.4 macOS logger lacks -n/-P/-d (use python UDP); §2.3/4.3/5.2 indexer creds live only in manager pod (401); wazuh-alerts PrometheusRule hardcodes namespace=security (passes on absence, file outside commit); gates 4.2/4.5/4.7 are prose pending Stage A; missing conflict authentik-2026.11.0. Operator §0 choice (stay 4.14.x vs migrate) still open.
+                                      # image rows + the four version rows "4.14.12 -> 5.0.0 (major)", re-queried 2026-12-24
 status: draft
 window: null
 sops_refs:
@@ -84,376 +75,484 @@ sops_refs:
   - docs/sops/gateway-api-httproute.md
   - docs/sops/wazuh-siem-recovery.md
   - docs/sops/falco.md
+  - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-17"
+replanned: "2026-12-24"
 premises:
-  - id: manager-live-4.14.11
-    why: "current: and the whole migration path assume the 4.x manager is what runs. 5.0.0 here means PR #744 or a hand edit landed: STOP, that stack cannot start on the 4.x claims (section 1.3)."
+  - id: manager-live-4.14.12
+    why: "The rollback is this exact stack. 5.0.0 here means PR #744 landed: STOP, that image cannot run on the 4.x claims (section 1.3)."
     run: kubectl get statefulset wazuh-manager-master -n security -o jsonpath='{.spec.template.spec.containers[0].image}'
-    expect_exact: "wazuh/wazuh-manager:4.14.11"
-  - id: indexer-live-4.14.11
+    expect_exact: "wazuh/wazuh-manager:4.14.12"
+  - id: indexer-live-4.14.12
     why: "The 4.x indexer claim is the rollback and the alert history; it must still be served by the 4.x image."
     run: kubectl get statefulset wazuh-indexer -n security -o jsonpath='{.spec.template.spec.containers[?(@.name=="wazuh-indexer")].image}'
-    expect_exact: "wazuh/wazuh-indexer:4.14.11"
-  - id: dashboard-live-4.14.11
-    why: "Stage C moves the hostname from this Deployment; a different image means the starting point changed."
+    expect_exact: "wazuh/wazuh-indexer:4.14.12"
+  - id: dashboard-live-4.14.12
+    why: "Stage C moves the hostname away from this Deployment."
     run: kubectl get deployment wazuh-dashboard -n security -o jsonpath='{.spec.template.spec.containers[0].image}'
-    expect_exact: "wazuh/wazuh-dashboard:4.14.11"
-  - id: agent-ds-live-4.14.11
-    why: "The agent IS pinned and live: a DaemonSet (wazuh-agents-daemonset.yaml), which plan-generate does not scan (it reads Deployment/StatefulSet/HelmRelease only)."
+    expect_exact: "wazuh/wazuh-dashboard:4.14.12"
+  - id: agent-ds-live-4.14.12
+    why: "Stage C changes this DaemonSet; Wazuh requires 4.14.0 or later before 5.0.0."
     run: kubectl get daemonset wazuh-agent -n security -o jsonpath='{.spec.template.spec.containers[0].image}'
-    expect_exact: "wazuh/wazuh-agent:4.14.11"
+    expect_exact: "wazuh/wazuh-agent:4.14.12"
+  - id: manager-login-from-secret
+    why: "After the 2026-12-24 credential rotation the manager reads its indexer login from wazuh-secret. A different source means the 4.x baseline in section 1.4 is out of date."
+    run: kubectl get statefulset wazuh-manager-master -n security -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="INDEXER_USERNAME")].valueFrom.secretKeyRef.name}'
+    expect_exact: "wazuh-secret"
   - id: syslog-receiver-still-on-manager
-    why: "5.0 removes <connection>syslog</connection> (startup error). 1 = the UniFi receiver still lives on the manager and Stage A's rsyslog replacement is still required."
+    why: "5.0 refuses to start with a syslog <connection>. 1 = the UniFi receiver still lives on the 4.x manager."
     run: grep -c 'connection.syslog./connection' kubernetes/apps/security/wazuh/app/wazuh-config-configmap.yaml
     expect_exact: "1"
   - id: no-wazuh-5-namespace-yet
-    why: "0 = Stage B has not run; 1 = a partial earlier attempt exists and must be inspected before re-running Stage B."
+    why: "0 = Stage B has not run; 1 = an earlier partial attempt exists and must be inspected first."
     run: kubectl get namespace -o name | grep -c '^namespace/wazuh-5$'
     expect_exact: "0"
   - id: both-4x-claims-bound
-    why: "The rollback lives on these two claims; both must be Bound before anything is scaled to 0."
+    why: "The rollback lives on these two claims."
     run: kubectl get pvc -n security -o jsonpath='{range .items[*]}{.metadata.name}={.status.phase}{"\n"}{end}' | grep -c -e '^wazuh-manager-master-wazuh-manager-master-0=Bound$' -e '^wazuh-indexer-data-wazuh-indexer-0=Bound$'
     expect_exact: "2"
-needs_replan: "premise-fail: manager-live-4.14.11: got 'wazuh/wazuh-manager:4.14.12', want exactly 'wazuh/wazuh-manager:4.14.11'; indexer-live-4.14.11: got 'wazuh/wazuh-indexer:4.14.12', want exactly 'wazuh/wazuh-indexer:4.14.11'; dashboard-live-4.14.11: got 'wazuh/wazuh-dashboard:4.14.12', want exactly 'wazuh/waz"
-needs_replan_since: "2026-12-23"
 ---
 
-# wazuh-5.0.0 - Wazuh 4.14.11 -> 5.0.0 (manager, indexer, dashboard, agent)
+# wazuh-5.0.0 - Wazuh 4.14.12 -> 5.0.0 (manager, indexer, dashboard, agent)
 
-## 0. Operator decision required BEFORE this plan is scheduled
+## 0. Status: not runnable yet
 
-This is not a version bump. It is a re-platform of the SIEM with capability changes, and the
-alternative is real: Wazuh is still shipping 4.x patch lines (`v4.14.12-rc2` published
-2026-12-15, `v4.10.6-rc2` 2026-12-16; Docker Hub `wazuh/wazuh-manager:4.14.12` not yet published,
-404 on 2026-12-17). The image findings this plan answers are rated **medium** on the contextual
-board (internal exposure, not KEV - see the finding records). Whether 4.14.12 clears them is not
-known until it is published and scanned.
+Three things must happen first, in this order. None of them is window time.
 
-Two options, operator picks one:
+1. The operator picks option B below.
+2. Stage A (section 3) is written and merged.
+3. A plan-reviewer checks this plan again, with the Stage A files in the repo.
 
-- **(A) Stay on 4.14.x for now.** Close PR #744. Let 4.14.12 land as an ordinary patch (auto-update
-  Step 0). Keep this plan `draft` as the record of the 5.0 assessment. Stop Renovate from proposing
-  5.x for the group (a `allowedVersions: "<5.0.0"` packageRule for `wazuh/wazuh-*`), so coverage stops
-  re-dispatching. The findings then re-rate against 4.14.12.
-- **(B) Migrate now.** Do Stage A (git authoring, not window time), get it reviewed, then run
-  Stages B and C below in one attended Sunday window (or two).
+**Options**
 
-The planner's recommendation is **(A) until 4.14.12 GA is scanned**, then (B) as a planned project.
-Reason: (B) removes the UniFi syslog receiver and every custom rule unless Stage A is done
-completely, and the 5.0.0 release is 2 days old with heavy churn (its notes carry fixes for
-upgrade paths that were broken in the RCs).
+- **(A) Stay on 4.14.x until a 5.0.x patch release exists. Recommended.** The 4.x line is maintained:
+  4.14.12 was released on 2026-12-21 and is live here. 5.0.0 is the only 5.x release and is nine days old.
+  To stop the repeated proposal, close PR #744 and add a Renovate `allowedVersions: "<5.0.0"` rule for the
+  four `wazuh/wazuh-*` images. Remove that rule when option B is chosen.
+- **(B) Migrate.** Stage A first, then Stages B and C in one nearly empty Sunday window or in two.
+
+**Decisions needed for option B**
+
+| Id | Question | Fact behind it |
+|---|---|---|
+| D1 | Stay (A) or migrate (B)? | above |
+| D2 | Keep the UniFi syslog receiver? | 42 events in five months, the last on 2026-11-20. UniFi threats are already read with `unifictl` in the sweep. Dropping it removes 39 decoders, the UniFi rules and one LoadBalancer IP |
+| D3 | How long are findings and events kept in 5.0? | The 4.x retention question (8 days, F-1f9e5ced) is open and is **not** assumed here. 5.0 has its own defaults (section 1.5) |
+| D4 | Is the 4.x alert history copied, or only kept on the old claim? | 5.0 does not read 4.x indices. Default here: keep it on the old claim, do not copy |
+| D5 | Rebuild the nine frequency rules? | Sigma rules have no counter. They need one Alerting monitor each, or they are lost |
 
 ## 1. Summary & why held
 
-All four images move together (Renovate group PR #744, one commit for four image lines). Held by
-coverage as `major - needs an assessed window plan`. The assessment is that a plain merge would take
-the SIEM down.
+Renovate groups the four images in PR #744. It is held as a major. A plain merge would take the SIEM down, so
+this plan builds 5.0 next to 4.x in a new namespace, proves it, and then moves agents, syslog and the dashboard.
 
-### 1.1 Where each image is pinned (and the agent question)
+### 1.1 The six blocking points of the 2026-12-18 review
 
-| Image | File | Object | Live |
-|---|---|---|---|
-| `wazuh/wazuh-manager:4.14.11` | `kubernetes/apps/security/wazuh/app/wazuh-manager-statefulset.yaml:91` | `statefulset/wazuh-manager-master` | yes |
-| `wazuh/wazuh-indexer:4.14.11` | `.../wazuh-indexer-statefulset.yaml:64` | `statefulset/wazuh-indexer` | yes |
-| `wazuh/wazuh-dashboard:4.14.11` | `.../wazuh-dashboard-deployment.yaml:19` | `deployment/wazuh-dashboard` | yes |
-| `wazuh/wazuh-agent:4.14.11` | `.../wazuh-agents-daemonset.yaml:41` | `daemonset/wazuh-agent` (3/3 Ready, one per node) | yes |
+| # | Point | Resolution |
+|---|---|---|
+| 1 | Flux Kustomization namespace | It is `security/wazuh-5`. `kubernetes/apps/security/kustomization.yaml` sets `namespace: security`, which overrides the `flux-system` written in `ks.yaml`. Live proof: `security/wazuh`. Fixed in `touches`, B2 and B3 |
+| 2 | macOS `logger` cannot send UDP to a host | Replaced by a Python UDP sender (4.4), tested on this Mac against a local socket |
+| 3 | Indexer login gives 401 | No password is used any more. `idx` (2.3) uses the admin client certificate inside the indexer pod. Run live on 2026-12-24: three node buckets, `BASE PASS` |
+| 4 | `wazuh-alerts` rule only matches ns `security`, passes on absence, file not in a commit | The file is part of the Stage B commit. Five selectors become `namespace=~"security\|wazuh-5"`, and a new alert fires when no Ready indexer or manager exists in either namespace. The gates read positive metrics (4.1) |
+| 5 | Gates 4.2, 4.5, 4.7 were prose | Now commands with an exit code. They read `content/manifest.json`, whose format is fixed in A3. The judge was tested with a missing index, an unauthorized reply and an empty wanted list: all three print `FAIL` |
+| 6 | Missing conflict `authentik-2026.11.0` | Added, together with `cilium-1.20.6`, `talos-hardware-watchdog` and `kube-prometheus-stack-94.7.1` |
 
-`plan-generate` reported "no Deployment/StatefulSet/HelmRelease references the image" for the
-agent. That is a scanner gap, not an unused pin: the agent is a **DaemonSet**, which plan-generate
-does not read. Repo correction suggested in the report.
+The operator choice in section 0 was the seventh remark. It is still open.
 
-### 1.2 Upstream evidence (quoted)
+### 1.2 Upstream evidence (v5.0.0 tags, read 2026-12-24)
 
-From `wazuh/wazuh-kubernetes` v5.0.0 `docs/ref/migration.md`:
+- `wazuh-kubernetes` `docs/ref/migration.md`: "A 4.x deployment cannot be upgraded in place." and "Do not apply
+  the 5.0 overlay in the namespace of the 4.x deployment."
+- `wazuh` `rules-4x-to-5x.md`: "the manager no longer evaluates rules at all"; "There is no automatic conversion
+  tool. Rules must be manually rewritten." `xml-decoders-migration.md`: "the XML format is not read at all".
+- `syslog-input-4x-to-5x.md`: with `<connection>` or `<allowed-ips>` under `<remote>` "the manager refuses to start".
+- `manager-configuration-migration.md`: `<global>` accepts exactly one element, `<agents_disconnection_time>`.
+  Every other element is a startup error.
+- `wazuh-indexer-plugins` migration guide: "Wazuh indexer 4.x data is not migrated to 5.x."
 
-> A 4.x deployment cannot be upgraded in place. The 5.0 manager uses other paths
-> (`/var/wazuh-manager` and `/etc/wazuh-manager` instead of `/var/ossec`), a new configuration format
-> and a new agent protocol [...] The manager claims use the `wazuh/var/ossec/*` subPaths, where 5.0
-> uses `wazuh/var/wazuh-manager/*`. A 5.0 manager on a 4.x claim does not see the 4.x state.
-> [...] Do not apply the 5.0 overlay in the namespace of the 4.x deployment.
+### 1.3 What merging PR #744 would do
 
-From `wazuh/wazuh-docker` v5.0.0 `docs/ref/migration.md`: "5.0 does not read any 4.x configuration
-file"; "The 5.0 indexer does not read the 4.x indices"; there is no `wazuh.yml` for the dashboard
-in 5.x.
+The 5.0 manager uses `/var/wazuh-manager` and `/etc/wazuh-manager`, which are not on our claim, and does not read
+our mounted `ossec.conf`. The indexer would open a 4.x data directory with a new major version. The agents would
+speak a protocol the 4.x manager does not have. Result: the SIEM is dark and the 4.x index data may be changed.
 
-From `wazuh/wazuh` v5.0.0 release notes and `docs/guide/migration/`:
+### 1.4 Does 5.0 keep our mechanisms?
 
-- `#29585`: the Wazuh Engine replaces 4.x `analysisd` "end to end", with a new ruleset.
-- `rules-4x-to-5x.md`: "the manager no longer evaluates rules at all" - decoders run in the engine,
-  detection runs as Sigma-format rules in the indexer, matches become **findings** in
-  `wazuh-findings-v5-<category>`, events in `wazuh-events-v5-<category>`. "There is no automatic
-  conversion tool. Rules must be manually rewritten."
-- `xml-decoders-migration.md`: "the XML format is not read at all".
-- `syslog-input-4x-to-5x.md`: "this syslog input capability has been removed from
-  `wazuh-manager-remoted` [...] a `<connection>`, `<allowed-ips>` or `<denied-ips>` element under
-  `<remote>` is an unknown option, and the manager refuses to start with it." Replacement: rsyslog
-  on a collection host + a Wazuh agent reading its output.
-- `#33124`: Filebeat removed; the manager ships to the indexer natively.
-- `#38589`: `<global><agents_disconnection_alert_time>` removed - "A configuration that still
-  includes it fails to start."
-- `#39554`: no shipped default passwords; credentials are resolved at install time.
-- `#38465`: agent enrollment moves from TCP/1515 to HTTPS `POST /enroll`; `#38091` raises authd to
-  TLS 1.3 only.
+| Today (4.14.12) | 5.0.0 | What it means here |
+|---|---|---|
+| Indexer user list mounted from git (`wazuh-internal-users`) | **Not kept.** The image writes its own digests into `internal_users.yml` at start | Do not mount ours. Git keeps the passwords in a SOPS secret in `wazuh-5` |
+| Accounts `wazuh-svc`, `admin`, `kibanaserver` | `admin`, `kibanaserver`, `wazuh-manager`. `INDEXER_USERNAME` is ignored | `wazuh-svc` disappears; the manager always logs in as `wazuh-manager` |
+| `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD` by env | User is always `kibanaserver`; the password comes from the credentials file | Drop the username variable |
+| Alphanumeric passwords | 12-64 characters, with lower case, upper case, digit **and** one of `. , _ + : @ % ^ = ~ -` | Today's values would be refused; generate new ones |
+| Never run `securityadmin.sh -cd` | `/securityadmin.sh` **without arguments does the same thing** as `-cd`; `indexer-security-init.sh` too | The ban stays and covers both. Rotate with `/password-tool.sh --user <name>` |
+| Admin client certificate route | Kept (`config/certs/admin.pem`, same path) | All gates below use it |
+| Filebeat: `alerts.json` -> indexer | **Removed.** The manager sends events itself | `docs/sops/wazuh-siem-recovery.md` needs a rewrite. The manager stays Ready even when its login is refused, so only contents gates count |
+| SAML through Authentik | Kept: same plugin, same path `/_opendistro/_security/saml/acs` | Same hostname, so no Authentik change is expected. `config.yml` is carried. `roles_mapping.yml` must start from the 5.0 file, plus our `authentik Admins` entry |
+| `wazuh.yml` with `run_as: false` | File gone; `wazuh_core.hosts` in `opensearch_dashboards.yml`, `run_as` defaults to true | Set `RUN_AS=false` to keep today's behaviour |
+| 41 XML decoders, 64 XML rules | Not read | Rewrite: 39 plain alerting rules at most. 16 level-0 rules become filters or are dropped. 9 frequency rules: D5 |
+| `wazuh-alerts-*`, `rule.level` 0-15, `rule.groups`, `agent.name` | Events `wazuh-events-v5-<category>`, findings `wazuh-findings-v5-<category>`; `wazuh.rule.level` is `informational` to `critical`; `wazuh.rule.title`; `wazuh.agent.name` | Every query in `security-check.py` section 13 changes. `agent_control -l` is replaced by the manager API |
+| Agents: 1514/1515, no agent state, new enrollment on each pod start | HTTPS on 1517, enrollment token | Identity must survive a pod restart, see A6 |
+| Manager UDP 514 receiver | Removed | rsyslog + a 5.0 agent, or nothing (D2) |
 
-### 1.3 What merging PR #744 would do here (why it must be closed, not merged)
+### 1.5 Capacity: the 5.0 indexer needs far more disk
 
-The manager would start a 5.0 image whose state paths (`/var/wazuh-manager`, `/etc/wazuh-manager`)
-are not on the claim (our subPaths are `wazuh/var/ossec/*`), with `ossec.conf` mounted at a path 5.0
-does not read, so it runs on the ephemeral overlay or refuses to start. The indexer would start a
-different security plugin fork against a 4.x data directory, the dashboard would look for a
-`wazuh.yml` that no longer exists, and the agents would speak a protocol and enrollment path the
-4.x manager does not have. Result: SIEM dark, and possibly a modified 4.x indexer data dir.
+4.x stores only alerts: about 28,000 a day. 5.0 stores every classified **event**. Measured on 2026-12-24, the
+manager processed 2.33 million events in 13.9 hours, about 4 million a day. At the upstream figure of 0.6 KB each,
+that is up to 2.4 GB a day. The 10Gi size of the 4.x claim would fill in four days.
 
-### 1.4 What this household's Wazuh actually does (inventory that Stage A must carry)
+The 5.0 defaults delete events one hour after an index reaches 20 GB, and findings 90 days after that. One busy
+category therefore takes up to 40 GB. **A1 uses a 120Gi indexer claim.** Longhorn stores three copies. Free space
+per node was 414, 484 and 423 GiB. Stage A also decides whether noisy sources are filtered out.
 
-- **Manager config** (`wazuh-config` ConfigMap `master.conf`): 2 `<remote>` blocks (agents on 1514,
-  UniFi syslog on UDP 514 with allowed-ips), `<vulnerability-detection>`, `<indexer>`, cluster block.
-- **Custom content**: `unifi-decoder` CM (39 decoders, 50 rules), `envoy-decoder` CM (2 decoders,
-  9 rules), `wazuh-local-rules` CM (5 rules incl. the 100404/100415/100417 Falco/CI tuning that open
-  findings reference), plus the Socfortress Falco ruleset on the `falco-json` decoder.
-- **Agent** (`agent.conf`, 16 `<localfile>` blocks incl. Falco `/var/run/falco/falco.log`), identity
-  pinned to the node name, enrolls on every pod start (no agent PVC).
-- **Syslog**: `service/wazuh-syslog-unifi` LoadBalancer 192.168.55.27/UDP 514, see
-  `runbooks/wazuh-unifi-syslog.md`.
-- **Dashboard**: SAML via Authentik (`wazuh-saml-config.sops.yaml`, indexer security `config.yml` +
-  `roles_mapping.yml`), HTTPRoute on envoy-internal via an Envoy `Backend` with
-  `insecureSkipVerify` (dashboard cert has no SAN). 5.0 dashboard defaults
-  `OPENSEARCH_SSL_VERIFICATION_MODE=full` toward the indexer, so the SAN-less cert chain must be
-  reissued with SANs anyway.
-- **Consumers**: `runbooks/security-check.py` slice 4 (`wazuh-alerts-*`, rule ids, `agent_control
-  -l`), `runbooks/wazuh-retention-policy.sh`, `docs/sops/wazuh-siem-recovery.md` (filebeat-based),
-  PrometheusRule `kubernetes/apps/monitoring/kube-prometheus-stack/app/wazuh-alerts.yaml` (pod/DS
-  readiness, namespace-scoped), sweep findings F-2804f72b / F-16ccc9da / F-b8c563f5 / F-91e289fa /
-  F-e96edabf (all computed from 4.x alert levels and groups).
+`allowVolumeExpansion` is on, so the claim can grow. It cannot shrink.
 
 ## 2. Pre-checks
 
-2.0 **Operator decision (section 0) is recorded as (B)** in the go/no-go issue. Without it, stop.
+2.0 D1 is recorded as **B** and D2-D5 are answered in the go/no-go issue. Without that, stop.
 
-2.1 **Stage A is merged and reviewed** (UNBLOCK condition for Stage B). Deliverables, all in git:
-- A1 `kubernetes/apps/security/wazuh-5/` (new dir, `ks.yaml` with `targetNamespace: wazuh-5`,
-  `dependsOn: longhorn, cert-manager`) derived from `wazuh/wazuh-kubernetes` v5.0.0 (single-node
-  shape: 1 manager, 1 indexer, 1 dashboard), Longhorn `longhorn` class for the StatefulSet claims,
-  heap per upstream (indexer 2 GB default; cluster has ~25 GB free per node, measured 2026-12-17).
-  NOT yet listed in `kubernetes/apps/security/kustomization.yaml`.
-- A2 `wazuh-manager.conf` rewritten per `manager-configuration-migration.md`; `<remote><legacy>`
-  for 1514, no `<connection>`/`<allowed-ips>`, no `agents_disconnection_alert_time`;
-  `bin/wazuh-manager-conf validate` passes in a throwaway 5.0.0 container (`docker run --rm
-  --entrypoint /var/wazuh-manager/bin/wazuh-manager-conf wazuh/wazuh-manager:5.0.0 validate`
-  against the mounted file).
-- A3 UniFi + Envoy decoders rewritten as engine YAML decoders of a custom integration, the 64 XML
-  rules (50 + 9 + 5) rewritten as Sigma rules, each with a sample log line and an expected
-  finding; Falco: confirm the 5.0 default content ships a Falco JSON integration, otherwise write it.
-- A4 rsyslog receiver: `deployment/wazuh-syslog` in `wazuh-5` (rsyslog writing
-  `/var/log/remote/<host>.log` to an emptyDir + a 5.0 agent sidecar with a `<localfile>` block,
-  upstream Option B) and a LoadBalancer Service that takes over `lbipam.cilium.io/ips:
-  "192.168.55.27"` in Stage C.
-- A5 credentials: one SOPS secret for the 5.0 stack (indexer admin, manager API `wazuh` and
-  `wazuh-internal-client`, agent enrollment token) with strong generated values; certificates with
-  SANs for indexer, dashboard and manager (fixes the SAN-less dashboard cert at the same time).
-- A6 SAML for the 5.0 dashboard against the existing Authentik provider (blueprint change if the
-  ACS/entity id moves), see `docs/sops/authentik.md`.
-- A7 `runbooks/security-check.py` slice 4 and `runbooks/wazuh-retention-policy.sh` able to read
-  `wazuh-events-v5-*` / `wazuh-findings-v5-*` (behind a switch so the change can merge before Stage
-  C), with a test that injects a fixture document and fails when the index is empty;
-  `docs/sops/wazuh-siem-recovery.md` rewritten for the filebeat-less path.
-- A8 Agent `agent.conf` for 5.0: server/enrollment block via `WAZUH_MANAGER_ENDPOINT` +
-  `WAZUH_ENROLLMENT_TOKEN`, the 16 `<localfile>` blocks carried, deprecated FIM/SCA options removed.
-
-2.2 Health floor (read-only):
+2.1 **Stage A is merged and reviewed.** These files exist, and the cutover patch still applies:
 ```bash
-flux get kustomizations -A | awk 'NR==1 || $5 != "True"'        # expect only the header
-kubectl get sts,deploy,ds -n security | grep -i wazuh             # all READY n/n
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+ls kubernetes/apps/security/wazuh-5/ks.yaml kubernetes/apps/security/wazuh-5/content/manifest.json \
+   kubernetes/apps/security/wazuh-5/cutover.patch
+git apply --check kubernetes/apps/security/wazuh-5/cutover.patch && echo PATCH-OK      # must print PATCH-OK
+```
+
+2.2 Health floor:
+```bash
+flux get kustomizations -A | awk 'NR==1 || $5 != "True"'      # header only
+kubectl get sts,deploy,ds -n security | grep -i wazuh           # 1/1, 1/1, 1/1 and 3 ready agents
 kubectl get volumes.longhorn.io -n storage pvc-a7b0cc31-d06f-455d-a0bd-c869b7e79eab pvc-13694b98-5c6d-4fb5-b3a7-cb9837e2cabb \
-  -o custom-columns=N:.metadata.name,ROB:.status.robustness,LAST:.status.lastBackupAt   # both healthy
+  -o custom-columns=N:.metadata.name,ROB:.status.robustness,LAST:.status.lastBackupAt     # both healthy
 ```
 
-2.3 Baseline for the contents gates (record the numbers in the execution record):
+2.3 **Helpers and 4.x baseline.** Run the whole plan in one `bash` shell. No password is read or printed.
 ```bash
-# 4.x events per node, last 30 min (the floor the 5.0 stack must reach):
-kubectl exec -n security wazuh-indexer-0 -c wazuh-indexer -- sh -c \
-  'curl -sk -u "$INDEXER_USERNAME:$INDEXER_PASSWORD" "https://localhost:9200/wazuh-alerts-*/_search?size=0" -H "Content-Type: application/json" \
-   -d "{\"query\":{\"range\":{\"timestamp\":{\"gte\":\"now-30m\"}}},\"aggs\":{\"a\":{\"terms\":{\"field\":\"agent.name\",\"size\":20}}}}"'
+export W=$(mktemp -d); chmod 700 $W
+C=/usr/share/wazuh-indexer/config/certs
+idx() { kubectl exec -i -n "$1" wazuh-indexer-0 -c wazuh-indexer -- curl -s --max-time 30 --cacert $C/root-ca.pem --cert $C/admin.pem --key $C/admin-key.pem -H 'Content-Type: application/json' -X "$2" "https://localhost:9200$3" -d @-; }
+# judge NAME wantedfile : every line of the file needs a bucket > 0 in aggregation "a"
+judge() { python3 -c '
+import sys, json
+name, wf = sys.argv[1:3]
+want = [l.strip() for l in open(wf) if l.strip()]
+try:
+    got = {b["key"]: b["doc_count"] for b in json.load(sys.stdin)["aggregations"]["a"]["buckets"]}
+except Exception as e:
+    sys.exit(f"{name} FAIL no usable reply: {type(e).__name__}")
+miss = [w for w in want if got.get(w, 0) < 1]
+ok = bool(want) and not miss
+print(name, "PASS" if ok else "FAIL", f"wanted={len(want)} missing={miss}")
+sys.exit(0 if ok else 1)' "$1" "$2"; }
+printf 'k8s-nuc14-01\nk8s-nuc14-02\nk8s-nuc14-03\n' > $W/nodes.txt
+echo '{"size":0,"query":{"range":{"@timestamp":{"gte":"now-30m"}}},"aggs":{"a":{"terms":{"field":"agent.name","size":20}}}}' \
+  | idx security POST '/wazuh-alerts-*/_search' | judge BASE $W/nodes.txt
 ```
-Expected: buckets for `k8s-nuc14-01/02/03` and the manager, each `doc_count > 0`. (If the env
-var names differ in the indexer container, read them from `secret.sops.yaml` keys with `sops -d
---extract`; never echo the value.) Also count UniFi events: same query filtered on
-`decoder.name: unifi*` over `now-1h`, expect > 0.
+Must print `BASE PASS wanted=3 missing=[]`. On 2026-12-24 each node had 184-199 alerts in 30 minutes. The manager
+itself has no bucket, and that is normal. A login or index problem prints `BASE FAIL no usable reply`.
 
-2.4 **backup_gate**: for each of the two 4.x volumes, newest `backups.longhorn.io` in `storage`
-with `status.state=Completed` and `status.backupCreatedAt` within 26 h:
+2.4 **backup_gate**: newest backup of each volume is `Completed` and younger than 26 h.
 ```bash
 kubectl get backups.longhorn.io -n storage -o custom-columns=N:.metadata.name,VOL:.status.volumeName,STATE:.status.state,AT:.status.backupCreatedAt \
   | grep -e pvc-a7b0cc31 -e pvc-13694b98 | sort -k4 | tail -4
 ```
-Older than 26 h or not Completed: create a manual backup in the Longhorn UI for each and re-check.
-(Nightly source: CronJob `storage/daily-backup-all-volumes`, 23:00 UTC; verified to exist by
-the executor with `kubectl get cronjob daily-backup-all-volumes -n storage`.)
+Source: CronJob `storage/daily-backup-all-volumes`, 23:00 UTC. Otherwise take a manual backup in the Longhorn UI.
 
-2.5 **restore_proof**: restore the newest manager backup into scratch Longhorn volume
-`wazuh4x-restoretest` (Longhorn UI: Backup -> Restore, name `wazuh4x-restoretest`, 1 replica),
-create PV/PVC `wazuh4x-restoretest` in ns `security` (static, `longhorn-static`, per
-`docs/sops/longhorn.md`), mount read-only in a `busybox:1.38.0` pod, then:
+2.5 **restore_proof** (do it before the window; it can take a while). In the Longhorn UI, restore the newest manager
+backup to the new volume `wazuh4x-restoretest` with one replica. Create a PV and PVC of the same name in ns `security`
+(`longhorn-static`, see `docs/sops/longhorn.md`) and a `busybox:1.38.0` pod `wazuh4x-restoretest` that mounts it
+read-only at `/r`. Then:
 ```bash
-kubectl exec -n security wazuh4x-restoretest -- sh -c 'for f in etc/client.keys queue/db/global.db etc/ossec.conf; do test -s /r/wazuh/var/ossec/$f && echo OK $f || echo MISSING $f; done; grep -c "<connection>syslog</connection>" /r/wazuh/var/ossec/etc/ossec.conf'
+kubectl exec -n security wazuh4x-restoretest -- sh -c 'cd /r/wazuh/var/ossec; for f in etc/client.keys etc/ossec.conf queue/db/global.db api/configuration/security/rbac.db; do test -s $f && echo OK || echo MISSING $f; done'
 ```
-PASS = three `OK` lines and `1`. Any `MISSING` = NO-GO. Then delete pod, PVC, PV and the scratch
-Longhorn volume (Longhorn-class, not CIFS - storage-safety pre-flight still: confirm the PV's
-`volumeHandle` is `wazuh4x-restoretest` before deleting).
+PASS = four `OK`. Any `MISSING` = no Stage C. Afterwards delete the pod, PVC, PV and scratch volume. First check that
+the PV's `volumeHandle` is `wazuh4x-restoretest`.
 
-2.6 No interfering plan in flight (section 6) and `kubectl get pods -A | grep -v -e Running -e Completed`
-shows nothing new.
+2.6 No plan from `conflicts_with` runs in the same window or is half finished.
 
 ## 3. Steps
 
-### Stage B - parallel 5.0 stack, no agents, no syslog (~80 min). 4.x keeps running throughout.
+### Stage A - authoring (git only, days before the window)
 
-B1. Add the Kustomization (the only edit):
+The new directory is not listed in `kubernetes/apps/security/kustomization.yaml` until B1, so nothing deploys.
+
+- **A1 Manifests** in `kubernetes/apps/security/wazuh-5/` from `wazuh-kubernetes` v5.0.0, single node.
+  - `ks.yaml`: Kustomization `wazuh-5`, `targetNamespace: wazuh-5`, the same `dependsOn` as `wazuh/ks.yaml`, plus the
+    `decryption` and `postBuild` that the parent adds.
+  - Keep these object names, the gates use them: `statefulset/wazuh-manager-master`, `statefulset/wazuh-indexer`
+    (container `wazuh-indexer`), `deployment/wazuh-dashboard`, `deployment/wazuh-syslog`, `service/wazuh-agents` (1517).
+  - The namespace needs the label `pod-security.kubernetes.io/enforce: privileged`: an init container sets
+    `vm.max_map_count` as privileged, and the containers must start as root. Do not add `runAsUser`.
+  - Indexer claim 120Gi, StorageClass `longhorn` (StatefulSet claims).
+  - `opensearch.yml` must not contain `compatibility.override_main_response_version`: the node would not boot.
+  - Dashboard: own claim for its config, `strategy: Recreate`, no read-only `subPath` over its config file.
+- **A2 Manager config** `wazuh-manager.conf`: `<remote><legacy>` off, `<global>` with only
+  `<agents_disconnection_time>`, `<cluster>` with a key of exactly 32 alphanumeric characters, `<indexer><hosts>` + CA.
+  In `<auth>` set `use_password` to `no` and carry today's 30-second `force` times; the 5.0 default is one hour.
+  There is no Docker on the Mac. B3 validates the file in the cluster.
+- **A3 Detection content** in `wazuh-5/content/`: decoders (YAML), rules (Sigma), a loader script that uses the content
+  API (Draft -> Test -> Custom, then a detector, at most 50 rules each), and **`manifest.json`**:
+  ```json
+  {"decoders": ["decoder/<name>/0"], "rules": ["<rule title>"], "monitors": ["<monitor name>"],
+   "samples": [{"rule": "<rule title>", "event": "<one raw log line, may contain @ID@>"}]}
+  ```
+  - Every rule has at least one sample. Titles contain no placeholder, because the gates compare them literally.
+  - One rule is titled `cberg canary` and matches `WAZUH5-CANARY-`. Its decoder must set `message`. The original log
+    line is not searchable in 5.0, and events without a decoder are not stored at all.
+  - Must be covered: the Envoy scan and path-probe rules, and the Falco rules 100400-100417 with their exceptions.
+    The UniFi rules only if D2 = keep. No Falco integration was found in the upstream repositories: write one.
+  - Samples are committed to a public repo: use invented addresses and names.
+- **A4 `deployment/wazuh-syslog`**: a 5.0 agent named `wazuh-canary` that reads `/var/log/remote/*.log` from an emptyDir,
+  with `/var/ossec/etc` on a small Longhorn claim, `strategy: Recreate`, `replicas: 0`. If D2 = keep, add an rsyslog
+  container and a LoadBalancer Service `wazuh-syslog`; its `lbipam.cilium.io/ips` value arrives with the Stage C patch.
+- **A5 Secrets** (SOPS, namespace `wazuh-5`): the `wazuh-credentials` env files for indexer, manager and dashboard;
+  certificates with SANs for the new service names, incl. `wazuh-agents.wazuh-5.svc.cluster.local` on the agent listener
+  and an admin client pair; the SAML `config.yml` and the 5.0-based `roles_mapping.yml`. Mount them under
+  `config/wazuh-indexer-security/`, which replaces `opensearch-security/`. Also an empty `wazuh-enrollment` secret in
+  `wazuh-5` and one in `security`. Values are read once, at the first start.
+- **A6 Agent for Stage C**: a new ConfigMap `wazuh-agent5-config` with the 11 `<localfile>` blocks of today.
+  - Keep the literal `CHANGE_MANAGER_ENDPOINT` in `<agent><manager><endpoint>`. Without it the token is silently ignored.
+  - Set only `WAZUH_ENROLLMENT_TOKEN`. With `WAZUH_MANAGER_ENDPOINT` or `WAZUH_MANAGER_SERVER` as well, the container exits.
+  - Put `/var/ossec/etc` on the hostPath `/var/lib/wazuh-agent/etc` (`DirectoryOrCreate`), so that a pod restart keeps
+    the agent's identity and a later token expiry does no harm. Keep the agent name = node name.
+- **A7 Consumers**: `security-check.py` section 13 gets a constant `WAZUH_MAJOR = 4`. With 5 it reads the new indices and
+  fields in ns `wazuh-5`. Unit test `runbooks/tests/test-wazuh5-section13.py`: a fixture with findings gives findings, an
+  empty or failed reply gives a **degraded** row, never a clean one. Prepare the SOP rewrite.
+- **A8 `cutover.patch`**: the Stage C diff (listed in C1), without any secret in it.
+- **A9 PrometheusRule** edit, prepared and committed in B1. The `sed` was dry-run on a copy on macOS: 5 lines change.
+
+### Stage B - 5.0 next to 4.x (about 80 min). 4.x keeps running.
+
+B1. Edit two files:
 ```bash
-cd /Volumes/MacOffload/code/cberg-home-nextgen
+R=kubernetes/apps/monitoring/kube-prometheus-stack/app/wazuh-alerts.yaml
 yq -i '.resources += ["./wazuh-5/ks.yaml"]' kubernetes/apps/security/kustomization.yaml
-git diff kubernetes/apps/security/kustomization.yaml     # exactly one added line:  +  - ./wazuh-5/ks.yaml
+sed -i '' 's/namespace="security", pod=~"wazuh-/namespace=~"security|wazuh-5", pod=~"wazuh-/' $R
+git diff kubernetes/apps/security/kustomization.yaml     # one added line under resources:   +  - ./wazuh-5/ks.yaml
+git diff $R | grep -c '^+  '                               # 5
 ```
-Check the line landed under `resources:`, not `patches:` (feedback_kustomization_append_wrong_key).
-Also ensure the `wazuh-5` namespace carries the PSA `privileged` labels only if the syslog agent
-sidecar needs them (it should not: it reads an emptyDir).
-
-B2. Commit + push:
-```bash
-git commit --only kubernetes/apps/security/kustomization.yaml -m "feat(wazuh): stand up Wazuh 5.0.0 stack in ns wazuh-5 alongside 4.x (plan wazuh-5.0.0 stage B)"
-git log -1 --format=%s     # must be the subject above
-git show --stat HEAD       # one file
-git push
+Then add this rule to group `wazuh.pods.health` in `$R`. It works before, during and after the cutover. Both halves were
+tested against Prometheus: no result today, a result for a namespace that does not exist.
+```yaml
+        - alert: WazuhSiemNotServing
+          expr: |
+            (sum(kube_statefulset_status_replicas_ready{namespace=~"security|wazuh-5",statefulset="wazuh-indexer"}) or vector(0)) == 0
+            or
+            (sum(kube_statefulset_status_replicas_ready{namespace=~"security|wazuh-5",statefulset="wazuh-manager-master"}) or vector(0)) == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No Ready Wazuh indexer or manager in either namespace"
 ```
 
-B3. Wait for Flux (webhook) - `flux get kustomization wazuh-5 -n flux-system` Ready=True; pods
-`wazuh-manager-master-0`, `wazuh-indexer-0`, `wazuh-dashboard-*` Running in `wazuh-5`.
-
-B4. Run the credential check shipped by upstream (`check-default-credentials.sh --namespace
-wazuh-5` from the v5.0.0 `wazuh-kubernetes` checkout) - expect no default credential reported.
-
-B5. Verify gates 4.1 and 4.2 (stack-only gates). If they fail: Stage B rollback (section 5.1) and stop.
-
-### Stage C - cutover (~130 min). Only after Stage B gates pass and 2.4/2.5 passed today.
-
-C1. One commit, five edits (all prepared in Stage A as a ready diff, applied here):
-- `wazuh-manager-statefulset.yaml`, `wazuh-indexer-statefulset.yaml`: `replicas: 0`.
-- `wazuh-dashboard-deployment.yaml`: `replicas: 0`.
-- `wazuh-agents-daemonset.yaml`: image `wazuh/wazuh-agent:5.0.0`, env
-  `WAZUH_MANAGER_ENDPOINT` -> the `wazuh-5` manager service, `WAZUH_ENROLLMENT_TOKEN` from the 5.0
-  SOPS secret, 1515/registration env removed, `checksum/wazuh-config` bumped for the new agent.conf.
-- `wazuh-manager-services.yaml`: delete `service/wazuh-syslog-unifi` (the A4 Service in `wazuh-5`
-  takes 192.168.55.27 in the same commit; Cilium LB-IPAM refuses a duplicate IP, so the old one
-  must go in this commit).
-- `httproute.yaml`: remove the 4.x `HTTPRoute` + `Backend`; the A1 manifests carry the 5.0 route
-  for `wazuh.${SECRET_DOMAIN}` with the same Homepage annotations.
-- `runbooks/security-check.py`: flip the A7 switch to the 5.0 indices.
+B2. Commit and push:
 ```bash
+git commit --only kubernetes/apps/security/kustomization.yaml $R \
+  -m "feat(wazuh): stand up Wazuh 5.0.0 in ns wazuh-5 next to 4.x (plan wazuh-5.0.0 stage B)"
+git log -1 --format=%s; git show --stat HEAD              # the subject above, exactly two files
+git push; B2=$(git rev-parse HEAD); echo $B2              # write it in the execution record
+```
+
+B3. Wait for Flux, then validate the manager config:
+```bash
+flux get kustomization wazuh-5 -n security                 # READY True, revision = $B2
+kubectl rollout status sts/wazuh-indexer sts/wazuh-manager-master -n wazuh-5 --timeout=15m
+kubectl exec -n wazuh-5 wazuh-manager-master-0 -c wazuh-manager -- /var/wazuh-manager/bin/wazuh-manager-conf validate; echo rc=$?    # rc=0
+```
+
+B4. Check for default passwords, with `tools/tests/check-default-credentials.sh --namespace wazuh-5` from a
+`wazuh-kubernetes` v5.0.0 checkout. Exit code 0 is required.
+
+B5. Create the enrollment token. It is never printed. `--address` must be a SAN of the agent listener certificate.
+```bash
+kubectl exec -n wazuh-5 wazuh-manager-master-0 -c wazuh-manager -- /var/wazuh-manager/bin/wazuh-manager-authd \
+  --create-enrollment-token --address wazuh-agents.wazuh-5.svc.cluster.local --ttl 30d > $W/tok 2> $W/tok.err
+chmod 600 $W/tok; wc -l < $W/tok; test -s $W/tok && echo TOKEN-OK       # one line, TOKEN-OK
+for f in kubernetes/apps/security/wazuh-5/app/wazuh-enrollment.sops.yaml kubernetes/apps/security/wazuh/app/wazuh-enrollment.sops.yaml; do
+  python3 -c 'import json,sys;print(json.dumps(open(sys.argv[1]).read().strip()))' $W/tok | sops set --value-stdin $f '["stringData"]["token"]'
+  grep -c 'token: ENC\[' $f                                 # 1
+done
+yq -i '.spec.replicas = 1' kubernetes/apps/security/wazuh-5/app/wazuh-syslog-deployment.yaml
+git commit --only kubernetes/apps/security/wazuh-5/app/wazuh-enrollment.sops.yaml kubernetes/apps/security/wazuh/app/wazuh-enrollment.sops.yaml \
+  kubernetes/apps/security/wazuh-5/app/wazuh-syslog-deployment.yaml -m "feat(wazuh): enrollment token and canary agent for wazuh-5 (plan wazuh-5.0.0 stage B)"
+git show --stat HEAD; git push; B5=$(git rev-parse HEAD); echo $B5; rm -f $W/tok
+```
+
+B6. Load the content with the A3 loader script, then run gates 4.1, 4.2 and 4.5.
+
+B7. Identity test: the canary must keep its agent id across a pod restart. Define `f` from 4.3 first.
+```bash
+kubectl rollout restart deploy/wazuh-syslog -n wazuh-5 && kubectl rollout status deploy/wazuh-syslog -n wazuh-5 --timeout=5m
+# run gate 4.5 again (it sets a new T0 and must PASS), then:
+f now-2h wazuh.agent.id ',{"term":{"wazuh.agent.name":"wazuh-canary"}}' | idx wazuh-5 POST '/wazuh-events-v5-*/_search' \
+  | python3 -c 'import sys,json;b=json.load(sys.stdin)["aggregations"]["a"]["buckets"];print("IDENTITY","PASS" if len(b)==1 else "FAIL",len(b))'
+```
+Two ids, or a 4.5 that no longer passes (enrollment refused), mean that A6 would fail on the nodes too.
+
+If a gate fails: 5.1, and stop. If all pass after T+90, stop here as well. Both stacks may run in parallel for a week.
+
+### Stage C - cutover (about 130 min). Needs green Stage B gates, 2.4 today and 2.5.
+
+C1. Apply the prepared patch and check that it contains this and nothing else:
+- `wazuh-manager-statefulset.yaml`, `wazuh-indexer-statefulset.yaml`, `wazuh-dashboard-deployment.yaml`: `replicas: 0`.
+- `wazuh-agents-daemonset.yaml`: image 5.0.0; the token from secret `wazuh-enrollment`; all `WAZUH_MANAGER_*` and
+  `WAZUH_REGISTRATION_*` variables removed; `wazuh-agent5-config` and the hostPath from A6.
+- `wazuh-manager-services.yaml`: `wazuh-syslog-unifi` removed.
+- `httproute.yaml`: HTTPRoute and Backend removed; the same hostname and Homepage entries appear in `wazuh-5`.
+- `security-check.py`: `WAZUH_MAJOR = 5`.
+- If D2 = keep: `lbipam.cilium.io/ips: "192.168.55.27"` on `service/wazuh-syslog`.
+```bash
+git apply kubernetes/apps/security/wazuh-5/cutover.patch
+git diff --stat
 git commit --only kubernetes/apps/security/wazuh/app kubernetes/apps/security/wazuh-5 runbooks/security-check.py \
   -m "feat(wazuh): cut over agents, syslog and dashboard to Wazuh 5.0.0; scale 4.x to 0 (plan wazuh-5.0.0 stage C)"
-git log -1 --format=%s ; git show --stat HEAD
-git push
-MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+git log -1 --format=%s; git show --stat HEAD               # only the files listed above
+export MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ); git push; C1=$(git rev-parse HEAD); echo $C1 $MERGED_AT
 ```
-The 4.x PVCs are NOT in this commit and are NOT deleted. `prune: true` on Kustomization `wazuh`
-removes the deleted Service/HTTPRoute/Backend only; StatefulSet claims are not owned by Flux.
+The 4.x claims are not in this commit. Flux does not own StatefulSet claims, so `prune` cannot remove them.
 
-C2. Watch: `kubectl rollout status ds/wazuh-agent -n security --timeout=10m` (then confirm the
-pod template generation, feedback_rollout_status_old_generation), `kubectl get svc -n wazuh-5`
-shows the syslog LB with EXTERNAL-IP 192.168.55.27.
+C2. Confirm that the new pods are really the new version, not only that a rollout finished:
+```bash
+kubectl rollout status ds/wazuh-agent -n security --timeout=15m
+kubectl get pods -n security -l app=wazuh-agent -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{.spec.containers[0].image}{" "}{.status.containerStatuses[0].ready}{"\n"}{end}'
+```
+Three lines, each with `wazuh/wazuh-agent:5.0.0 true`. If D2 = keep, `kubectl get svc wazuh-syslog -n wazuh-5` shows
+192.168.55.27. The address stays pending until Flux has removed the old Service.
 
-C3. Close PR #744 with a comment pointing at this plan (`gh pr close 744 --comment ...`).
+C3. Run gates 4.3 to 4.7. If one fails after its waiting time: 5.2.
 
-C4. Run section 4.3-4.7.
+C4. `gh pr close 744 --comment "Superseded by the side-by-side migration."` Commit the SOP rewrite from A7.
 
 ## 4. Verification
 
-4.1 (Stage B) Stack health: `kubectl get pods -n wazuh-5` all Running/Ready, no restarts in 15 min;
-indexer `_cluster/health` status `green` or `yellow` (single node), from inside the pod with the
-5.0 admin credential.
-
-4.2 (Stage B) **CONTENTS ASSERTION: the engine has our content loaded.** Count the custom
-integration's decoders and rules in the indexer's `wazuh-threatintel-*` indices (query by the
-integration name set in A3); PASS = decoders >= 41 and rules >= 64 (the 4.x counts). An install
-that only has stock content prints the stock counts with no custom integration and fails.
-
-4.3 (Stage C) **CONTENTS ASSERTION: every node agent's events arrive.** Same terms aggregation as
-2.3, against `wazuh-events-v5-*` on the 5.0 indexer, `@timestamp >= MERGED_AT`, at T+20 min.
-PASS = a bucket for each of `k8s-nuc14-01`, `k8s-nuc14-02`, `k8s-nuc14-03` with `doc_count > 0`,
-and at least one Falco-sourced event (filter on the Falco integration). An agent that is `Running`
-but not enrolled (token refused) produces no bucket -> FAIL. (Upstream `#2796`: the 5.0 agent
-container now exits non-zero on a refused enrollment, so it also shows as CrashLoopBackOff.)
-
-4.4 (Stage C) **CONTENTS ASSERTION: syslog path round-trip.** From a node on VLAN 55 (or the
-executor's Mac on the trusted VLAN if routed), send one canary line:
+4.1 **Stack health** (Stage B, and again after Stage C). Both numbers must be 1; an absent series prints nothing and fails.
 ```bash
-CANARY="WAZUH5-CANARY-$(date +%s)"
-logger -n 192.168.55.27 -P 514 -d "$CANARY"
+for s in wazuh-indexer wazuh-manager-master; do kubectl exec -n monitoring prometheus-kube-prometheus-stack-0 -c prometheus -- \
+  promtool query instant http://localhost:9090 "kube_statefulset_status_replicas_ready{namespace=\"wazuh-5\",statefulset=\"$s\"}" | grep -o '=> 1 ' || echo "$s FAIL"; done
+kubectl get deploy wazuh-dashboard -n wazuh-5 -o jsonpath='{.status.readyReplicas}{"\n"}'                    # 1
+kubectl get pods -n wazuh-5                                                                                   # no restarts in 15 min
+echo '{}' | idx wazuh-5 GET /_cluster/health | python3 -c 'import sys,json;print(json.load(sys.stdin)["status"])'     # green or yellow
 ```
-Within 5 min, a search of `wazuh-events-v5-*` for `$CANARY` returns `hits.total.value >= 1`. And
-real UniFi traffic: UniFi events since `MERGED_AT` > 0. A receiver that binds but never reaches the
-agent returns 0 -> FAIL.
 
-4.5 (Stage C) **CONTENTS ASSERTION: detection still fires.** Feed one sample line per A3 rule class
-(at least: a UniFi IPS line, an Envoy scan line, a Falco 100404-equivalent) through the canary path
-and assert a document in `wazuh-findings-v5-*` for each. A stack that indexes events but matches
-no rules prints events and zero findings -> FAIL. This is the gate that protects the sweep from
-reading "all quiet".
+4.2 **CONTENTS ASSERTION: our detection content is loaded** - measured by the names in `manifest.json`, compared to the
+`wazuh-threatintel-*` indices, space `custom`. Stock content only prints `FAIL` with the missing names.
+```bash
+M=kubernetes/apps/security/wazuh-5/content/manifest.json
+python3 -c '
+import json, sys
+m = json.load(open(sys.argv[1])); w = sys.argv[2]
+assert {s["rule"] for s in m["samples"]} == set(m["rules"]), "a rule has no sample"
+assert "cberg canary" in m["rules"], "canary rule missing"
+for k in ("rules", "decoders"): open(f"{w}/{k}.txt", "w").write("\n".join(m[k]) + "\n")' $M $W && echo MANIFEST-OK
+q() { echo "{\"size\":0,\"query\":{\"bool\":{\"filter\":[{\"term\":{\"space.name\":\"custom\"}},{\"term\":{\"document.enabled\":true}}]}},\"aggs\":{\"a\":{\"terms\":{\"field\":\"$1\",\"size\":500}}}}"; }
+q document.metadata.title | idx wazuh-5 POST /wazuh-threatintel-rules/_search    | judge RULES $W/rules.txt
+q document.name           | idx wazuh-5 POST /wazuh-threatintel-decoders/_search | judge DECODERS $W/decoders.txt
+```
+If D5 = rebuild, also compare `monitors` in the manifest with the monitors in the dashboard under Alerting.
 
-4.6 (Stage C) Dashboard: SAML login through Authentik at `https://wazuh.${SECRET_DOMAIN}` lands on
-the 5.0 dashboard (About page shows 5.0.0) and the health-check page reports no failed check.
+4.3 **CONTENTS ASSERTION: events of every node arrive** - T+20 min, compared to the three node names of 2.3.
+```bash
+f() { echo "{\"size\":0,\"query\":{\"bool\":{\"filter\":[{\"range\":{\"@timestamp\":{\"gte\":\"$1\"}}}$3]}},\"aggs\":{\"a\":{\"terms\":{\"field\":\"$2\",\"size\":500}}}}"; }
+f $MERGED_AT wazuh.agent.name "" | idx wazuh-5 POST '/wazuh-events-v5-*/_search' | judge NODES $W/nodes.txt
+f $MERGED_AT wazuh.agent.name ',{"term":{"wazuh.protocol.location":"/var/run/falco/falco.log"}}' | idx wazuh-5 POST '/wazuh-events-v5-*/_search' | judge FALCO $W/nodes.txt
+```
+An agent that runs but is not enrolled has no bucket, so the gate fails. Falco was the largest 4.x source, about 15,000
+alerts a day in total. If only `FALCO` fails for one node, wait another 20 minutes once before judging.
 
-4.7 (Stage C) Sweep consumer: `python3 runbooks/security-check.py` slice 4 (or its unit entry
-point) against the 5.0 indices reports per-agent recency for all three nodes, NOT "silent > 2h",
-and the fixture test from A7 passes.
+4.4 **CONTENTS ASSERTION: the syslog path works end to end** (only if D2 = keep) - one UDP line from the Mac, compared to the
+index by its unique number. A receiver that binds but does not forward gives `0`.
+```bash
+export ID=$(date +%s)
+python3 -c 'import os,socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.sendto(("<134>WAZUH5-CANARY-"+os.environ["ID"]+" udp").encode(),("192.168.55.27",514))'
+sleep 180
+echo "{\"query\":{\"match_phrase\":{\"message\":\"WAZUH5-CANARY-$ID\"}}}" | idx wazuh-5 POST '/wazuh-events-v5-*/_count' \
+  | python3 -c 'import sys,json;n=json.load(sys.stdin).get("count",0);print("SYSLOG","PASS" if n>0 else "FAIL",n)'
+```
+Do not use "UniFi events > 0" as a gate: 4.x itself has received none since 2026-11-20.
 
-CONTROL: alertname WazuhManagerPodNotReady - must be inactive for the namespace that serves agents after Stage C (selector must include wazuh-5; A1 updates the rule).
-CONTROL: alertname WazuhIndexerPodNotReady - inactive for wazuh-5.
-CONTROL: alertname WazuhDashboardDown - inactive for wazuh-5.
-CONTROL: alertname WazuhAgentDaemonSetNotReady - inactive (security ns) 15 min after C2.
-CONTROL: metric kube_daemonset_status_number_ready - `{namespace="security",daemonset="wazuh-agent"}` == 3 at T+15.
+4.5 **CONTENTS ASSERTION: every rule still detects** - all samples are written to the canary agent's log file, and each
+rule title must appear as a finding of that agent. Run in Stage B, after B7, and once after Stage C.
+```bash
+T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+python3 -c 'import json,sys,time;print("\n".join(s["event"].replace("@ID@",str(int(time.time()))) for s in json.load(open(sys.argv[1]))["samples"]))' $M \
+  | kubectl exec -i -n wazuh-5 deploy/wazuh-syslog -c wazuh-agent -- sh -c 'cat >> /var/log/remote/canary.log'
+sleep 300
+f $T0 wazuh.rule.title ',{"term":{"wazuh.agent.name":"wazuh-canary"}}' | idx wazuh-5 POST '/wazuh-findings-v5-*/_search' | judge DETECT $W/rules.txt
+```
+A stack that stores events but matches no rule prints `FAIL`. For a missing title, use
+`POST /_plugins/_content_manager/logtest` to see which decoder or rule does not match.
+
+4.6 **Dashboard and SAML.** The first command proves that the 5.0 dashboard hands over to Authentik. It must print `302 1`.
+```bash
+D=$(kubectl get httproute wazuh-dashboard -n wazuh-5 -o jsonpath='{.spec.hostnames[0]}')
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://$D/auth/saml/login?redirectHash=false" | python3 -c 'import sys;a=sys.stdin.read().split();print(a[0],sum("/application/saml/" in x for x in a[1:]))'
+```
+Then the operator signs in through Authentik. PASS = the overview opens, the account has the admin role, "About" shows
+5.0.0, and the health check page has no failed check. Test the `302` line against 4.x first, as a control (same path).
+
+4.7 **CONTENTS ASSERTION: the sweep reads the new indices** - measured by the unit test and by a real run without the database.
+```bash
+.venv/bin/python3 runbooks/tests/test-wazuh5-section13.py; echo rc=$?          # rc=0
+env -u SWEEP_PG_DSN .venv/bin/python3 runbooks/security-check.py > $W/sec.txt 2>&1
+grep -i wazuh $W/sec.txt | head -40
+```
+PASS = all three node agents are listed as active and no line says silent, degraded or query failed. The run also
+rewrites the script-owned markdown report; do not commit that file with this plan.
+
+CONTROL: metric kube_statefulset_status_replicas_ready - 1 for both StatefulSets in `wazuh-5` (4.1).
+CONTROL: metric kube_daemonset_status_number_ready - 3 for `wazuh-agent` in ns `security`, 15 min after C2.
+CONTROL: alertname WazuhAgentDaemonSetNotReady - not firing 15 min after C2.
+CONTROL: alertname WazuhPodCrashLooping - not firing in either namespace at the end of the window.
+
+The alerts WazuhIndexerPodNotReady, WazuhManagerPodNotReady and WazuhDashboardDown are not used as gates, because they
+stay silent when a pod does not exist. The new `WazuhSiemNotServing` covers that case.
+
+**Next day:** repeat 4.3 with `now-1h`, and read the indexer disk use (`echo '{}' | idx wazuh-5 GET '/_cat/allocation?v'`).
+More than 5 GB of growth in a day means the estimate in 1.5 is wrong: filter sources or grow the claim.
 
 ## 5. Rollback
 
-5.1 **Stage B failure** (4.x never touched): `git revert --no-edit <B2 sha> && git push`. Flux
-prunes the `wazuh-5` Kustomization objects. The 5.0 StatefulSet claims are not pruned by Flux;
-delete them only after the storage-safety pre-flight (Longhorn class, so no CIFS risk):
-`kubectl get pvc -n wazuh-5` then delete each, then the namespace. Confirm 4.x unaffected:
-section 2.2 and 2.3 numbers unchanged.
+5.1 **Stage B fails** (4.x was never touched):
+```bash
+git revert --no-edit $B5 $B2 && git push        # only $B2 if B5 was not reached
+```
+This also restores the PrometheusRule. Flux removes the `wazuh-5` objects. If Flux also removes the namespace, its claims
+go with it. That is acceptable: they hold only test data, and the 4.x claims are in ns `security`. Check for leftovers with
+`kubectl get pvc -n wazuh-5`. Then run 2.2 and 2.3 again.
 
-5.2 **Stage C failure** (any of 4.3-4.7 FAIL): `git revert --no-edit <C1 sha> && git push`.
-This restores 4.x replicas, the 4.14.11 agent image + 1515 enrollment, `service/wazuh-syslog-unifi`
-and the 4.x route. The `wazuh-5` syslog Service still holds 192.168.55.27, so revert B2 in the SAME
-push (`git revert --no-edit <C1 sha> <B2 sha> && git push`): Flux then prunes the whole `wazuh-5`
-stack and LB-IPAM can hand the IP back to `service/wazuh-syslog-unifi`. Then 5.1's PVC cleanup.
-Confirm the cluster is back:
-- `kubectl get sts,deploy,ds -n security | grep -i wazuh` all n/n on 4.14.11,
-- `kubectl get svc wazuh-syslog-unifi -n security` EXTERNAL-IP 192.168.55.27,
-- section 2.3 query on `wazuh-alerts-*` with `timestamp >= revert time` shows all three nodes > 0
-  at T+20. Agents re-enroll by node name (no agent PVC) so no identity step is needed.
-- Events generated during the 5.0 period stay only in the 5.0 indexer (accepted loss of SIEM
-  continuity for that interval; note it in the execution record).
+5.2 **Stage C fails.** Revert everything in one push, because the new Service holds 192.168.55.27:
+```bash
+git revert --no-edit $C1 $B5 $B2 && git push; export REVERTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+```
+Before pushing, copy anything needed for the analysis (`kubectl logs`, 4.x is not affected): the 5.0 data is deleted.
+The cluster is back when all of this is true:
+- `kubectl get sts,deploy,ds -n security | grep -i wazuh`: everything ready, images 4.14.12.
+- `kubectl get svc wazuh-syslog-unifi -n security` shows 192.168.55.27.
+- 20 minutes later, the 2.3 query with `"gte":"$REVERTED_AT"` instead of `now-30m` prints `BASE PASS`.
+- The 4.6 `302` line works again.
 
-5.3 **4.x claim lost or corrupted** (backup-restore path): restore the 2.4 backup of the affected
-volume through Longhorn into a new volume, repoint per `docs/sops/longhorn.md` (dynamic claim:
-recreate the PVC bound to a static PV of the restored volume with the StatefulSet's claim name),
-then 5.2. The restore_proof in 2.5 is what makes this path known-good.
+4.x agents enroll again by node name; `force` is on, so no manual step is needed. The files left in
+`/var/lib/wazuh-agent/etc` on the nodes are not read by 4.x. Remove them before a second attempt, or the agents present
+an identity the new manager does not know. Events from the 5.0 period are not in the 4.x index; note the gap.
+
+5.3 **A 4.x claim is lost or damaged.** Restore its 2.4 backup in Longhorn to a new volume. Create a static PV for it and a
+PVC with the exact claim name of the StatefulSet (`docs/sops/longhorn.md`), then do 5.2. Section 2.5 proves this path.
+
+5.4 **After a few days on 5.0**, 5.2 still works as long as the two 4.x claims exist, but 5.0 findings are lost. Export what
+is needed first.
 
 ## 6. Interference notes
 
-- **Never pair with a node roll or storage-layer change** (conflicts_with): the cutover's gates are
-  per-node agent buckets and a first write to new Longhorn claims.
-- **Falco**: the 4.3 Falco gate reads Falco's file output via the agent; a Falco chart change in the
-  same window makes a 0 unattributable.
-- **Authentik / Envoy**: listed in `shared`, not conflicts, unless the envoy-gateway or authentik
-  plan is mid-flight (then 4.6 cannot be judged - envoy-gateway-1.10.1 is declared).
-- **Sweep**: run Stage C before a sweep, not during one; the sweep's Wazuh-derived findings
-  (F-2804f72b, F-16ccc9da, F-b8c563f5, F-91e289fa, F-e96edabf, and the 100404/100415/100417 plan
-  findings) will re-baseline under 5.0 and need review afterwards - rule ids change.
-- **Decommission is owed, not in this plan**: a `wazuh-4x-decommission` plan after >= 14 days soak
-  removes the 4.x manifests, deletes the two 4.x claims (storage-safety pre-flight), and the
-  `wazuh/` app dir. Until then the 4.x pins are a known phantom for coverage (add a row to
-  `plans/README.md` "Known phantoms" when Stage C lands).
-- **Reciprocal conflicts**: the five plans in `conflicts_with` do not yet list this plan; the
-  reviewer/window agent should add the reciprocal entries.
+- **Slot**: `sun-attended` only. It needs about 210 of the 220 usable minutes, so nothing larger than a trivial plan fits
+  next to it. The Sundays up to 2027-01-10 are taken. Splitting B and C over two Sundays is the calmer choice.
+- **Load**: the first days write several GB a day to a three-replica volume. Do not combine with etcd or disk-latency work.
+- **Alerts**: 4.x at zero replicas raises no pod alert. WazuhPodRestarted may fire once during C2.
+- **Sweep**: do not run Stage C during a sweep. Level-based findings (F-2804f72b, F-16ccc9da, F-b8c563f5, F-91e289fa) and
+  the Falco tuning findings change meaning and need a review afterwards.
+- **Reciprocal entries** are missing in `authentik-2026.11.0`, `cilium-1.20.6`, `talos-hardware-watchdog`,
+  `envoy-gateway-1.10.1`, `longhorn-1.13.0`, `talos-linux-1.14.6` and `kube-prometheus-stack-94.7.1`.
+- **Afterwards, not in this plan**: a `wazuh-4x-decommission` plan at least 14 days later removes the 4.x manifests and
+  claims (storage-safety pre-flight). Until then coverage still sees the 4.14.x pins: add a row to "Known phantoms" in
+  `plans/README.md` when Stage C lands.

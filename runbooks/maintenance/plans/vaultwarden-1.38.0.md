@@ -33,8 +33,9 @@ capability_change: true               # V2 account encryption (default for NEW a
 rollback_class: backup-restore        # NOT git-revert: 1.37.5 cannot serve /api/sync on the migrated DB (1.4, reproduced)
 backup_gate: "3.2: `/vaultwarden backup` (VACUUM INTO) of the live DB immediately before the merge, integrity ok, plus 2.5: a Longhorn
   backup of vaultwarden-data <= 26 h old (longhorn-backup-age.py exit 0). Either missing = NO-GO."
-restore_proof: "3.3: the 3.2 copy is read back (integrity_check ok, 58 migrations, >=1 user, >=1 cipher) AND the live 1.37.5 binary boots a
-  second, throwaway instance on a scratch copy of it and answers /alive (a DB-backed route) with 200. Anything else = NO-GO."
+restore_proof: "3.3: the 3.2 copy is read back (integrity_check ok, 58 migrations, >=1 user, >=1 cipher); the live 1.37.5 binary boots a
+  throwaway instance on a scratch copy (/alive 200, no error lines) while a garbage file fails the same test; and the copy it served has
+  counts identical to the 3.3a baseline. Anything else = NO-GO."
 finding_refs: [F-f5036c72]            # version row "vaultwarden: image vaultwarden/server 1.37.5 -> 1.38.0 (minor)"
                                       # (F-11bb688f is the separate chart leg, owned by app-template-5.4.0)
 premises:
@@ -68,7 +69,8 @@ premises:
     why: "Second line behind the VACUUM copy. Existence only; freshness is the 2.5 gate (python3 is refused here)."
     run: kubectl get backups.longhorn.io -n storage -l backup-volume=vaultwarden-data -o jsonpath='{.items[*].status.state}'
     expect_contains: Completed
-status: draft
+status: vetted
+review: ready-for-go@2026-12-24   # plan-reviewer: 3 gates + 5.C, all applied; 7/7 premises PASS. HUMAN-GATED
 window: null
 sops_refs:
   - docs/sops/application-update.md
@@ -91,7 +93,7 @@ PR #774 changes one line, the image tag.
 **Two things differ from the 1.37.4 and 1.37.5 plans. Do not reuse their assumptions.**
 
 1. **The vault is populated now.** The operator's 2026-10-23 statement ("intentionally empty until the Bitwarden
-   migration") no longer holds. A counts-only read on 2026-12-23 found hundreds of ciphers, 1 user and 1 organization;
+   migration") no longer holds. A counts-only read on 2026-12-23 found a populated vault;
    the DB file was last written 2026-11-12. An empty `ciphers` table is a STOP signal again.
 2. **`git revert` is not a rollback.** See 1.4.
 
@@ -165,8 +167,9 @@ W=/tmp/vw-1380; mkdir -p "$W"; chmod 700 "$W"
 .venv/bin/python3 runbooks/plan-premises.py vaultwarden-1.38.0 --require-premises
 
 # 2.2 target tag still published for amd64
-curl -s https://hub.docker.com/v2/repositories/vaultwarden/server/tags/1.38.0 \
-  | python3 -c "import sys,json; d=json.load(sys.stdin); a=[i['architecture'] for i in d.get('images',[])]; print('TAG_OK' if d.get('name')=='1.38.0' and 'amd64' in a else 'TAG_MISSING')"
+T=$(curl -s 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:vaultwarden/server:pull' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -s -H "Authorization: Bearer $T" -H 'Accept: application/vnd.oci.image.index.v1+json' https://registry-1.docker.io/v2/vaultwarden/server/manifests/1.38.0 \
+  | python3 -c "import sys,json; print('TAG_OK' if any(m['platform']['architecture']=='amd64' for m in json.load(sys.stdin).get('manifests',[])) else 'TAG_MISSING')"
 # PASS: TAG_OK
 
 # 2.3 PR is still the one-line diff, and green
@@ -189,7 +192,7 @@ kubectl -n office exec deploy/vaultwarden -- sh -c 'test -e /data/config.json &&
 
 - Every client in use is version 2026.10.1 or newer, or will be updated. Older ones keep working only while the account stays V1.
 - Nobody creates an account, rotates the account key or accepts an encryption-upgrade prompt until the soak (4.7) is over.
-- Optional: run the Longhorn SQLite restore drill (1.5) for `vaultwarden-data` before the window. Without it, 5.C is unproven.
+- Run the Longhorn SQLite restore drill (1.5) for `vaultwarden-data`, or the operator explicitly accepts in the GO that 5.C is unproven.
 - The original Bitwarden account or its export still exists as an independent copy (recommended, not a gate).
 
 ## 3) Steps
@@ -233,16 +236,28 @@ kubectl -n office exec "$POD" -- cat "$PRE" | python3 -I "$W/count.py" | tee "$W
 # PASS: integrity ok; users >= 1; ciphers >= 1; "#migrations 58 20261007120000"; "#v2_accounts n/a"
 # ciphers 0 = wrong file or lost vault: STOP. 71 migrations = 1.38.0 already ran: STOP.
 
-# b) 1.37.5 boots on a scratch copy of it (container /tmp, port 18080, scheduled jobs off so it sends no mail)
+# b) 1.37.5 boots on a scratch copy; the same test on a garbage file must fail (negative control)
 kubectl -n office exec "$POD" -- sh -c '
-  D=/tmp/vw-restoretest; rm -rf $D; mkdir -m 700 $D; cp "$1" $D/db.sqlite3
-  DATA_FOLDER=$D I_REALLY_WANT_VOLATILE_STORAGE=true JOB_POLL_INTERVAL_MS=0 WEB_VAULT_ENABLED=false \
-    ROCKET_ADDRESS=127.0.0.1 ROCKET_PORT=18080 timeout 25 /vaultwarden > $D/log 2>&1 &
-  sleep 10
-  curl -s -o /dev/null -w "restoretest alive %{http_code}\n" -m 5 http://127.0.0.1:18080/alive
-  grep -i -c -e panic -e "error running migrations" $D/log
-  wait; rm -rf $D' sh "$PRE"
-# PASS: "restoretest alive 200" then "0".  FAIL: "alive 000" (did not start) or a count > 0.
+  run() {
+    D=/tmp/vw-restoretest; rm -rf $D; mkdir -m 700 $D
+    cp "$2" $D/db.sqlite3 && cmp "$2" $D/db.sqlite3 || { echo "$1 COPY_FAILED"; return 1; }
+    DATA_FOLDER=$D I_REALLY_WANT_VOLATILE_STORAGE=true JOB_POLL_INTERVAL_MS=0 WEB_VAULT_ENABLED=false \
+      ROCKET_ADDRESS=127.0.0.1 ROCKET_PORT=18080 timeout 25 /vaultwarden > $D/log 2>&1 &
+    sleep 10
+    echo "$1 alive $(curl -s -o /dev/null -w "%{http_code}" -m 5 http://127.0.0.1:18080/alive)"
+    wait
+    echo "$1 badlines $(grep -i -c -E "panic|error running migrations|error loading|no such (column|table)" $D/log)"
+  }
+  run good "$1" && cp /tmp/vw-restoretest/db.sqlite3 /tmp/vw-good.sqlite3
+  head -c 8192 /dev/urandom > /tmp/vw-bad; run bad /tmp/vw-bad
+  rm -rf /tmp/vw-restoretest /tmp/vw-bad' sh "$PRE"
+# PASS, all four: "good alive 200", "good badlines 0", "bad alive 000", "bad badlines" >= 1.
+# "bad badlines 0" = the pattern (also used in 4.3) cannot match: STOP and fix the test.
+
+# c) the DB that 1.37.5 just served still holds the real vault
+kubectl -n office exec "$POD" -- cat /tmp/vw-good.sqlite3 | python3 -I "$W/count.py" | diff "$W/counts-before" - && echo SERVED_COPY_SAME
+kubectl -n office exec "$POD" -- rm -f /tmp/vw-good.sqlite3
+# PASS: SERVED_COPY_SAME
 ```
 
 `/alive` takes a DB connection (`src/api/web.rs`, `fn alive(_conn: DbConn)`), so 200 means 1.37.5 opened the copy.
@@ -252,9 +267,7 @@ reason unrelated to the DB (port, `timeout` missing), stop and fix the test; do 
 ### 3.4 GitOps change
 
 ```bash
-gh pr merge 774 --squash
-git pull --ff-only
-git log -1 --format='%H %s' -- kubernetes/apps/office/vaultwarden/app/helmrelease.yaml | tee "$W/merge-sha"
+gh pr merge 774 --squash && git pull --ff-only
 ```
 
 Fallback if the PR is gone (sed tested on a scratch copy; the diff is exactly `tag: "1.37.5"` -> `tag: "1.38.0"`):
@@ -265,6 +278,15 @@ sed -i '' 's/^\([[:space:]]*tag: \)"1\.37\.5"$/\1"1.38.0"/' "$F"; git diff --sta
 git commit --only "$F" -m 'fix(vaultwarden): 1.37.5 -> 1.38.0 (plan vaultwarden-1.38.0)'
 git log -1 --format=%s; git show --stat HEAD     # your subject, one file
 git push
+```
+
+Both paths: record the commit, and prove it is the bump:
+
+```bash
+F=kubernetes/apps/office/vaultwarden/app/helmrelease.yaml
+git log -1 --format='%H %s' -- "$F" | tee "$W/merge-sha"
+git show "$(cut -d' ' -f1 "$W/merge-sha")" -- "$F" | grep -c '^+ *tag: "1.38.0"$'
+# PASS: 1. On 0, fix the pull first; 5.A must not use this file.
 ```
 
 The webhook reconciles. Watch `kubectl -n office get helmrelease vaultwarden -w` until Ready at the new revision.
@@ -354,7 +376,11 @@ Step 2 is a direct cluster action: SQLite file contents have no GitOps path. The
    git commit --only "$F" -m 'revert(vaultwarden): 1.38.0 -> 1.37.5, scale 0 for DB restore'
    git log -1 --format=%s; git show --stat HEAD; git push
    kubectl -n office wait --for=delete pod -l app.kubernetes.io/name=vaultwarden --timeout=300s
+   kubectl -n office get helmrelease vaultwarden -o jsonpath='{.metadata.generation}={.status.observedGeneration}={.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+   # must be: N=N=True (same number twice)
+   kubectl -n office get deploy vaultwarden -o jsonpath='{.spec.replicas}={.status.replicas}{"\n"}'     # must be: 0=   (1=1 while running)
    kubectl -n office get pods -l app.kubernetes.io/name=vaultwarden     # must be: No resources found
+   # All three must hold together. No pod while spec.replicas is 1 is only the Recreate gap: wait and repeat. Do NOT start step 2.
    ```
    Both seds were tested on macOS, and `helm template` of app-template 5.3.0 renders `replicas: 0`. If Helm
    auto-rolled back, the tag is still 1.38.0 in git, so the same commands apply.
@@ -379,15 +405,24 @@ Step 2 is a direct cluster action: SQLite file contents have no GitOps path. The
 
 ### 5.C Volume unusable: Longhorn restore
 
-Operator decision, because this path is not drilled for this volume. Restore the backup named in `$W/longhorn-backup`
-under the exact volume name `vaultwarden-data` (the PV's `volumeHandle` is immutable), following `docs/sops/backup.md`
-("Restore from Backup") and `docs/sops/longhorn.md` ("Restore a Volume from Backup"). That backup predates the upgrade, so revert the image to 1.37.5 first (5.B step 1).
+Operator decision, because this path is not drilled for this volume. Scale to 0 on 1.37.5 first (5.B step 1), because the backup
+named in `$W/longhorn-backup` predates the upgrade. The restored volume must be named exactly `vaultwarden-data` (the PV's
+`volumeHandle` is immutable), so the existing volume must be removed first. That is destructive and needs its own operator yes.
+
+`runbooks/longhorn-bulk-restore.py --only vaultwarden-data` (dry-run by default) always takes the NEWEST Completed backup. Use it only
+while `longhorn-backup-age.py vaultwarden-data --max-hours 26` still prints the backup name in `$W/longhorn-backup`. Once a newer
+backup exists, restore the named one by hand in the Longhorn UI (`docs/sops/longhorn.md`, "Restore a Volume from Backup").
+
+Before starting 1.37.5, read the restored DB with the helper pod and `count.py` as in 5.B step 2. It must show `#migrations 58`.
+If it shows 71, do NOT start 1.37.5 on it: either restore the older backup, or run 1.38.0. Then 5.B steps 3 to 5.
 
 ## 6) Interference notes
 
 - **HUMAN-GATED, attended.** `capability_change: true`, and 4.5 needs the operator's credentials. Not for the nightly.
-- **Suggested slot:** `sat-attended:2026-12-26`, which had no plan on 2026-12-23. Sunday 2026-12-27 is held by an exclusive
-  plan. Earlier is better: clients 2026.12.0+ require this version, and the `security_ref` applies.
+- **Suggested slot:** on-demand `now:<date>` with the operator present throughout. `sat-attended:2026-12-26` and
+  `sun-attended:2026-12-27` are held by exclusive plans. Start by 22:00 Europe/Berlin at the latest, so that a rollback also ends before
+  the 22:00 UTC Longhorn jobs. Do not overlap the 2026-12-26 kube-prometheus-stack plan: 4.6 and 4.7 read Prometheus.
+  Clients 2026.12.0+ require this version, and the `security_ref` applies, so earlier is better.
 - **conflicts_with:** three plans edit the same HelmRelease and one restarts etcd. The node, CNI, gateway and Longhorn
   plans that are `exclusive: true` already exclude this one. `app-template-5.4.0` (2027-01-09) should run after this plan.
   Reciprocal entries on the other plans are still to be added by the coordinator.
