@@ -21,7 +21,7 @@ touches:
     - cronjob/phonon-tts-canary       # read only: its Pushgateway series feed V4/V9
     - deployment/openclaw             # read only: exec target for stdin probes, nothing written
     - pod/phonon-probe-*              # only if openclaw is not Ready: self-deleting probe pod
-    - ha-config-entries               # HA API: snapshot + compare; V8 may reload (never restart) one failed Phonon entry
+    - ha-config-entries               # HA API: snapshot + compare; V8 may reload (never restart) any previously loaded entry that has failed
   shared: [monitoring, home-assistant-smarthome, ha-voice-pipeline]
 depends_on: []
 conflicts_with:                       # window-level conflicts only; ordering overlaps are in touches.shared
@@ -36,14 +36,14 @@ conflicts_with:                       # window-level conflicts only; ordering ov
   - etcd-timeouts-5000-500            # (b) etcd restarts stall the apiserver during the Recreate
   - talos-power-tuning-ab             # (c) CPU power variants make the V3 speed gates unjudgeable
 exclusive: false
-security_ref: null                    # no security driver
+security_ref: F-3c5b085f              # detail on the finding record only
 capability_change: false              # no env, flag, route, port, voice, language or permission added or removed (diff read, section 1).
                                       # Same requests are accepted; some English text and `--` are PRONOUNCED differently.
 rollback_class: git-revert
-finding_refs: [F-63f67402]            # version drift row 0.10.0 -> 0.10.1
-review: null
-status: draft
-window: null                          # suggested: nightly:2026-12-26, after a ready-for-go review
+finding_refs: [F-63f67402, F-3c5b085f]  # version drift row 0.10.0 -> 0.10.1; security row answered by this tag
+review: ready-for-go@2026-12-24       # plan-reviewer: 4 text blockers + 2 notes, all applied; 12/12 premises PASS
+status: vetted
+window: "nightly:2026-12-29"          # 12-28 is full: music-assistant-server-2.11.2 + n8n-2.50.20
 premises:
   - id: phonon-live-image-is-0-10-0
     why: "Bump and rollback start from 0.10.0. A 0.10.1 string means Step 0 or another run already applied it: report, do not run."
@@ -113,6 +113,8 @@ release. The notes exist: <https://github.com/gradium-ai/xn-ptts/releases/tag/v0
 them. The checker derives the project `gradium-ai/ptts-openai-server` from the image name, and that repository does not exist
 (404). `IMAGE_RELEASE_NOTES_PROJECTS` in `runbooks/check-all-versions.py` has no row for this image. See section 6.
 
+> **Security driver, detail withheld from this public repo.** Tracked as **F-3c5b085f** (`runbooks/policy-cli.py finding show F-3c5b085f`).
+
 **What the notes and the code say** (all 32 commits of `v0.10.0...v0.10.1`; server and text-rule diffs read 2026-12-24):
 
 | Upstream change | Effect here |
@@ -166,7 +168,17 @@ kill $PF 2>/dev/null
 # expect >= 0.99, then < 1 (2026-12-24: 0.9997 and 0). EMPTY = V9 would be blind -> STOP.
 ```
 
-**2.5 Timing.** Not during the OpenClaw morning briefing. The nightly slot is clear of it.
+**2.5 Timing (hard gate).** The OpenClaw morning briefing runs at 07:00 Europe/Berlin and synthesises its voice note at about
+07:00-07:02 (delivery check 07:25). The 03:30 run is clear of it. The 05:45 nightly RETRY is not: its budget ends at 07:15.
+Run this now AND again immediately before the merge in step 1:
+
+```bash
+now=$(TZ=Europe/Berlin date +%H%M); [ "$now" -ge 0330 ] && [ "$now" -lt 0615 ] && echo "TIME-GATE PASS $now" || echo "TIME-GATE STOP $now"
+```
+
+STOP = do not merge; leave the plan for the next free night. The 06:15 cutoff leaves 45 min for the rollout, V9 at T0+15 min and a
+full rollback. No probe, smoke run or optional re-run may start after 06:50. If a gate has FAILED, start the rollback at once; if it
+cannot finish by 06:50, still revert and notify the operator that the briefing voice is at risk.
 
 **2.6 Probe files.** Five probes come verbatim from the executed 0.10.0 plan in git history, `reading.py` is new. Everything goes
 to `/tmp/phonon0101`; nothing is written to the repo or a pod. `env.sh` is sourced again in every new shell.
@@ -277,12 +289,12 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
 
 ## 3. Steps
 
-1. Merge the PR. Do not hand-edit the tags.
+1. Re-run the 2.5 time gate; continue only on `TIME-GATE PASS`. Then merge the PR. Do not hand-edit the tags.
 
    ```bash
    gh pr merge 784 --squash --subject "fix(container): update ghcr.io/gradium-ai/ptts-openai-server ( 0.10.0 → 0.10.1 )"
-   git pull --ff-only origin main
-   MERGE_SHA=$(git log -1 --format=%H -- kubernetes/apps/ai/phonon-tts/app/helmrelease.yaml); git show --stat --format=%s "$MERGE_SHA"; echo "$MERGE_SHA" > /tmp/phonon0101/merge-sha
+   git pull --ff-only origin main || echo "STOP: pull failed, resolve before continuing"
+   MERGE_SHA=$(gh pr view 784 --json mergeCommit --jq .mergeCommit.oid); echo "$MERGE_SHA" > /tmp/phonon0101/merge-sha; git show --stat --format=%s "$MERGE_SHA"   # only helmrelease.yaml
    grep -c "0.10.1@sha256:314dde6e36c8edda0f243ed4f40b0045bdb8286c28c14869d63d4f0e30644772" kubernetes/apps/ai/phonon-tts/app/helmrelease.yaml   # 2
    ```
 
@@ -306,7 +318,7 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
 
 3. Run section 4 in this order: V1, V8, V2-V7, V10-V13, then V4 at T0+10 min and V9 at T0+15 min.
 
-4. After PASS: `F-63f67402` closes on the next sweep (else `runbooks/policy-cli.py finding close F-63f67402 --commit <merge sha>`).
+4. After PASS: `F-63f67402` and `F-3c5b085f` close on the next sweep; check both (else `runbooks/policy-cli.py finding close F-63f67402 --commit <merge sha>`).
    Put the pronunciation change in the morning report, then retire this file per plans/README.md.
 
 ## 4. Verification
@@ -349,7 +361,12 @@ print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len
   This is the direct check of the refactored catalog loader: a language-filter mistake lowers the count. Then:
 
   ```bash
-  for c in de en; do kubectl logs deploy/phonon-tts -n ai -c $c | grep -i -c -e 'made for another model' -e 'failed to load additional voice' -e 'some voices failed to load' -e 'skipping voice embedding' -e 'failed to fetch catalog voice'; done   # 0 and 0
+  BAD='made for another model|failed to load additional voice|some voices failed to load|skipping voice embedding|failed to fetch catalog voice'
+  # known-bad control: the five upstream v0.10.1 messages must all match -> 5
+  printf '%s\n' 'voice was made for another model: it was encoded by' 'failed to load additional voice embedding' 'Some voices failed to load, so speaking in' 'skipping voice embedding' 'failed to fetch catalog voice' | grep -E -i -c "$BAD"
+  for c in de en; do kubectl logs deploy/phonon-tts -n ai -c $c > /tmp/phonon0101/log-$c.txt; echo "$c seen=$(grep -c 'voice embedding model_ext from metadata' /tmp/phonon0101/log-$c.txt) bad=$(grep -E -i -c "$BAD" /tmp/phonon0101/log-$c.txt)"; done
+  # expect 5, then `de seen=103 bad=0` and `en seen=103 bad=0` (measured on 0.10.0, 2026-12-24).
+  # control != 5 or seen=0 = the check is blind = FAIL. bad > 0 = FAIL.
   ```
 - **V8 Home Assistant link, right after V1.**
 
@@ -365,7 +382,9 @@ print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len
 - **V12 language field and HA end to end.** The `lang` status codes equal the baseline. At least 60 s after T0, `python3 $D/ha.py`
   prints three `HATTS OK` lines.
 - **V13 memory, at T0+10 min.** `kubectl top pod ... --containers`: de and en below 1200Mi each (limit 1536Mi), and no `OOMKilled`
-  in `lastState`.
+  in `lastState`:
+  `kubectl get pod -n ai -l app.kubernetes.io/name=phonon-tts -o jsonpath='{range .items[0].status.containerStatuses[*]}{.name} restarts={.restartCount} last={.lastState.terminated.reason}{"\n"}{end}'`
+  (de and en, restarts=0, last= empty).
   CONTROL: metric container_memory_working_set_bytes - de and en below 1200Mi.
   CONTROL: metric kube_pod_container_status_restarts_total - 0 for the new pod.
 - **V14 CONTENTS ASSERTION (new): the 0.10.1 reading rules are really running** - measured by `reading.py`, compared to the same
@@ -399,8 +418,8 @@ Stateless service and a read-only model volume, so a revert is complete. Target:
 
 - **Execution class: AUTO-NIGHT, pre-approved after review** (SD-10: risk low, no capability change, git-revert, no reboot, no
   storage/DNS/CNI/gateway/Flux token in `touches.shared`). No operator GO needed. 40 min fits the 70-min nightly budget.
-- **Suggested slot: nightly 2026-12-26.** It can also share a night with `esphome-2026.12.1` (20 min): no common namespace or
-  shared surface.
+- **Slot: nightly 2026-12-29.** Taken: 12-25 esphome, 12-26 absenty (alone), 12-27 headlamp, 12-28 music-assistant-server + n8n (40 of
+  70 min, so 40 more do not fit).
 - **Step 0 may get there first.** Once the notes lookup works, #784 is an ordinary safe patch and Step 0 can merge it in the same
   window. Premise `phonon-live-image-is-0-10-0` then fails, which means "already applied", not a problem.
 - **Repo correction (separate change, not in this plan):** add `'ghcr.io/gradium-ai/ptts-openai-server': ('gradium-ai', 'xn-ptts')`

@@ -76,7 +76,7 @@ conflicts_with:
   - open-webui-0.14.0                 # (b) engine upgrade under open-webui-20g, sole copy of webui.db it migrates in place and may restore
   - otel-operator-0.29.1              # (b) engine upgrade under Prometheus/ES PVCs; its 4.1/4.2/4.4 gates unjudgeable across it
   - pgvector-fleet-1.0.0              # (b) engine upgrade under its 3 data volumes + loads backup target its restore proofs need
-  - phonon-tts-0.9.0                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
+  - phonon-tts-0.10.1                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
   - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward
   - redis-fleet-8.12.2                # (b) one-way engine upgrade under redis-data/tube-archivist-redis-data its legs remount
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)

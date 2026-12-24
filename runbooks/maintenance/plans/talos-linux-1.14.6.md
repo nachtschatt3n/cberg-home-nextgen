@@ -95,7 +95,7 @@ conflicts_with:
 - otbr-thread-rcp-recovery   # (b)+(c) nuc14-03 reboot near scale-up reads as RCP failure in gates 4.3/4.5/4.6
 - otel-operator-0.29.1   # (b)+(c) recreates every daemon-collector pod; 4.4 per-node presence gate unattributable
 - pgvector-fleet-1.0.0   # (b) roll reboots nuc14-01 where all three pgvector servers run
-- phonon-tts-0.9.0   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
+- phonon-tts-0.10.1   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
 - plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas
 - redis-fleet-8.12.2   # (b) evicts redis pods + two durable RWO volumes mid-leg
 # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)

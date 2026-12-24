@@ -15,20 +15,21 @@ touches:
     - helmrelease/music-assistant-server   # values.controllers.music-assistant-server.containers.app.image.tag only
     - deployment/music-assistant-server    # Recreate, 1 replica, hostNetwork: all three containers restart
     - pvc/music-assistant-config           # longhorn-static RWO at /data; written by MA as in normal operation
-  shared: []                          # routes, Service and gateways are not changed; the MA hosts answer 503 during the restart
+  shared: [home-assistant-smarthome]  # MA entities unavailable during the roll; V4 reads HA. Routes, Service and gateways are not changed; the MA hosts answer 503 during the restart
 depends_on: []
 conflicts_with:
   - app-template-5.4.0                # why: edits the same HelmRelease (chart version); a failed upgrade could not be attributed
   - helm-drift-detection              # why: edits the same HelmRelease, and its P1 gate requires that no Helm upgrade runs
+  - etcd-timeouts-5000-500            # why: etcd restarts stall the apiserver during the Recreate
 exclusive: false
-security_ref: null
+security_ref: F-6729bf9e              # detail on the finding record only
 capability_change: false              # same features, routes, permissions. The one loss: a REMOVED built-in Alexa provider can no longer
                                       # be added again (section 1.2). This plan removes nothing, so what runs today keeps running.
 rollback_class: git-revert            # all on-disk schema versions and the config migration code are identical (section 1.3)
-finding_refs: [F-cf4da6a7]
-review: null
-status: draft
-window: null                          # suggested: nightly 2026-12-26 (section 1.5)
+finding_refs: [F-cf4da6a7, F-6729bf9e]
+review: ready-for-go@2026-12-24       # plan-reviewer: 4 text blockers, all applied; 6/6 premises PASS
+status: vetted
+window: "nightly:2026-12-28"          # with n8n-2.50.20, this plan FIRST (section 1.5)
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/music-assistant.md
@@ -76,6 +77,9 @@ are in the same pod and restart with it.
 
 We use this provider: `alexa` is enabled, with 11 Echo player records of which 3 are enabled.
 
+**Security driver.** See `security_ref: F-6729bf9e`; the detail is on the finding record. Whether 2.11.2 clears it is decided by the
+next security scan, not by this plan.
+
 **1.2 What "deprecated" does in 2.11.2** (read from upstream PR #9181 and a diff of the 2.11.1 and 2.11.2 source trees):
 
 - The PR changes `stage` from `experimental` to `deprecated` in the provider manifest and adds one message text. The provider's
@@ -112,8 +116,9 @@ uses the Amazon login:
    (`media_player.kids_echo_dot`, `rest_room_echo_dot`, `guest_room_echo`) survive the switch is untested; check automations.
 
 **1.5 Verdict and slot.** The hold is a false positive for this version: the flagged change does not alter a running setup. Suggested
-slot: nightly 2026-12-26, which is past the 24 h patch cooldown (ends 2026-12-25T09:16Z). If that slips, use nightly 2026-12-28
-rather than the night before the exclusive Longhorn window on 2026-12-27.
+slot: nightly 2026-12-28. The 24 h patch cooldown ends 2026-12-25T09:16Z; 12-26 is held by `absenty-drop-npm-runtime` alone and 12-27
+by `headlamp-0.47.0`. The attended Longhorn plan on Sunday 2026-12-27 restarts this pod and detaches its volume, so take all section 2
+baselines fresh on the night. If that Longhorn plan is unfinished or the volume is not `attached healthy`, do not run.
 
 ## 2. Pre-checks
 
@@ -168,7 +173,7 @@ kubectl exec -i -n home-automation deploy/music-assistant-server -c app -- pytho
    ```bash
    cd /Volumes/MacOffload/code/cberg-home-nextgen
    F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
-   git pull --rebase --autostash
+   git fetch origin main && git merge --ff-only origin/main
    sed -i '' 's/tag: 2\.11\.1$/tag: 2.11.2/' "$F"
    git diff -- "$F"        # expect exactly: -              tag: 2.11.1  /  +              tag: 2.11.2
    git commit --only "$F" -m 'fix(container): update ghcr.io/music-assistant/server ( 2.11.1 -> 2.11.2 ) (plan music-assistant-server-2.11.2)'
@@ -209,15 +214,19 @@ Wait 5 minutes after `READY_AT`: Home Assistant and the players reconnect, and t
   CONTENTS ASSERTION: every configured provider is still present, enabled and free of a new load error, and all 11 Alexa player records
   remain — measured by the diff above, compared to the section 2 baseline. A provider that fails to load turns `ok` into `ERR`. An error on
   a cloud or metadata provider alone (rate limit, network) can be transient: re-run after 5 min, then record it. It is a rollback
-  trigger only for `alexa`, `sendspin`, `hass`, `hass_players`, `chromecast` or `dlna`.
+  trigger only for `alexa`, `sendspin`, `hass`, `hass_players`, `chromecast` or `dlna`. `PROV alexa enabled ok` proves the provider
+  loaded, not that the Amazon login worked; V4 proves the login.
 - **V4 players, including Alexa.** `.venv/bin/python3 /tmp/ma-2112-ha.py check`
   CONTENTS ASSERTION: every MA player that was available in Home Assistant before is available again — measured by the script, compared
   to the section 2 list. PASS = `HA-PASS checked 12 lost []`. The Echo players only register after the Amazon login succeeds and the
-  device list is read, so a broken Alexa provider lists the three Echo entities as lost. If only non-Alexa speakers are lost, check
-  that they are powered and online before blaming the bump.
+  device list is read, so a broken Alexa provider lists the three Echo entities as lost. On `HA-FAIL`, wait 5 min
+  and re-run once. Still lost: any of the three Echo entities, or three or more players = V4 FAIL (section 5). One or two non-Alexa players
+  only = record and report, no rollback.
 - **V5 skill API.** Repeat the `INTENTS` command from section 2. PASS = the baseline number (27).
 - **V6 no migration ran.** `kubectl logs -n home-automation deploy/music-assistant-server -c app | grep -E -e 'Starting Music Assistant Server' -e 'Migrating .*database'`
-  PASS = one start line with `version 2.11.2` and no `Migrating` line. No start line = the log was not read. A `Migrating` line contradicts
+  PASS = one start line with `version 2.11.2` and no `Migrating` line. No start line = the log was not read.
+  Known-bad control: on 2026-12-24 the same command on the 2.11.1 pod (started 2026-12-20) printed its start line plus
+  `Migrating database from version 58 to 76` and `Migrating auth database from version 5 to 6`, so it does match a migration. A `Migrating` line contradicts
   section 1.3: do not roll back by tag alone, stop and escalate.
 
 Daytime follow-up, not a gate (nobody plays music at 03:30): play something from MA on one Echo and confirm sound, pause and stop.
@@ -229,7 +238,7 @@ Trigger: V1, V2 or V4 fails, V3 fails on a named household provider, or the oper
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
 F=kubernetes/apps/home-automation/music-assistant-server/app/helmrelease.yaml
-git pull --rebase --autostash
+git fetch origin main && git merge --ff-only origin/main
 sed -i '' 's/tag: 2\.11\.2$/tag: 2.11.1/' "$F"
 git diff -- "$F"           # exactly one changed line, back to 2.11.1
 git commit --only "$F" -m 'revert(music-assistant): server back to 2.11.1 (plan music-assistant-server-2.11.2 rollback)'

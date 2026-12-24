@@ -14,7 +14,7 @@
 
 ## 1) Description
 
-The morning briefing runs as an OpenClaw cron (~08:45 Europe/Berlin) in the
+The morning briefing runs as an OpenClaw cron (07:00 Europe/Berlin) in the
 `ai/openclaw` pod. When it fails, the usual signals all look green — the cron
 reports `lastRunStatus=ok`, local TTS reports `model_loaded=true`, and the Codex
 dispatch canary replies — because **each of those tests a different stage than the
