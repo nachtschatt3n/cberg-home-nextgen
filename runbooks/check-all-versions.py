@@ -3466,6 +3466,7 @@ class VersionChecker:
         # Common chart to GitHub repo mappings
         chart_repo_map = {
             'cert-manager': ('cert-manager', 'cert-manager'),
+            'headlamp': ('kubernetes-sigs', 'headlamp'),
             # Charts moved to the grafana-community org (repo swap landed
             # 2026-08-15, commit 0f8baf00). The old mapping still resolved, so
             # release-note lookup silently read a FROZEN repo -- breaking-change

@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.12.23"
+version: "2026.12.24"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -370,6 +370,14 @@ deny:
       kernel >= 6.5). Read-only ConfigMap config cannot be auto-migrated, so an
       unattended bump starts Frigate in safe mode with zero cameras while every probe
       stays green. Patch bumps stay on the line and auto-merge; minor+ is PLAN lane."
+    max: patch
+  # Added 2026-12-24 (plan-reviewer on headlamp-0.47.0). Headlamp is a 0.x project: its MINOR is the breaking axis.
+  - match: "*headlamp*"
+    reason: "0.x project: a MINOR is a release-line move. 0.47.0 changes the chart default
+      clusterRoleBinding.create from true to null, so a bare bump leaves the admin binding
+      dependent on a live lookup; a fresh install from git would drop it and SA tokens would
+      lose all access. PR #778 must not merge alone: plan headlamp-0.47.0 lands the bump and
+      the pin together. Patch bumps stay AUTO; minor+ is PLAN lane."
     max: patch
   # Added 2026-10-26 (sweep a1721200, plan-reviewer on tube-archivist-0.6.0).
   # Tube Archivist is a 0.x project: its MINOR is the breaking axis. PR #432

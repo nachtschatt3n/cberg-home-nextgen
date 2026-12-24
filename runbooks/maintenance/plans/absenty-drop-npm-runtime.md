@@ -35,8 +35,9 @@ capability_change: false
 rollback_class: git-revert    # Production never invokes npm; it is there only through stage
                               # inheritance. Undo = pin the previous tag in git, then revert the
                               # Dockerfile promotion (§5). No DB, migration or PVC change.
-status: draft   # 2026-12-22 re-planned in place (baseline + automation moved on 2026-12-21); needs a fresh review
-window: null    # suggested: nightly:2026-12-25, alone (§6). 12-23 = pgvector-fleet, 12-24 = esphome (20 + 60 > 70)
+status: vetted
+review: ready-for-go@2026-12-24   # plan-reviewer: needs-fix (4), all applied and re-checked; 6/6 premises PASS
+window: "nightly:2026-12-26"   # alone (§6). 12-25 = esphome-2026.12.1 (20 + 60 > 70). Spare: 12-27 is headlamp, so re-slot if missed
 premises:
   - id: production-runs-a-build-of-the-current-source
     why: >-
@@ -182,7 +183,9 @@ Any mismatch is a STOP with nothing changed. Each block is self-contained, becau
 every Bash call is a fresh shell. The executor host has no container runtime; image
 checks use `trivy`, which is active only from this repo's directory. Set
 `SCRATCHPAD` to the session's own scratch directory. Replace every `<...>` placeholder
-before running a block; zsh refuses the block otherwise.
+before running a block; zsh refuses the block otherwise. Run every block that waits
+(`gh run watch`, `gh pr checks --watch`, the loops) with a 600000 ms tool timeout; the
+120 s default would kill it.
 
 ### 2.0 Sources, PR and premises
 
@@ -267,8 +270,8 @@ the baseline moved: STOP and re-plan.
 
 - Start step 1 only with **>= 60 min** of the window left. Stopping here changes
   nothing.
-- Merge the promotion PR (step 3) only with **>= 40 min** left: up to 8 for the
-  build, 15 for the roll, 8 to verify, 9 to roll back. Once merged, production rolls
+- Merge the promotion PR (step 3) only with **>= 43 min** left: up to 8 for the
+  build, 18 for the roll, 8 to verify, 9 to roll back. Once merged, production rolls
   whether or not anyone is watching.
 - **Safe resting state:** PR #123 merged, promotion not merged. Production is
   untouched and dev keeps node. Close the promotion PR, record the state and set
@@ -282,11 +285,15 @@ R=nachtschatt3n/Absenty
 gh pr merge 123 -R $R --merge --match-head-commit e49ac0411cb6bf7616c854cbcad6eb305392f1b4
 SHA=$(gh pr view 123 -R $R --json mergeCommit --jq .mergeCommit.oid); echo "merge=$SHA"
 RUN=""; for i in $(seq 1 8); do RUN=$(gh run list -R $R --workflow ci.yml --branch development --event push --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$RUN" ] && break; sleep 15; done
-if [ -z "$RUN" ]; then echo "STOP: no CI run for $SHA"; else gh run watch "$RUN" -R $R --exit-status >/dev/null && echo "BUILD PASS run=$RUN" || echo "BUILD FAIL run=$RUN"; fi
+if [ -z "$RUN" ]; then echo "STOP: no CI run for $SHA"; else
+  gh run watch "$RUN" -R $R --exit-status >/dev/null; RC=$?
+  P=$(gh run view "$RUN" -R $R --json jobs --jq '.jobs[]|select(.name=="build_and_push")|.conclusion')
+  if [ "$P" = "success" ]; then echo "BUILD PASS run=$RUN (whole run rc=$RC)"; else echo "BUILD NOT CONFIRMED run=$RUN build_and_push=[$P]"; fi
+fi
 ```
 
-PASS is the line `BUILD PASS`. Anything else is a STOP; nothing was deployed. The
-last push build took 6.6 min (2026-12-21).
+PASS is the line `BUILD PASS`. Anything else is a STOP. Production is untouched; the dev
+lane may still roll if the image was pushed before the failure. The last push build took 6.6 min (2026-12-21).
 
 ### Step 2: check that the dev image still has node
 
@@ -301,13 +308,17 @@ gh pr create -R $R --base production --head development \
   --title "Promote development to production: node-free production runtime (#123)" \
   --body "Maintenance plan absenty-drop-npm-runtime, step 3."
 N=$(gh pr list -R $R --base production --head development --state open --json number --jq '.[0].number'); echo "PR=$N"
-for i in $(seq 1 8); do [ "$(gh pr view $N -R $R --json statusCheckRollup --jq '.statusCheckRollup|length')" -gt 0 ] && break; sleep 15; done
-gh pr checks $N -R $R --watch --fail-fast >/dev/null && echo "PR CHECKS PASS" || echo "PR CHECKS FAIL"
+H=$(gh pr view $N -R $R --json headRefOid --jq .headRefOid); echo "PROMO_HEAD=$H"
+# The head commit already carries green checks from step 1's push run. Judge only the pull_request run.
+RUN=""; for i in $(seq 1 8); do RUN=$(gh run list -R $R --workflow ci.yml --event pull_request --commit "$H" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$RUN" ] && break; sleep 15; done
+[ -n "$RUN" ] && gh run watch "$RUN" -R $R --exit-status >/dev/null
+B=$([ -n "$RUN" ] && gh run view "$RUN" -R $R --json jobs --jq '.jobs[]|select(.name=="build (validate only, no push)")|.conclusion')
+if [ "$B" = "success" ] && gh pr checks $N -R $R --watch >/dev/null; then echo "PR CHECKS PASS run=$RUN"; else echo "PR CHECKS FAIL run=[$RUN] build=[$B]"; fi
 gh pr diff $N -R $R --name-only      # EXPECT exactly: Dockerfile
 gh pr view $N -R $R --json headRefOid --jq .headRefOid   # note it: <PROMO_HEAD>
 ```
 
-Go on only with `PR CHECKS PASS`, only `Dockerfile` in the diff, and the 40-minute
+Go on only with `PR CHECKS PASS`, only `Dockerfile` in the diff, and the 43-minute
 time stop met. Otherwise close the PR and stop in the safe resting state.
 
 ```bash
@@ -315,25 +326,39 @@ R=nachtschatt3n/Absenty; N=<PR number>; HEAD_OID=<PROMO_HEAD>
 gh pr merge $N -R $R --merge --match-head-commit "$HEAD_OID"
 SHA=$(gh pr view $N -R $R --json mergeCommit --jq .mergeCommit.oid); echo "promotion merge=$SHA"   # record it: §5 needs it
 RUN=""; for i in $(seq 1 8); do RUN=$(gh run list -R $R --workflow ci.yml --branch production --event push --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$RUN" ] && break; sleep 15; done
-if [ -z "$RUN" ]; then echo "STOP: no CI run for $SHA"; else gh run watch "$RUN" -R $R --exit-status >/dev/null && echo "BUILD PASS run=$RUN" || echo "BUILD FAIL run=$RUN"; fi
+if [ -z "$RUN" ]; then echo "STOP: no CI run for $SHA"; else
+  gh run watch "$RUN" -R $R --exit-status >/dev/null; RC=$?
+  P=$(gh run view "$RUN" -R $R --json jobs --jq '.jobs[]|select(.name=="build_and_push")|.conclusion')
+  if [ "$P" = "success" ]; then echo "BUILD PASS run=$RUN (whole run rc=$RC)"; else echo "BUILD NOT CONFIRMED run=$RUN build_and_push=[$P]"; fi
+fi
 ```
 
-If the build fails, nothing was published and production still runs the baseline.
-Revert the promotion in the absenty repo (§5 step 3) so the next Monday rebuild does
-not publish it.
+`BUILD PASS` with a non-zero `rc` means the image was published and a later job (the
+scan) failed. Record it and continue with step 4, because production is rolling. On
+`BUILD NOT CONFIRMED` or `STOP`, do not assume that nothing was published: a step after
+the push can fail too. Go to §5 step 1 (suspend) at once and wait 12 min for a registry
+scan. If the production pod still runs the baseline tag, skip §5 step 2 and do §5 step
+3. Otherwise do §5 steps 2 and 3.
+
+If the block is killed before it prints a line, do not run it again, because the merge
+is already done. Look up the run for the merge SHA with `gh run list` and repeat only
+the `if` part.
 
 ### Step 4: let the automation roll production
 
 ```bash
 S="${SCRATCHPAD:?set SCRATCHPAD first}"; BASE=$(cat "$S/absenty-baseline.txt"); OK=""
-for i in $(seq 1 30); do
+for i in $(seq 1 16); do
   T=$(kubectl get imagepolicy -n my-software-production absenty -o jsonpath='{.status.latestRef.tag}')
   L=$(kubectl get pod -n my-software-production -l app.kubernetes.io/name=absenty -o jsonpath='{range .items[*]}{.spec.containers[0].image} {.status.containerStatuses[0].ready}{"\n"}{end}')
   [ "$T" != "$BASE" ] && [ "$L" = "ghcr.io/nachtschatt3n/absenty:$T true" ] && OK=1 && break
   sleep 30
 done
-[ -n "$OK" ] && echo "ROLLED $T" | tee "$S/absenty-new.txt" || echo "NOT ROLLED after 15 min: policy=$T pod=$L"
+[ -n "$OK" ] && echo "ROLLED $T" | tee "$S/absenty-new.txt" || echo "NOT ROLLED in this pass: policy=$T pod=$L"
 ```
+
+One pass takes about 9 min. Run the block a second time before you act on
+`NOT ROLLED`.
 
 As soon as the policy shows the new tag, run §4.1 on it. If §4.1 fails, go to §5
 without waiting for the roll. On the last two dev rolls the automation committed 3
@@ -536,10 +561,10 @@ git diff -U0 -- "$IUA" | tail -1      # EXPECT exactly: +  suspend: true
 git commit --only "$IUA" -m "fix(absenty): suspend production image automation for rollback (absenty-drop-npm-runtime)"
 git log -1 --format=%s                # must be YOUR subject
 git pull --rebase && git push
-for i in $(seq 1 40); do V=$(kubectl get imageupdateautomation -n my-software-production absenty-image-updates -o jsonpath='{.spec.suspend}'); [ "$V" = "true" ] && break; sleep 15; done; echo "suspend=[$V]"
+for i in $(seq 1 30); do V=$(kubectl get imageupdateautomation -n my-software-production absenty-image-updates -o jsonpath='{.spec.suspend}'); [ "$V" = "true" ] && break; sleep 15; done; echo "suspend=[$V]"
 ```
 
-Go on only when it prints `suspend=[true]`. If production never rolled, skip step 2.
+If it prints `suspend=[]`, run only the loop line again. Go on only when it prints `suspend=[true]`. If production never rolled, skip step 2.
 
 **Step 2: pin the baseline tag.**
 
@@ -575,6 +600,9 @@ it (its FAIL is correct here), delete the `  suspend: true` line from
 the window is too short, leave production pinned and suspended, and record an open
 follow-up that names the suspend.
 
+A new attempt must first revert this revert: git treats PR #123 as already merged on
+`production`, so a later promotion would not bring the change back.
+
 If only the dev lane is broken, revert the PR #123 merge on `development` the same
 way. The dev automation rolls the result.
 
@@ -585,9 +613,10 @@ restores `image-automation.yaml` byte for byte.
 
 ## 6) Interference notes
 
-- **Suggested slot: `nightly:2026-12-25`, alone.** 12-23 holds pgvector-fleet. 12-24
-  holds esphome (20 min), and 20 + 60 is over the 70-minute budget. `nightly:2026-12-26`
-  is the spare. Try to run before Monday 2026-12-28, for the reason below.
+- **Suggested slot: `nightly:2026-12-26`, alone.** 12-25 holds esphome-2026.12.1
+  (20 min), and 20 + 60 is over the 70-minute budget. `nightly:2026-12-27` is the
+  spare. Run before Monday 2026-12-28, for the reason below; after that the 24h
+  premise can pass again from Wednesday 2026-12-30.
 - **Monday rebuild.** absenty `ci.yml` rebuilds both branches every Monday. The cron
   is 05:00 UTC; the last three production runs started between 12:48 and 22:12 UTC.
   Production now rolls to that build by itself, so the 24h premise fails on Tuesday

@@ -17,7 +17,7 @@ touches:
     - clusterrolebinding/headlamp-admin   # labels only; roleRef and subject must not change
     - configmap/headlamp-plugin-config    # labels only
     - service/headlamp                # labels only
-  shared: [authentik]                 # forward-auth outpost sits in front of the route; NOT changed, read by V6 only
+  shared: [authentik, monitoring]     # both READ only: V6 goes through the forward-auth outpost; V5 and the CONTROL metrics read Prometheus
 depends_on: []
 conflicts_with:
   - helm-drift-detection              # why: edits the same helmrelease/headlamp, and its P1 gate asserts that NO Helm upgrade happens
@@ -26,8 +26,9 @@ security_ref: F-dde71fc7              # detail lives in the findings DB only
 capability_change: false              # same admin UI, same route, same auth, same RBAC (binding pinned); see 1.4 for the one unused endpoint that turns off
 rollback_class: git-revert
 finding_refs: [F-dde71fc7, F-dd620d71]
-status: draft
-window: null
+status: vetted
+review: ready-for-go@2026-12-24   # plan-reviewer 2026-12-24: one blocking gate (V3), replaced verbatim; 6/6 premises PASS
+window: "nightly:2026-12-27"   # 12-26 = absenty, alone
 premises:
   - id: headlamp-live-chart
     why: >-
@@ -216,6 +217,7 @@ git diff -- "$F"
 2. Commit and push:
 
    ```bash
+   F=kubernetes/apps/monitoring/headlamp/app/helmrelease.yaml
    git commit --only "$F" -m "feat(headlamp): chart 0.46.0 -> 0.47.0, pin clusterRoleBinding (plan headlamp-0.47.0)"
    git log -1 --format=%s && git show --stat HEAD      # subject and the single file must be yours
    BUMP_SHA=$(git rev-parse HEAD); echo "$BUMP_SHA"    # record it for section 5
@@ -249,11 +251,23 @@ kubectl get deploy headlamp -n monitoring -o jsonpath='{.spec.template.spec.cont
 kubectl get clusterrolebinding headlamp-admin -o jsonpath='{.roleRef.name} {.subjects[*].namespace}/{.subjects[*].name}{"\n"}'
 #   expect: cluster-admin monitoring/headlamp      a dropped binding prints NotFound
 
-# V3 plugins installed under the read-only root filesystem (allow about 2 minutes)
-kubectl logs -n monitoring deploy/headlamp -c headlamp-plugin | grep 'Bulk installation completed'
-#   expect: "total":3,"failed":0,"skipped":0,"successful":3
-kubectl logs -n monitoring deploy/headlamp --all-containers | grep -i -E 'EROFS|EACCES|read-only file system|permission denied'
-#   expect: no output
+# V3 plugins installed under the read-only root filesystem, read from the NEW pod only (waits up to 5 minutes)
+want='"total":3,"failed":0,"skipped":0,"successful":3'; R=FAIL
+for i in $(seq 1 30); do
+  POD=$(kubectl get pods -n monitoring -l app.kubernetes.io/instance=headlamp,app.kubernetes.io/name=headlamp -o json | python3 -c '
+import sys, json
+for p in json.load(sys.stdin)["items"]:
+    img = {c["name"]: c["image"] for c in p["spec"]["containers"]}
+    if not p["metadata"].get("deletionTimestamp") and img.get("headlamp", "").endswith(":v0.47.0"):
+        print(p["metadata"]["name"]); break')
+  [ -n "$POD" ] && kubectl logs -n monitoring "$POD" -c headlamp-plugin | grep -F 'Bulk installation completed' | tail -1 | grep -qF "$want" && { R=OK; break; }
+  sleep 10
+done
+echo "$R plugins-installed pod=${POD:-none}"
+#   expect: OK plugins-installed pod=<new pod>.   FAIL = not installed, or no 0.47.0 pod.
+#   Dry-run 2026-12-24 on the live 0.46.0 pod: tag v0.46.0 printed OK, tag v0.47.0 printed FAIL pod=none.
+# ONLY on FAIL, to find the cause (a diagnostic, not a gate; empty output proves nothing):
+[ "$R" = OK ] || kubectl logs -n monitoring "${POD:-deploy/headlamp}" --all-containers | grep -i -E 'EROFS|EACCES|read-only file system|permission denied|npm error|Installation failed|"failed":[1-9]'
 
 # V4 + V5 real requests through headlamp
 bash /tmp/headlamp-probe.sh; echo "exit=$?"
@@ -277,7 +291,9 @@ After 5 minutes, both of these in Prometheus:
 CONTROL: metric kube_deployment_status_replicas_available — `{namespace="monitoring",deployment="headlamp"}` equals 1; empty or 0 is a FAIL
 CONTROL: metric kube_pod_container_status_restarts_total — `{namespace="monitoring",pod=~"headlamp-.*"}` returns two series (headlamp, headlamp-plugin) for the new pod, both 0; empty is a FAIL
 
-**Reading a V3 failure.** `EROFS`, `EACCES` or `read-only file system` is caused by this change: roll back. A network, npm or
+**Reading a V3 failure.** If V3 prints FAIL, read the diagnostic output. `EROFS`, `EACCES` or `read-only file system` is
+caused by this change: roll back. If the diagnostic is empty, the cause is unknown: read the full `headlamp-plugin` log
+before deciding. A network, npm or
 Artifact Hub error is not: rolling back would hit the same error. In that case leave 0.47.0 in place if
 everything except the plugin lines passes, look again after 10 minutes, and report any plugin that is still missing.
 
@@ -289,6 +305,7 @@ instead of closing it from the release notes.
 Trigger: V1, V2 or V6 fails, or any probe line other than `plugin ...` fails, or V3 fails with a filesystem error. No data is involved (no PVC, no migration).
 
 ```bash
+BUMP_SHA=<sha recorded in section 3 step 2>
 git revert --no-edit "$BUMP_SHA"       # the sha recorded in section 3 step 2
 git show --stat HEAD                   # only helmrelease.yaml
 git push
@@ -312,8 +329,8 @@ bash /tmp/headlamp-probe.sh; echo "exit=$?"
 - Run order only, not conflicts: after any Authentik change in the same window has settled (V6), and not while Prometheus is
   restarting (V5 and the CONTROL metrics read it).
 - **PR #778 and auto-update.** `auto-update.py` does not know the 0.x rule and does not check for plans. As of 2026-12-23 it would
-  still not merge #778: once the 48 h cooldown ends (2026-12-24T02:38:45Z, unless Renovate rebases the PR), the release-notes gate
-  cannot read the notes, because it resolves the project to a GitHub repo that does not exist, and headlamp has 2 of the 3 clean
+  still not merge #778: the 48 h cooldown ended 2026-12-24T02:38:45Z, so since then only a hold is left. The policy rule `*headlamp*` (added
+  2026-12-24, max patch) is that hold. The release-notes gate alone would not do: it cannot read the notes, because it resolves the project to a GitHub repo that does not exist, and headlamp has 2 of the 3 clean
   unattended updates that would excuse that. One more recorded headlamp success opens the path.
 - **If #778 landed first**, the premise `headlamp-live-chart` fails. Do not repeat the bump: run section 4, then commit only the
   `clusterRoleBinding` pin from section 3. The pin is a no-op on the live objects at that point.
