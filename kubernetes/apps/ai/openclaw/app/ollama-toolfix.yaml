@@ -13,8 +13,14 @@
 # actually worked: when the Codex quota lapsed (2026-08-05 and again
 # 2026-08-18) the whole family went dark even though a healthy local model was
 # sitting right there. This proxy rewrites that one field on the way through,
-# so the fallback genuinely works. Everything else is passed through untouched,
-# including SSE streaming.
+# so the fallback genuinely works.
+#
+# It also keeps OpenClaw's system prompt identical across agents, so Ollama's
+# prompt cache survives a switch from one agent to another (_share_prefix). The
+# few per-agent blocks move, text unchanged, to the start of the first user
+# message. Only requests whose system prompt opens with OpenClaw's own first
+# line are touched; other clients (oc8) and anything unexpected pass as sent.
+# SSE is relayed as it arrives.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,7 +29,7 @@ metadata:
 data:
   proxy.py: |
     """Minimal streaming proxy: fix tool_call argument encoding for Ollama."""
-    import json, os, socket
+    import hashlib, json, os
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import urllib.request, urllib.error
 
@@ -47,6 +53,151 @@ data:
                 changed += 1
         return changed
 
+    OPENCLAW_FIRST_LINE = "You are a personal assistant running inside OpenClaw."
+    MOVED_OPEN = ("<agent-context>\n"
+                  "Part of your system instructions, specific to this agent. "
+                  "Not written by the user.")
+    MOVED_CLOSE = "</agent-context>"
+    MEMORY_LINE = ("For every repository-specific memory entry you write, "
+                   "add <!-- project: path:")
+
+    MARKERS = ("<!-- openclaw:", "<!-- /openclaw:",
+               "<!-- OPENCLAW", "<!-- /OPENCLAW")
+
+    def _is_openclaw(text):
+        """OpenClaw's own first line, possibly behind its HTML comment markers."""
+        for line in text.split("\n", 5)[:5]:
+            if not line.startswith(MARKERS) and line:
+                return line.startswith(OPENCLAW_FIRST_LINE)
+        return False
+
+    def _find(lines, *starts):
+        """Indexes where consecutive lines begin with the given prefixes."""
+        return [i for i in range(len(lines) - len(starts) + 1)
+                if all(lines[i + k].startswith(p) for k, p in enumerate(starts))]
+
+    def _section_end(lines, start, after=0):
+        for i in range(max(start + 1, after), len(lines)):
+            if lines[i].startswith(("## ",) + MARKERS):
+                return i
+        return len(lines)
+
+    def _agent_blocks(lines):
+        """(name, start, end) of each per-agent block that is unambiguous."""
+        found = []
+        # Workspace precedes the workspace files, which may quote any heading.
+        for head, second in (("## Workspace", "Working directory: "),
+                             ("## Directory Roles", "Working directory: ")):
+            hits = _find(lines, head, second)
+            files = _find(lines, "## Workspace Files (injected)")
+            if hits and files and lines[hits[0]] == head and hits[0] < files[0]:
+                found.append(("workspace", hits[0], _section_end(lines, hits[0])))
+                break
+        hits = sorted(
+            _find(lines, "## Skills", "Scan <available_skills> ")
+            + _find(lines, "## Skills", "No skill entries are listed"))
+        if len(hits) == 1:
+            start = hits[0]
+            opened = [i for i in range(start, len(lines))
+                      if lines[i].strip() == "<available_skills>"]
+            closed = [i for i in range(start, len(lines))
+                      if lines[i].strip() == "</available_skills>"]
+            if not opened:
+                found.append(("skills", start, _section_end(lines, start)))
+            elif closed:
+                # skill descriptions may contain "## " lines
+                found.append(("skills", start,
+                              _section_end(lines, start, closed[0] + 1)))
+        hits = _find(lines, MEMORY_LINE)
+        if len(hits) == 1:
+            found.append(("memory-path", hits[0], hits[0] + 1))
+        hits = [i for i, line in enumerate(lines) if line == "## Runtime"]
+        if hits:
+            start = hits[-1]          # the real one is the last section
+            end = _section_end(lines, start)
+            if any(l.startswith("Reasoning=") for l in lines[start:end]):
+                found.append(("runtime", start, end))
+        found.sort(key=lambda b: b[1])
+        for a, b in zip(found, found[1:]):
+            if b[1] < a[2]:           # overlapping: not the layout we know
+                return []
+        return found
+
+    def _share_prefix(payload):
+        """Move per-agent blocks from the system message to the first user one.
+
+        Returns the moved block names. payload is only modified on success.
+        """
+        messages = payload.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return []
+        system = messages[0]
+        if not isinstance(system, dict) or system.get("role") not in ("system", "developer"):
+            return []
+        text = system.get("content")
+        if not isinstance(text, str) or not _is_openclaw(text):
+            return []
+        user = next((m for m in messages[1:]
+                     if isinstance(m, dict) and m.get("role") == "user"), None)
+        if user is None:
+            return []
+        content = user.get("content")
+        if not isinstance(content, (str, list)):
+            return []
+        lines = text.split("\n")
+        blocks = _agent_blocks(lines)
+        if not blocks:
+            return []
+        moved, kept, pos = [], [], 0
+        for _, start, end in blocks:
+            kept += lines[pos:start]
+            moved.append("\n".join(lines[start:end]).strip("\n"))
+            pos = end
+        kept += lines[pos:]
+        prefix = "\n\n".join([MOVED_OPEN] + moved + [MOVED_CLOSE])
+        if isinstance(content, str):
+            new_content = prefix + "\n\n" + content
+        else:
+            new_content = list(content)
+            first = new_content[0] if new_content else None
+            if (isinstance(first, dict) and first.get("type") == "text"
+                    and isinstance(first.get("text"), str)):
+                new_content[0] = dict(first, text=prefix + "\n\n" + first["text"])
+            else:
+                new_content.insert(0, {"type": "text", "text": prefix})
+        system["content"] = "\n".join(kept).rstrip("\n")
+        user["content"] = new_content
+        return [name for name, _, _ in blocks]
+
+    def _prefix_id(payload):
+        """Short hash of system text + tools: equal means a shareable prefix."""
+        raw = json.dumps([payload["messages"][0]["content"], payload.get("tools")])
+        return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+    def _rewrite(path, body):
+        """Body to send upstream; the original bytes unless something changed."""
+        if not body or "chat/completions" not in path:
+            return body
+        out = body
+        try:
+            payload = json.loads(body)
+            n = _fix_tool_args(payload)
+            if n:
+                out = json.dumps(payload).encode()
+                print(f"toolfix: rewrote {n} tool-call argument(s)", flush=True)
+        except Exception as exc:          # never block a request on the fix
+            print(f"toolfix: passthrough (unparsed body: {type(exc).__name__})", flush=True)
+            return body
+        try:
+            names = _share_prefix(payload)
+            if names:
+                out = json.dumps(payload).encode()
+                print(f"cachefix: moved {','.join(names)} "
+                      f"prefix={_prefix_id(payload)}", flush=True)
+        except Exception as exc:
+            print(f"cachefix: passthrough ({type(exc).__name__})", flush=True)
+        return out
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -56,15 +207,7 @@ data:
         def _proxy(self, method):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
-            if body and "chat/completions" in self.path:
-                try:
-                    payload = json.loads(body)
-                    n = _fix_tool_args(payload)
-                    if n:
-                        body = json.dumps(payload).encode()
-                        print(f"toolfix: rewrote {n} tool-call argument(s)", flush=True)
-                except Exception as exc:      # never block a request on the fix
-                    print(f"toolfix: passthrough (unparsed body: {exc})", flush=True)
+            body = _rewrite(self.path, body)
 
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             req = urllib.request.Request(UPSTREAM + self.path, data=body or None,
@@ -78,7 +221,9 @@ data:
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
                     while True:                     # stream SSE straight through
-                        chunk = up.read(8192)
+                        # read1 returns what has arrived; read() would wait
+                        # for the full size and hold tokens back.
+                        chunk = up.read1(65536)
                         if not chunk:
                             break
                         self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
@@ -120,6 +265,8 @@ kind: Deployment
 metadata:
   name: ollama-toolfix
   namespace: ai
+  annotations:
+    configmap.reloader.stakater.com/reload: ollama-toolfix-script
 spec:
   replicas: 1
   selector:
@@ -129,6 +276,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ollama-toolfix
+      annotations:
+        # The script is read once at start; this forced the first rollout that
+        # picked up the streaming and prefix changes.
+        ollama-toolfix/script-revision: "2"
     spec:
       automountServiceAccountToken: false
       securityContext:
