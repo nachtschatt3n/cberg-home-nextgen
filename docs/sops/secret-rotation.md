@@ -1,8 +1,8 @@
 # SOP: Secret Rotation — rotate the value, then roll EVERY consumer
 
 > Description: How to rotate a Kubernetes Secret that one or more running workloads consume, so that no consumer keeps serving the old value behind a green HelmRelease. Covers consumer enumeration, Stakater Reloader, Flux `postBuild` substitution, and in-pod verification.
-> Version: `2026.09.28`
-> Last Updated: `2026-09-28`
+> Version: `2026.12.24`
+> Last Updated: `2026-12-24`
 > Owner: `Platform`
 
 ---
@@ -105,6 +105,7 @@ annotation; `NONE` means the consumer must be rolled by hand.
 | `tube-archivist-secrets` | `download/tube-archivist/app/helmrelease.yaml`, `elasticsearch-helmrelease.yaml`, `metadata-sync-cronjob.yaml` | NONE |
 | `postgresql` | `databases/postgresql/app/deployment.yaml`, `oc8-db/app/init-job.yaml`, `sweep-history/app/init-job.yaml` | NONE |
 | `wazuh-certs`, `wazuh-secret` | `security/wazuh/app/wazuh-{manager,indexer}-statefulset.yaml`, `wazuh-dashboard-deployment.yaml` | NONE |
+| `wazuh-internal-users` | `security/wazuh/app/wazuh-indexer-statefulset.yaml` | NONE — a restart is not enough either, see the Wazuh note below |
 | `affine-secret` | `office/affine/app/helmrelease.yaml` / `postgres-helmrelease.yaml` | `auto` / named |
 | `immich-secret` | `media/immich/app/helmrelease.yaml` / `postgres-helmrelease.yaml` | `auto` / named |
 | `sure-secret` | `office/sure/app/helmrelease.yaml` / `postgres-helmrelease.yaml` | NONE / named |
@@ -123,6 +124,17 @@ Paperless API token lives in **four** places (`2165b484`):
 that last one by Flux substitution — `mcpo-api-key.PAPERLESS_API_KEY`. A grep
 for the Secret *name* finds none of that; grep for the **key name** and the
 `${VAR}` form as well.
+
+**Wazuh indexer passwords live in two Secrets.** The clear text is in
+`wazuh-secret`, the bcrypt hash in `wazuh-internal-users`. Change both together:
+
+- Load the hash into the indexer with `securityadmin.sh -f … -t internalusers`
+  (`docs/sops/wazuh-siem-recovery.md` §4.1). A restart alone does not load it.
+- The manager and the dashboard read their login only at container start: bump
+  `checksum/indexer-credential` in both manifests.
+- The dashboard builds its keystore from `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD`
+  at start. The keystore overrides `opensearch_dashboards.yml`, so a login written
+  there has no effect.
 
 **A literal `$` in a Secret value must be written `$$`.** Every app
 Kustomization is patched with `postBuild.substituteFrom` (`cluster-settings`,
@@ -444,6 +456,7 @@ kubectl -n <ns> rollout restart deploy/<consumer>           # per un-annotated c
 
 ## Version History
 
+- `2026.12.24`: Added `wazuh-internal-users` and the Wazuh note (two Secrets, dashboard keystore).
 - `2026.09.28`: `media-manager-tokens` consumers: added `intake-cronjob.yaml` (media-intake-watcher), now 6 CronJobs.
 - `2026.09.25`: Added the `$` → `$$` rule for Secret values (F-95d6d080). This is the lesson from `79d2d504`: Flux postBuild substitution runs on the decrypted Secret and rewrites `$` sequences, so argon2/bcrypt hashes must store every `$` as `$$`. Added §3 block, §6 Test 4 (in-pod prefix check), and a §7 row. `$$` → `$` was verified live in the vaultwarden pod.
 - `2026.09.22`: Initial SOP (F-c04cc353). Grounded in the bc4a2fbf incident, the live Reloader (v1.4.21) log, and a 2026-09-22 scan of shared Secrets under kubernetes/apps.

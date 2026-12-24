@@ -1,8 +1,8 @@
 # SOP: Wazuh SIEM Event-Flow Recovery (agents Active but SIEM silent)
 
 > Description: Recover Wazuh alert ingestion when `agent_control -l` shows agents Active but the indexer/SIEM shows no events — typically after the wazuh-indexer loses its data (e.g. on a node reboot), which drops the filebeat ingest pipeline and index template that the long-running manager filebeat never re-pushes.
-> Version: `2026.09.25`
-> Last Updated: `2026-09-25`
+> Version: `2026.12.24`
+> Last Updated: `2026-12-24`
 > Owner: `platform-operator`
 
 ---
@@ -96,6 +96,41 @@ kubectl exec -n security wazuh-manager-master-0 -c wazuh-manager -- \
 4. Verify (see §6): the `wazuh-alerts-4.x-<today>` index appears and all agents populate it.
 
 > GitOps note: there is no manifest to commit for the recovery itself. Do **not** delete the manager or indexer pod as a first response — that risks another indexer data-loss window and loses in-flight state.
+
+### 4.1 Indexer accounts and the certificate route
+
+The indexer has exactly three accounts. They live in
+`kubernetes/apps/security/wazuh/app/wazuh-internal-users.sops.yaml` (bcrypt hashes,
+every `$` written as `$$`) and are mounted as `internal_users.yml`:
+
+| Account | Used by | Password key in `wazuh-secret` |
+|---|---|---|
+| `wazuh-svc` | manager (filebeat, indexer connector), sweep, the commands in this SOP | `INDEXER_PASSWORD` |
+| `kibanaserver` | dashboard | `DASHBOARD_PASSWORD` |
+| `admin` | break-glass only | `ADMIN_PASSWORD` |
+
+The indexer reads the file from disk only when its security index does not exist (an
+empty data directory). After any change, bump `checksum/indexer-config`, wait for the
+pod, then load **only** the user list. Never use `-cd`: it pushes every file in the
+directory, including ones that are not from git.
+
+```bash
+kubectl exec -n security wazuh-indexer-0 -c wazuh-indexer -- bash -c '
+  export JAVA_HOME=/usr/share/wazuh-indexer/jdk; S=/usr/share/wazuh-indexer/config; C=$S/certs
+  bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/securityadmin.sh \
+    -f $S/opensearch-security/internal_users.yml -t internalusers -icl -nhnv \
+    -cacert $C/root-ca.pem -cert $C/admin.pem -key $C/admin-key.pem'   # "Done with success"
+```
+
+The admin client certificate also works when no password does (lost or wrong
+password). Read-only example:
+
+```bash
+kubectl exec -n security wazuh-indexer-0 -c wazuh-indexer -- sh -c '
+  C=/usr/share/wazuh-indexer/config/certs
+  curl -s --cacert $C/root-ca.pem --cert $C/admin.pem --key $C/admin-key.pem \
+    https://localhost:9200/_cluster/health?pretty'
+```
 
 ---
 
@@ -283,6 +318,7 @@ kubectl exec -n security wazuh-manager-master-0 -c wazuh-manager -- \
 
 ## Version History
 
+- `2026.12.24`: Added §4.1: the indexer user list is managed in git (`wazuh-internal-users`), how to load it, and the certificate route that needs no password.
 - `2026.09.25`: Documented the FIM scope from `e503d904` (F-eef53afd). Covers the realtime `/host` paths, the 12h baseline paths, the boot-regenerated ignore list, why `report_changes` is off, and that the Talos STATE partition is not visible from the pod (`/host/system/state` is empty, verified live). Also the `subPath` checksum-bump rule and an inotify-limit check (§6 Test 3; live baseline `max_user_watches=1048576`, no limit messages on any of the 3 agents). Added troubleshooting rows.
 - `2026.07.14`: **Root cause of the data loss found and fixed.** The indexer's OpenSearch `path.data` was never set; with `OPENSEARCH_PATH_CONF=/usr/share/wazuh-indexer/config`, `path.data` defaulted to `$ES_HOME/data` (`/usr/share/wazuh-indexer/data`) on the ephemeral container overlay instead of the Longhorn PVC mounted at `/var/lib/wazuh-indexer` (verified live: the 12M active `nodes/` dir sat on overlay while the PVC held only a stale 212K May-7 bootstrap). Every pod restart/reboot bootstrapped an empty data dir. Fixed by pinning `path.data: /var/lib/wazuh-indexer` in `wazuh-indexer-statefulset.yaml` + a `checksum/indexer-config` pod annotation to roll it. Post-roll the PVC bootstrapped fresh (`.opendistro_security` survived from the old PVC data, so no securityadmin re-run was needed); this SOP's `filebeat setup` restored the pipeline + template and event flow resumed. The data-loss trigger is now closed — reboots no longer wipe the indexer.
 - `2026.07.13`: Initial SOP. Written after the 2026-07-12 Talos v1.13.6 reboot reset the wazuh-indexer to an empty data dir, dropping the `filebeat-7.10.2-wazuh-alerts-pipeline` and `wazuh` template; the long-running manager filebeat never re-`setup`, so all alerts were rejected (`pipeline ... does not exist`) and dropped — the daily sweep flagged all 3 node agents "silent >2h" while `agent_control -l` showed them Active. Fix: `filebeat setup --index-management --pipelines`. Open follow-up: determine why the indexer's Longhorn volume (`healthy`, 2 replicas) came up empty on reboot.

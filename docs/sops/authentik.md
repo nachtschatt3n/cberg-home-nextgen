@@ -3,8 +3,8 @@
 > Standard Operating Procedures for Authentik authentication and authorization management.
 > Reference: `docs/security.md` for security overview, Authentik blueprint pattern details.
 > Description: Managing Authentik forward-auth, OIDC and SAML integrations through GitOps blueprints.
-> Version: `2026.11.02`
-> Last Updated: `2026-11-02`
+> Version: `2026.12.24`
+> Last Updated: `2026-12-24`
 > Owner: `Platform`
 
 ---
@@ -695,7 +695,7 @@ Most apps in this cluster use the forward-auth proxy outpost pattern (see "Integ
      authentication_backend:
        type: noop
    ```
-   After editing `config.yml` / `roles_mapping.yml`, run `securityadmin.sh -cd .../opensearch-security/` to push to the `.opendistro_security` index.
+   After editing `config.yml` / `roles_mapping.yml`, push **only the changed file** to the `.opendistro_security` index: `securityadmin.sh -f <file> -t config` or `-t rolesmapping`. **Never use `-cd`**: it pushes every file in the directory, including the image's own files that are not from git. The files are `subPath` mounts, so bump `checksum/indexer-config` and wait for the indexer pod first. Full command: `docs/sops/wazuh-siem-recovery.md` §4.1.
 
 3. **`roles_mapping.yml`** — map SAML users / Authentik backend roles to indexer roles:
    ```yaml
