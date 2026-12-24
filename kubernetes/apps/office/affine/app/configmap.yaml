@@ -68,7 +68,7 @@ data:
         "providers": {
           "openai": {
             "apiKey": "ollama",
-            "baseURL": "http://192.168.30.111:11434/v1",
+            "baseURL": "http://ollama-toolfix.ai.svc.cluster.local/v1",
             "oldApiStyle": true
           },
           "defaults": {
