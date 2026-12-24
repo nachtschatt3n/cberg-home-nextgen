@@ -42,7 +42,7 @@ Declarative source-of-truth for AI integrations is maintained in application man
 
 ## Operational Instructions
 
-1. All apps use the single endpoint: `http://192.168.30.111:11434`
+1. In-cluster apps use the Ollama proxy: `http://ollama-toolfix.ai.svc.cluster.local` (add `/v1` or `/api` as the client needs). Do not point a cluster app at `192.168.30.111:11434`; that address is for the proxy itself and for hosts outside the cluster. Requests are logged per caller: `runbooks/ollama-toolfix-callers.py`.
 2. Use `gemma4:26b-mlx` for all LLM tasks (chat, reasoning, vision, voice).
 3. Use `nomic-embed-text:latest` for embeddings.
 4. Update the target app manifest/secret in Git with endpoint + model configuration.
@@ -58,7 +58,7 @@ Declarative source-of-truth for AI integrations is maintained in application man
 ```yaml
 env:
   - name: OLLAMA_HOST
-    value: "http://192.168.30.111:11434"
+    value: "http://ollama-toolfix.ai.svc.cluster.local"
   - name: OLLAMA_MODEL
     value: "gemma4:26b-mlx"
 ```
@@ -68,7 +68,7 @@ env:
 ```yaml
 env:
   - name: OPENAI_BASE_URL
-    value: "http://192.168.30.111:11434/v1"
+    value: "http://ollama-toolfix.ai.svc.cluster.local/v1"
   - name: OPENAI_MODEL
     value: "gemma4:26b-mlx"
 ```

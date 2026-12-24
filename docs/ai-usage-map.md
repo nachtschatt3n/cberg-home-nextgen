@@ -19,6 +19,14 @@ Ports 11435 and 11436 are no longer in use.
 
 ### All Consumers
 
+**Route (2026-12-24):** cluster apps reach Ollama through `ollama-toolfix`
+(`http://ollama-toolfix.ai.svc.cluster.local`, two replicas, one `access` log line per request;
+`runbooks/ollama-toolfix-callers.py` sums them per caller). Not yet or never on
+it: Home Assistant (its own session makes the change), Open WebUI (the address
+in use is a database connection), Headlamp (called from the browser) and
+bank-refresh (runs on the Mac). Sends nothing today: The Ninth Banner (AI
+offline), LibreChat and hermes-agent (decommissioned).
+
 > **Completeness warning (2026-09-04).** This table was found to be MISSING
 > three live consumers — `sure`, `hermes-agent` (decommissioned 2026-10-04) and `ha-ai-harness` (decommissioned 2026-10-19) — during
 > the GGUF→MLX migration. Sure alone was ~85% of the day's load. Do NOT treat
