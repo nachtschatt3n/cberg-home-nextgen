@@ -1338,7 +1338,8 @@ spec:
                   // tool_call arguments as an object, Ollama demands a JSON string, so
                   // direct calls 400 on every tool-using turn and the local fallback was
                   // useless whenever Codex hit its quota. Plain-chat consumers (e.g. the
-                  // briefing translator) keep using OLLAMA_BASE directly.
+                  // briefing translator) use OLLAMA_BASE, which also points at the
+                  // proxy since 2026-12-24 so every cluster caller is logged there.
                   const ollamaBase = process.env.OLLAMA_PROVIDER_BASE
                     || 'http://ollama-toolfix.ai.svc.cluster.local/v1';
                   const ollamaKey = process.env.OLLAMA_API_KEY || 'ollama';
@@ -3216,7 +3217,7 @@ spec:
               - name: GATEWAY_PORT
                 value: "18789"
               - name: OLLAMA_BASE
-                value: "http://192.168.30.111:11434/v1"
+                value: "http://ollama-toolfix.ai.svc.cluster.local/v1"
               - name: OLLAMA_MODEL
                 value: "gemma4:26b-mlx"
               - name: OLLAMA_API_KEY
