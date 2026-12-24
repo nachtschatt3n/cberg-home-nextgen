@@ -237,6 +237,10 @@ python3 runbooks/policy-cli.py sec add \
     --note 'app is read-only; auth handled by app itself'
 ```
 
+If the app's hostname is not under the cluster domain, add a second entry with the exact
+pair `<route-name>=<hostname>`. The route name alone accepts the exposure, not a foreign
+hostname, so any other foreign host on that route still raises.
+
 ---
 
 ## 6) Verification Tests

@@ -661,6 +661,19 @@ def _dominant_author_email() -> str:
         return ""
 
 
+def off_domain_routes(ext_hosts, domain: str, accepted) -> list[tuple[str, str, str]]:
+    """Pure: external (ns, name, host) rows whose host is outside `domain`.
+
+    A foreign host is accepted only as the exact pair `<route>=<host>` in
+    security_acceptances. The bare route name (which accepts the exposure) is
+    deliberately not enough: an accepted route that gains another foreign
+    host must still raise.
+    """
+    return [(ns, name, host) for ns, name, host in ext_hosts
+            if domain and host and not host.endswith(domain)
+            and f"{name}={host}" not in accepted]
+
+
 def redact(text: str) -> str:
     """Replace all sensitive literals with bracketed placeholders."""
     for key, val in _sensitive.items():
@@ -4554,9 +4567,8 @@ def s8_external_exposure() -> tuple[str, Findings, str]:
         misconfigured: list[str] = []
         missing_extdns: list[str] = []
 
-        for ns, name, host in ext_hosts:
-            if domain and host and not host.endswith(domain):
-                misconfigured.append(f"`{ns}/{name}`: host {redact(host)} not under SECRET_DOMAIN")
+        for ns, name, host in off_domain_routes(ext_hosts, domain, ACCEPTED):
+            misconfigured.append(f"`{ns}/{name}`: host {redact(host)} not under SECRET_DOMAIN")
 
         # DNS TRACEABILITY MOVED TO THE GATEWAY. For --source=gateway-httproute,
         # external-dns reads the target from the PARENT GATEWAY and silently
