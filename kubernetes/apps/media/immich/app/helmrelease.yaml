@@ -31,7 +31,6 @@ spec:
   values:
     controllers:
       main:
-        replicas: 0
         strategy: Recreate
         pod:
           annotations:
