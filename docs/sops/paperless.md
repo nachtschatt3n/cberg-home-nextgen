@@ -1,8 +1,8 @@
 # SOP: Paperless-ngx Document Management
 
 > Description: Operating standard for paperless-ngx and its full ingestion pipeline — Epson ES-580W scanner → SMB inbox → validator → consume, email ingestion, native AI (LLM suggestions + RAG), OCR tuning, and library curation.
-> Version: `2026.12.24`
-> Last Updated: `2026-12-24`
+> Version: `2026.12.25`
+> Last Updated: `2026-12-25`
 > Owner: `paperless-agent` (global, `~/.claude/agents/paperless-agent.md`)
 
 ---
@@ -43,7 +43,7 @@ metadata curation.
 | CIFS shares | `//<NAS>/paperless_ngx` → `consume`, `media`, `export`, `log`, `inbox` — StorageClasses `cifs-paperless-*`, **reclaim=Retain** |
 | Scanner | Epson ES-580W `192.168.32.201` (IoT VLAN), duplex sheet-feed; SMB destination in panel **Presets** |
 | Mail | document mailbox @ `imap.gmx.net:993` (SSL); MailRule id 1 |
-| Native AI | `ai_enabled=True` · LLM suggestions `ollama`/`gemma4:26b-mlx`/`http://ollama-toolfix.ai.svc.cluster.local` (the Ollama proxy, since 2026-12-24; timeout 45s) · embeddings (RAG) `ollama`/`nomic-embed-text:latest`/same endpoint. **DB-stored** (`paperless.models.ApplicationConfiguration`), not GitOps — see §4a. paperless-gpt/paperless-ai retired 2026-08-24. |
+| Native AI | `ai_enabled=True` · LLM suggestions `ollama`/`gemma4:26b-mlx`/`http://ollama-toolfix.ai.svc.cluster.local` (the Ollama proxy, since 2026-12-24; timeout 900s) · embeddings (RAG) `ollama`/`bge-m3` (since 2026-12-25, was `nomic-embed-text:latest`)/same endpoint. **DB-stored** (`paperless.models.ApplicationConfiguration`), not GitOps — see §4a. paperless-gpt/paperless-ai retired 2026-08-24. |
 
 **OCR parallelism cap (rule, since 2026-11-16).** `PAPERLESS_THREADS_PER_WORKER`
 is handed to ocrmypdf as `jobs`; unset, it defaults to `floor(cpu_count /
@@ -148,7 +148,7 @@ ac.llm_model = 'gemma4:26b-mlx'
 ac.llm_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
 ac.llm_request_timeout = 900                    # operator choice 2026-12-24; code default is 120
 ac.llm_embedding_backend = 'ollama'             # LLMEmbeddingBackend: openai-like, huggingface, ollama
-ac.llm_embedding_model = 'nomic-embed-text:latest'
+ac.llm_embedding_model = 'bge-m3'              # since 2026-12-25 (was nomic-embed-text:latest)
 ac.llm_embedding_endpoint = 'http://ollama-toolfix.ai.svc.cluster.local'
 ac.save()
 "
@@ -157,9 +157,10 @@ ac.save()
 Current cluster state (set 2026-08-24, LLM model changed 2026-09-04, endpoint + timeout changed 2026-12-24):
 `ai_enabled=True`, `llm_backend=ollama`, **`llm_model=gemma4:26b-mlx`**,
 `llm_endpoint=http://ollama-toolfix.ai.svc.cluster.local`, **`llm_request_timeout=900`**,
-`llm_embedding_backend=ollama`, `llm_embedding_model=nomic-embed-text:latest`
-(already pulled/pinned on the shared Ollama host — used by AnythingLLM, AFFiNE,
-Nextcloud context_chat; see `docs/ai-usage-map.md`), `llm_embedding_endpoint`
+`llm_embedding_backend=ollama`, **`llm_embedding_model=bge-m3`** (1024 dim, no
+query/document prefixes; switched from `nomic-embed-text:latest` on 2026-12-25
+after a test on this library measured recall@5 ~0.55-0.59 vs ~0.35; the nomic
+index backup is `data/llmindex-nomic-backup-20261225.db`), `llm_embedding_endpoint`
 same as `llm_endpoint`. `llm_embedding_chunk_size`/`llm_context_size` left
 `null` — falls back to the built-in defaults (1024/8192) via
 `paperless/settings/__init__.py`.
@@ -176,8 +177,8 @@ GGUF tag (see `docs/ai-usage-map.md`) and the only one that never fires
 unattended — migrating it alone does not stop the GGUF being loaded.
 
 **What silently triggers a full RAG re-embed.** The LLM index is a sqlite-vec
-store (~2,900 chunks for the current library). A *full rebuild* re-embeds every
-chunk through `nomic-embed-text` and is slow; an *incremental* update only
+store (~3,800 chunks for the current library). A *full rebuild* re-embeds every
+chunk through the embedding model (`bge-m3`) and is slow; an *incremental* update only
 touches changed documents. The nightly `llm_index` task (02:10) is incremental.
 Three things silently escalate it to a full rebuild — check before changing
 anything AI-related:
@@ -512,3 +513,4 @@ AI titles on German docs; foreign-language invoices scoring low on a German dict
 | `2026.11.16` | 2026-11-16 | 6Gi OOMKill during a sequential payslip import (5-page doc, ocrmypdf "5 workers concurrently" under force mode). Root cause: `THREADS_PER_WORKER` unset defaults to cpu_count (18), so per-doc peak scaled with page count. Fix: `PAPERLESS_THREADS_PER_WORKER=2` + `TASK_WORKERS=1` explicit, limit 6Gi -> 8Gi, request 2Gi -> 3Gi; new cluster-wide `ContainerOOMKilled` alert. Added the "OCR parallelism cap" rule to §2 and updated the OOM troubleshooting row + verification test 5. |
 | `2026.12.24` | 2026-12-24 | `llm_endpoint` and `llm_embedding_endpoint` now point at the in-cluster `ollama-toolfix` proxy. Model, backend and context size unchanged (no re-index). |
 | `2026.12.24` | 2026-12-24 | `llm_request_timeout` 45 -> 900 (operator decision): suggestions took ~30-55 s and timed out at 45 s. Verified after the proxy switch: embeddings 3 s, a suggestion 29 s, `document_llmindex update` clean. |
+| `2026.12.25` | 2026-12-25 | RAG embedding model `nomic-embed-text:latest` -> `bge-m3` (operator choice; recall@5 ~0.55-0.59 vs ~0.35 on this library). Backed up the nomic index to `data/llmindex-nomic-backup-20261225.db`, then `document_llmindex rebuild`: 7 min, 1283 docs / 3803 chunks, `index_meta` dim 1024 / `embed_model=bge-m3`. Similar-doc retrieval and an AI suggestion verified afterwards. Rollback: restore the backup file and set `llm_embedding_model` back. |
