@@ -115,10 +115,12 @@ spec:
       OLLAMA_BASE_PATH: "http://ollama-toolfix.ai.svc.cluster.local"
       OLLAMA_MODEL_PREF: "gemma4:26b-mlx"
       OLLAMA_RESPONSE_TIMEOUT: "300000"
-      # Embedding — Ollama nomic-embed-text via same instance
+      # Embedding — Ollama bge-m3 (1024 dims) via same instance. Changing this
+      # by git does NOT reset LanceDB: reset the workspace vector database and
+      # re-embed its documents afterwards, or retrieval fails on dimension.
       EMBEDDING_ENGINE: "ollama"
       EMBEDDING_BASE_PATH: "http://ollama-toolfix.ai.svc.cluster.local"
-      EMBEDDING_MODEL_PREF: "nomic-embed-text:latest"
+      EMBEDDING_MODEL_PREF: "bge-m3:latest"
       EMBEDDING_MODEL_MAX_CHUNK_LENGTH: "2048"
       # Vector DB — embedded LanceDB (zero-config, stored in STORAGE_DIR)
       VECTOR_DB: "lancedb"

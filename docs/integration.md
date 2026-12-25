@@ -81,7 +81,7 @@ confirmed, so a claim can be re-checked rather than trusted.
 | App | Endpoint | Model | Provider Config | Verified |
 |-----|---------|-------|-----------------|----------|
 | sure | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` | **TWO places:** `OPENAI_MODEL` plain env in `helmrelease.yaml` (this one wins) **and** `OPENAI_MODEL` in `secret.sops.yaml`. Also `LLM_CONTEXT_WINDOW` (client-side cap) and `OPENAI_REQUEST_TIMEOUT`. | 2026-09-04, live pod env on `sure-web` + `sure-worker` |
-| anythingllm | `http://192.168.30.111:11434` | `gemma4:26b-mlx` + `nomic-embed-text:latest` | `OLLAMA_BASE_PATH`, `EMBEDDING_BASE_PATH` | 2026-09-04, live container env after restart |
+| anythingllm | `http://192.168.30.111:11434` | `gemma4:26b-mlx` + `bge-m3:latest` | `OLLAMA_BASE_PATH`, `EMBEDDING_BASE_PATH` | 2026-12-25, git; vector reset and re-embed pending |
 | openclaw | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` | `OLLAMA_BASE`, `OLLAMA_MODEL` | 2026-09-05, live `openclaw.json` on the PVC after restart |
 | next-ai-draw-io | `http://192.168.30.111:11434/api` | `gemma4:26b-mlx` | `AI_PROVIDER: "ollama"`, `OLLAMA_BASE_URL` | 2026-09-04, live pod env |
 | open-webui | `http://192.168.30.111:11434` | (all available) | `ollamaUrls` | 2026-09-05, `webui.db` config + `model` table |

@@ -43,7 +43,7 @@ the GGUF `gemma4:26b` unless its own owner has changed it.**
 | App | Namespace | Model | API Style | Migrated | Config Location |
 |-----|-----------|-------|-----------|----------|-----------------|
 | AnythingLLM | ai | `gemma4:26b-mlx` (LLM) | Native Ollama | git ✅ | `kubernetes/apps/ai/anythingllm/app/helmrelease.yaml:83` |
-| AnythingLLM | ai | `nomic-embed-text:latest` (embeddings) | Native Ollama | n/a | `kubernetes/apps/ai/anythingllm/app/helmrelease.yaml:87-88` |
+| AnythingLLM | ai | `bge-m3:latest` (embeddings; needs a vector reset and re-embed after the 2026-12-25 switch) | Native Ollama | n/a | `kubernetes/apps/ai/anythingllm/app/helmrelease.yaml:87-88` |
 | OpenClaw | ai | `gemma4:26b-mlx` | OpenAI `/v1` via `ollama-toolfix` | git ✅ | `kubernetes/apps/ai/openclaw/app/helmrelease.yaml` (env `OLLAMA_MODEL`, fallback rung, model catalog, memory-dreaming) **and** `skills-configmap.sops.yaml` (the model-switch skill) |
 | Next AI Draw.io | ai | `gemma4:26b-mlx` | Native Ollama `/api` | git ✅ | `kubernetes/apps/ai/next-ai-draw-io/app/helmrelease.yaml:37-40` |
 | **Sure** | **office** | `gemma4:26b-mlx` | OpenAI `/v1` via `ollama-toolfix` (chat and embeddings) | git ✅ | **TWO places:** `kubernetes/apps/office/sure/app/helmrelease.yaml` (`OPENAI_MODEL`, plain env — this one wins) **and** `secret.sops.yaml` (`OPENAI_MODEL`). Was absent from this table until 2026-09-04 despite being the largest single consumer. |
@@ -170,7 +170,8 @@ finite host default would not save you — one HA call re-pins whatever it loads
 |-------|-----------|
 | `gemma4:26b-mlx` | **Migrated:** AnythingLLM, OpenClaw, Next AI Draw.io, Sure, AFFiNE, Frigate NVR, Paperless-ngx; **native (never on GGUF):** Splitfairy, The Ninth Banner |
 | `gemma4:26b` (GGUF — **retired 2026-09-05**) | **Nothing autonomous requests it any more.** Remaining human-initiated path only: Headlamp (per-browser localStorage). (LibreChat's `fetch: true` picker was the other one until LibreChat was decommissioned 2026-10-04.) **Never re-point a consumer at this tag:** it needs 27.1 GiB (256k ctx alloc, `-np 2`, q8_0 KV) against the MLX build's 18.7 GiB — 45.8 of 48 GiB, so any state where both are requested is guaranteed to OOM. |
-| `nomic-embed-text:latest` | AnythingLLM (embeddings), Paperless-ngx (native AI RAG embeddings) |
+| `nomic-embed-text:latest` | Paperless-ngx (native AI RAG embeddings) |
+| `bge-m3:latest` | AnythingLLM (embeddings) |
 
 ---
 
