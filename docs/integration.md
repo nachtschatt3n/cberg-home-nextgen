@@ -86,9 +86,9 @@ confirmed, so a claim can be re-checked rather than trusted.
 | next-ai-draw-io | `http://192.168.30.111:11434/api` | `gemma4:26b-mlx` | `AI_PROVIDER: "ollama"`, `OLLAMA_BASE_URL` | 2026-09-04, live pod env |
 | open-webui | `http://192.168.30.111:11434` | (all available) | `ollamaUrls` | 2026-09-05, `webui.db` config + `model` table |
 | paperless-ngx (native AI) | `http://192.168.30.111:11434` | `gemma4:26b-mlx` + `nomic-embed-text:latest` | DB-stored `ApplicationConfiguration` row (`ai_enabled`/`llm_*`/`llm_embedding_*`), not GitOps — see `docs/sops/paperless.md` §4a. Retired `paperless-gpt`/`paperless-ai` sidecars 2026-08-24. | 2026-09-04, `ApplicationConfiguration` DB row |
-| affine | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` + `nomic-embed-text:latest` | OpenAI-compat copilot configmap | 2026-09-04, live ConfigMap JSON |
+| affine | `ollama-toolfix` `/v1` (configured, not used) | `gemma4:26b-mlx` + `bge-m3:latest` (configured, not used) | Copilot ConfigMap. **AFFiNE 0.27.x ignores these keys** (see the note below the table) | 2026-12-25, `embedding_workspace_states` + v0.27.4 source |
 | frigate-nvr | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` (in encrypted config) | `OPENAI_BASE_URL` | 2026-09-04, `/config/config.yml` read in-container after restart |
-| nextcloud | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` + `nomic-embed-text:latest` | NC UI: `integration_openai` + `context_chat` | 2026-09-04, `occ config:app:get` — all FOUR model keys |
+| nextcloud | `http://192.168.30.111:11434/v1` | `gemma4:26b-mlx` (no embeddings: `context_chat` has no backend, checked 2026-12-25) | NC UI: `integration_openai` | 2026-09-04, `occ config:app:get` — all FOUR model keys |
 | n8n | (UI-configured) | `gemma4:26b-mlx` | `ollamaApi` credential holds only the base URL; the MODEL is a per-node parameter in the workflow JSON. One node in `ai-sysadmin-agent` (inactive). | 2026-09-05, `workflow_entity` queried **through the SQLite driver** — see the WAL note below |
 | n8n | Cloud | OpenAI, Anthropic (cloud models) | n8n UI: `openAiApi`, `anthropicApi` credentials | n/a — cloud only |
 | home-assistant | `http://192.168.30.111:11434` | `gemma4:26b-mlx` (all integrations) | HA UI | 2026-09-05, ha-agent, confirmed with `/api/ps` snapshots |
@@ -97,6 +97,16 @@ confirmed, so a claim can be re-checked rather than trusted.
 | ninth-banner-5 | `http://192.168.30.111:11434` | `gemma4:26b-mlx` | `AI_PROVIDER=ollama`, `OLLAMA_URL`, `OLLAMA_MODEL` | 2026-11-17, helmrelease env (copy of the-ninth-banner) |
 | headlamp | `http://192.168.30.111:11434` | `gemma4:26b-mlx` | Headlamp UI: AI Assistant plugin | NOT VERIFIABLE — per-browser localStorage, no server-side config |
 | paperclip | Cloud | OpenAI API (cloud) | `OPENAI_API_KEY` in SOPS secret | n/a — cloud only |
+
+**AFFiNE copilot (2026-12-25):** AFFiNE 0.27.x reads only `copilot.enabled`,
+`copilot.byok.*` and `copilot.providers.profiles`. The `scenarios`,
+`providers.openai` and `providers.defaults` keys in our ConfigMap are ignored.
+No route exists, so both workspaces report `embedding_route_unavailable` and no
+embeddings are produced. The built-in managed embedding preset is fixed to
+`gemini-embedding-001`; a local model needs a per-workspace BYOK profile
+(workspace settings, stored in the database) with an OpenAI-compatible custom
+endpoint, which also requires `copilot.byok.allowCustomEndpoint` and
+`copilot.byok.allowPrivateEndpoint` in the ConfigMap. Not yet set up or tested.
 
 ### How to verify an app's model — and how NOT to
 

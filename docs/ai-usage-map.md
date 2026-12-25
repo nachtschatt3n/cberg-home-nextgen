@@ -16,6 +16,7 @@ Ports 11435 and 11436 are no longer in use.
 |-------|---------|
 | `gemma4:26b-mlx` | All LLM tasks (chat, reasoning, vision, voice). Multimodal (text + image). |
 | `nomic-embed-text:latest` | Text embeddings |
+| `bge-m3:latest` | Text embeddings (1024 dims); apps are moving to it from nomic |
 
 ### All Consumers
 
@@ -51,7 +52,7 @@ the GGUF `gemma4:26b` unless its own owner has changed it.**
 | Open WebUI | ai | (human picks per chat) | Native Ollama | **DB ❌** | Not settable from the manifest. `ui.default_models`, the `model` table's `is_active`, and `ollama.api_configs[].model_ids` (per-connection allow-list) all live in `webui.db` and are PersistentConfig — env only seeds a fresh DB. The GGUF stays pickable until an admin hides it. |
 | Paperless-ngx (native AI) | office | `gemma4:26b-mlx` (suggestions, 45s timeout) + `nomic-embed-text:latest` (RAG) | Native Ollama | **DB ✅** | DB-stored `ApplicationConfiguration`; migrated 2026-09-04 by paperless-agent — see `docs/sops/paperless.md` §4a |
 | Nextcloud | office | `gemma4:26b-mlx` | OpenAI `/v1` | **DB ✅** | Migrated 2026-09-04 via `occ config:app:set` — **all FOUR** keys (`default_completion_model_id`, `default_image_model_id`, `default_speech_model_id`, `default_stt_model_id`), not just the completion one. Verified by reading each back. |
-| Nextcloud | office | `nomic-embed-text:latest` (context_chat RAG) | OpenAI `/v1` | n/a | NC UI: `context_chat` app |
+| Nextcloud | office | none: `context_chat` has no backend, so nothing is embedded (checked 2026-12-25) | n/a | n/a | NC UI: `context_chat` app |
 | n8n | home-automation | `gemma4:26b-mlx` | Ollama (UI) | **DB ✅** | Migrated 2026-09-05. ONE node in the inactive `ai-sysadmin-agent` workflow; the `ollamaApi` credential holds only the base URL. Verified via `workflow_entity` **through the SQLite driver**: 14 workflows, 0 on the GGUF. A raw grep of the DB file says otherwise and is wrong — see the WAL/free-page note in `docs/integration.md`. |
 | Home Assistant | home-automation | `gemma4:26b-mlx` (chat + voice; the pipeline/entity name "Voice Gemma e2b" is a leftover cosmetic name) | Native Ollama | **UI ✅** | Migrated 2026-09-05 by ha-agent, confirmed with five `/api/ps` snapshots. Covers 2 Ollama subentries (both `gemma4:26b-mlx` since 2026-10-19, when `gemma4:e2b-mlx` was removed from the host) **and** three direct-HTTP scripts in the `/config` PVC that no integration list shows: `ai_person_check.py`, `ai_person_check_file.py` (**both vision**, `images:[b64]`), `ai_water_check.py`. **HA sends an explicit `num_ctx` and cannot omit it** — an unset value sends 8192, not the host default — so HA must move in lockstep with any `OLLAMA_CONTEXT_LENGTH` change or every call evicts and reloads the pinned model. All subentries set `keep_alive: -1`. |
 | Splitfairy | my-software-production | `gemma4:26b-mlx` — **vision** (receipt photos) + structured JSON | Native Ollama (`OLLAMA_URL`) | git ✅ | `kubernetes/apps/my-software-production/splitfairy/app/helmrelease.yaml` (env `OLLAMA_MODEL`). Client must NOT send `keep_alive` or a `num_ctx` other than 65536, should send `think: false`, a JSON **schema** in `format` (plain `"json"` truncates to one object), and use a >=120 s timeout. Added 2026-09-28. |
@@ -121,7 +122,7 @@ Nextcloud routes AI tasks through the `integration_openai` app.
 | Task Type | Provider | Model |
 |-----------|----------|-------|
 | text2text (all: chat, summary, translate, proofread, etc.) | integration_openai | `gemma4:26b-mlx` (after manual update) |
-| context_chat (RAG) | context_chat + files | `nomic-embed-text:latest` (embeddings) |
+| context_chat (RAG) | context_chat + files | none: no backend, nothing is embedded (checked 2026-12-25) |
 
 Nextcloud apps: `assistant` (3.3.0), `context_chat` (5.3.1), `integration_openai` (4.3.0)
 
@@ -169,7 +170,7 @@ finite host default would not save you — one HA call re-pins whatever it loads
 |-------|-----------|
 | `gemma4:26b-mlx` | **Migrated:** AnythingLLM, OpenClaw, Next AI Draw.io, Sure, AFFiNE, Frigate NVR, Paperless-ngx; **native (never on GGUF):** Splitfairy, The Ninth Banner |
 | `gemma4:26b` (GGUF — **retired 2026-09-05**) | **Nothing autonomous requests it any more.** Remaining human-initiated path only: Headlamp (per-browser localStorage). (LibreChat's `fetch: true` picker was the other one until LibreChat was decommissioned 2026-10-04.) **Never re-point a consumer at this tag:** it needs 27.1 GiB (256k ctx alloc, `-np 2`, q8_0 KV) against the MLX build's 18.7 GiB — 45.8 of 48 GiB, so any state where both are requested is guaranteed to OOM. |
-| `nomic-embed-text:latest` | AnythingLLM (embeddings), Nextcloud (context_chat RAG), AFFiNE (embeddings), Paperless-ngx (native AI RAG embeddings) |
+| `nomic-embed-text:latest` | AnythingLLM (embeddings), Paperless-ngx (native AI RAG embeddings) |
 
 ---
 

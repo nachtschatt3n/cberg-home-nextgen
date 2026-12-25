@@ -947,20 +947,20 @@ Collaborative workspace with AI copilot features.
 |---------|-------|
 | Endpoint | `http://192.168.30.111:11434/v1` |
 | LLM Model | `gemma4:26b-mlx` (coding, text gen, summarize, decisions) |
-| Embedding Model | `nomic-embed-text:latest` |
+| Embedding Model | `bge-m3:latest` configured, but **not used**: AFFiNE 0.27.x ignores these keys, see `docs/integration.md` |
 | Config | OpenAI-compatible provider in copilot configmap |
 
 **Configuration:** `kubernetes/apps/office/affine/app/configmap.yaml` (copilot section at ~line 52)
 
 ### Nextcloud (`office/nextcloud`)
 
-Nextcloud uses the `integration_openai` app plus `context_chat` for RAG with embeddings.
+Nextcloud uses the `integration_openai` app plus the `context_chat` app, which has no backend and embeds nothing.
 All configured through the Nextcloud admin UI. **Requires manual update.**
 
 | Integration | Model | Use Case |
 |------------|-------|----------|
 | integration_openai | `gemma4:26b-mlx` | Text gen, chat, summary, translate, proofread, headlines, topics |
-| context_chat | `nomic-embed-text:latest` | RAG embeddings for file-based context chat |
+| context_chat | none | No backend deployed, so nothing is embedded (checked 2026-12-25) |
 
 **Configuration:** NC admin UI > `integration_openai` app settings
 - Endpoint: `http://192.168.30.111:11434/v1`
