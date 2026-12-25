@@ -48,7 +48,7 @@ conflicts_with:
   - talos-power-tuning-ab  # (a)+(c) both talosctl apply-config on talos-machineconfig/k8s-nuc14-01..03; live config ambiguous
   - longhorn-1.13.0  # (c) either order: longhorn write burst lands in our promgate 1h WAL-fsync start gate, or our restarts blind its gates
   - talos-linux-1.14.6  # (b)+(d) rolls all 3 nodes + etcd 3.7.1->3.7.4; we re-plan AFTER the roll + >=24h zero-election soak
-  - float-tag-pinning  # (b) etcd restarts/node reboots under float-tag's helm upgrade and two rollouts
+  # 2026-12-25: dead ref float-tag-pinning removed (plan executed and retired)
   - flux-fleet-0.65.0  # (b)+(c) etcd restarts blind its window-start gate 2 a0 and 4.1/4.2 etcd-timeout attribution
   - flux-oci-chart-sources  # (b)+(c) etcd/apiserver restarts hit its 2(0) hard etcd gate run between releases
   - flux-reconciler-impersonation  # (b) etcd restarts cost Flux leader election; breaks gates C1/C3 and its reconcile-based revert
@@ -57,20 +57,20 @@ conflicts_with:
   - intel-fleet-0.37.3  # (b)+(c) etcd restarts threaten phase B leader lease d1c7b6d5.intel.com and blind its 2.00 etcd gate
   - kube-prometheus-stack-94.7.1  # (b) etcd restarts provoke helm-controller restarts; kps pre-check 3 refuses within 60 min
   - longhorn-priority-class-critical  # (b)+(c) etcd restarts blind its 2.3 start gate and ~320 attach/scale writes
-  - makemkv-26.12.2  # (b) restarts etcd/apiserver on all 3 CP nodes under any co-tenant
+  # 2026-12-25: dead ref makemkv-26.12.2 removed (plan executed and retired)
   - mealie-3.32.0  # (b) etcd restarts under mealie's Flux apply, Recreate roll and 3.6/4.x gates
   - music-assistant-server-2.11.2  # (b) etcd restarts stall the apiserver during its Recreate roll and V1-V6 gates
   - media-naming-p3  # (b) etcd restarts under its mnp3 ConfigMap/Job create/delete, rollback-input capture and 4(e) gates
   - memgraph-3.15.0  # (b) etcd restarts stall apiservers under memgraph HR upgrade, Recreate re-attach, 4.2/4.5 reads
   - nextcloud-mcp-0.263.0  # (b) etcd restarts stall apiserver/VIP for its 4.1 Flux Ready and 4.2 imageID gates
-  - nextcloud-notify-push-35.0.4  # (b) etcd restarts under helmrelease/nextcloud upgrade with temporary values; blinds G1-G9
-  - open-webui-0.14.0  # (b)+(c) etcd restarts blind its 2.9 ETCD_GATE (EtcdLeaseRenewalErrorsHigh)
+  # 2026-12-25: dead ref nextcloud-notify-push-35.0.4 removed (plan executed and retired)
+  # 2026-12-25: dead ref open-webui-0.14.0 removed (plan executed and retired)
   - otbr-0.4.0  # (b) etcd/apiserver restarts + machine-config on k8s-nuc14-03 (otbr's pinned node) under its gates
   - otbr-thread-rcp-recovery  # (b) etcd restarts + talos-machineconfig/k8s-nuc14-03; its gates 4.3/4.8 unjudgeable
-  - otel-operator-0.29.1  # (b) etcd/apiserver stalls during its Helm upgrade = the 5.3 remediation trap
-  - pgvector-fleet-1.0.0  # (b) etcd restarts under its stage-2 Flux prune/recreate of immutable Jobs and git-revert rollback
+  # 2026-12-25: dead ref otel-operator-0.29.1 removed (plan executed and retired)
+  # 2026-12-25: dead ref pgvector-fleet-1.0.0 removed (plan executed and retired)
   - phonon-tts-0.10.1  # (b) etcd restarts confound its V1 gate (HR Ready + rendered image) and Recreate
-  - plex-1.43.6.11212  # (b) etcd restarts under plex's StatefulSet roll, G2 HR reconcile and rollback path
+  # 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
   - redis-fleet-8.12.2  # (b) etcd restarts make redis's wait_img applies read as NOT_ROLLED
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10  # (b) etcd/apiserver restarts under trmnl's HelmRelease upgrade and roll

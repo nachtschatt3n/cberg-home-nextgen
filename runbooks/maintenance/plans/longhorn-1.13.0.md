@@ -67,17 +67,17 @@ conflicts_with:
   - otbr-0.4.0                        # (a)+(c) same volume otbr-data; Recreate attach shifts $DETACHED census in gates 2.5/4.3/4.7
   - longhorn-priority-class-critical  # (a) same objects: helmrelease/longhorn values, longhorn-manager DS, CSI, instancemanagers, volumes
   - talos-power-tuning-ab             # (c)+(d) replica rebuild/IM load contaminates its A/B thermal gates; needs a quiet night between
-  - makemkv-26.12.2                   # (b) engine live-upgrade under makemkv-config, which its Recreate detaches/re-attaches
+  # 2026-12-25: dead ref makemkv-26.12.2 removed (plan executed and retired)
   - mealie-3.32.0                     # (a)+(b) its 4.4 restarts deploy/mealie as IO probe; engine upgrade under mealie volumes
   - media-naming-p3                   # (b) engine upgrade under media-server config volumes; its 4(b)/4(e) re-identification gates unjudgeable
   - memgraph-3.15.0                   # (b)+(a) engine live-upgrade of memgraph-data, the volume its Recreate detaches/re-attaches
   - nextcloud-mcp-0.263.0             # (b) engine upgrade under Nextcloud config/data/DB volumes its 4.5-4.9 contents gates read
-  - nextcloud-notify-push-35.0.4      # (b) storage swap under nextcloud-config/mariadb it writes; its 2.6 snapshots and 5.3 revert ride on it
-  - open-webui-0.14.0                 # (b) engine upgrade under open-webui-20g, sole copy of webui.db it migrates in place and may restore
-  - otel-operator-0.29.1              # (b) engine upgrade under Prometheus/ES PVCs; its 4.1/4.2/4.4 gates unjudgeable across it
-  - pgvector-fleet-1.0.0              # (b) engine upgrade under its 3 data volumes + loads backup target its restore proofs need
+  # 2026-12-25: dead ref nextcloud-notify-push-35.0.4 removed (plan executed and retired)
+  # 2026-12-25: dead ref open-webui-0.14.0 removed (plan executed and retired)
+  # 2026-12-25: dead ref otel-operator-0.29.1 removed (plan executed and retired)
+  # 2026-12-25: dead ref pgvector-fleet-1.0.0 removed (plan executed and retired)
   - phonon-tts-0.10.1                  # (b) engine upgrade under phonon-tts-model that must attach during its Recreate/V1/V3 gates
-  - plex-1.43.6.11212                 # (b) storage swap under plex-config holding the library DB plex migrates forward
+  # 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
   - redis-fleet-8.12.2                # (b) one-way engine upgrade under redis-data/tube-archivist-redis-data its legs remount
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (b) Longhorn control-plane swap under trmnl-ha-data (RWO, Recreate)

@@ -225,20 +225,14 @@ def test_unparseable_kustomization_fails_toward_enabled():
 
 
 def test_live_repo():
-    """The real tree as of 2026-10-05: the 16 ac7bf0e0 decommissions plus uzeit-de (2026-10-23)
-    and ninth-banner-preview (retired 2026-11-28)."""
+    """The real tree. The 17 apps decommissioned in October 2026 had their directories
+    removed on 2026-12-25, so only ninth-banner-preview (retired 2026-11-28) is still a
+    commented-out directory. The commented-out rule itself is covered by the fixtures."""
     d = disabled_names(REPO)
-    expected = {
-        "ai/hermes-agent", "ai/librechat", "home-automation/scrypted-nvr",
-        "office/actual-budget", "office/omni-tools",
-        "my-software-production/ninth-banner-preview",
-    } | {f"my-software-showcase/{a}" for a in (
-        "globalmobility", "holm-backend", "ibgastro", "inbewegung",
-        "kfa-medienarchiv", "mangold-smarthomeadvisor", "max-jung", "ordiga",
-        "see-edv-ibspm", "stepbystepguide", "zuhause-betreut", "uzeit-de")}
+    expected = {"my-software-production/ninth-banner-preview"}
     # Superset, not equality: a LATER decommission is legitimate. What must
     # never happen is an ACTIVE app being swept in.
-    check(expected <= d, f"all 16 decommissioned dirs detected (missing {sorted(expected - d)})")
+    check(expected <= d, f"every retired dir still in git is detected (missing {sorted(expected - d)})")
     for active in ("haarfabrik", "metaldyne", "u-zeit"):
         check(f"my-software-showcase/{active}" not in d, f"active showcase app {active} stays in scope")
     for active in ("office/affine", "office/nextcloud", "home-automation/zigbee2mqtt",

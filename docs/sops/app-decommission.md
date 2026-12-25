@@ -1,8 +1,8 @@
 # SOP: Application Decommission
 
 > Description: How to remove an application from the cluster for good — workloads, storage, databases, SSO objects, alerts, image automation, sweep policy rows, maintenance plans, source-repo automation and documentation — without losing data that was meant to be kept and without leaving inert config behind.
-> Version: `2026.10.04`
-> Last Updated: `2026-10-04`
+> Version: `2026.12.25`
+> Last Updated: `2026-12-25`
 > Owner: `cberg-home-ops`
 
 ---
@@ -40,7 +40,7 @@ objects deleted by hand.
 
 | Setting | Value |
 |---------|-------|
-| Removal mechanism | Comment out the app's `ks.yaml` line in `kubernetes/apps/<ns>/kustomization.yaml`; Flux prune removes the workloads |
+| Removal mechanism | Comment out the app's `ks.yaml` line in `kubernetes/apps/<ns>/kustomization.yaml`; Flux prune removes the workloads. When the operator confirms the app will not return, delete its directory, alert file, commented-out lines and Renovate ignore entry too (done for 17 apps on 2026-12-25); git history keeps them |
 | App directory | **Kept** in the repo (commented-out entry) so a revert restores it; doc-check counts directories, so counts do not change |
 | Storage rule | `docs/sops/storage-safety.md` — read before any PV/PVC delete; CIFS deletes are object-only |
 | SSO source of truth | `kubernetes/apps/kube-system/authentik/app/configmap.sops.yaml` (blueprint, 2-stage removal) |

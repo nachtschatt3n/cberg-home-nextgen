@@ -10,6 +10,12 @@ Plans are transient: once `status: executed` (and the change is in `main`),
 delete the file in the same commit that lands the upgrade — don't accumulate
 history here (git has it).
 
+97 executed or superseded plans were removed on 2026-12-25. Read one with
+`git show 66177aa4f:runbooks/maintenance/plans/<plan_id>.md`. A closed plan stays only
+when its `target:` or `current:` records a `DECLINED` bump, because
+`coverage.py plan_declines()` reads that decision (`authentik-pg18-lockstep`),
+or while a follow-up is still open.
+
 ## A plan can outlive its own work — check before every window
 
 `python3 runbooks/maintenance-plan.py --verify` flags plans whose target version

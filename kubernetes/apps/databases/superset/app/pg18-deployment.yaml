@@ -11,7 +11,7 @@
 # BackupVolume/superset-pg-data-26df02ea would cascade-delete it. The restore MUST
 # reset every local db-provider Admin account before Superset serves traffic,
 # because it predates the 2026-09-08 credential rotation.
-# See §6 of runbooks/maintenance/plans/superset-pg-decommission.md.
+# See §6 of git show 66177aa4f:runbooks/maintenance/plans/superset-pg-decommission.md.
 # This is now the only live metadata DB — nothing else serves DB_HOST.
 apiVersion: apps/v1
 kind: Deployment

@@ -59,17 +59,17 @@ conflicts_with:
   - grafana-14.9.0                    # (b) apply-identity swap under its Step 4 reconcile + git-revert
   - intel-fleet-0.37.3                # (b) identity swap + new RBAC in kube-system under its HRs
   - kube-prometheus-stack-94.7.1      # (b) restarts helm-controller; (c) breaks its pre-check 3
-  - makemkv-26.12.2                   # (b) swaps identity for media ns under its delivery + revert
+  # 2026-12-25: dead ref makemkv-26.12.2 removed (plan executed and retired)
   - mealie-3.32.0                     # (b) swaps identity for office ns under its HR + revert
   - memgraph-3.15.0                   # (b) swaps identity for databases ns under its HR upgrade
   - nextcloud-mcp-0.263.0             # (b) rolls controllers + identity under its apply + git-revert
-  - nextcloud-notify-push-35.0.4      # (b) rolls controllers + office identity under its nextcloud HR upgrade
-  - open-webui-0.14.0                 # (b) swaps ai apply identity under its forward-only HR + revert
+  # 2026-12-25: dead ref nextcloud-notify-push-35.0.4 removed (plan executed and retired)
+  # 2026-12-25: dead ref open-webui-0.14.0 removed (plan executed and retired)
   - otbr-0.4.0                        # (b) flips home-automation identity; (c) not-Ready==0 gate confounded
-  - otel-operator-0.29.1              # (b) restarts controllers + identity under its HR upgrade
+  # 2026-12-25: dead ref otel-operator-0.29.1 removed (plan executed and retired)
   - paperclip-26.04                   # (b) swaps ai apply identity under its HR + git-revert
-  - pgvector-fleet-1.0.0              # (b) rolls controllers + databases/office identity under its HRs
-  - plex-1.43.6.11212                 # (b) swaps media identity under its HR, G2 gate + git-revert
+  # 2026-12-25: dead ref pgvector-fleet-1.0.0 removed (plan executed and retired)
+  # 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
   - redis-fleet-8.12.2                # (a)+(b) same HR download/tube-archivist-redis; identity swap
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (b) swaps identity applying helmrelease/trmnl-ha

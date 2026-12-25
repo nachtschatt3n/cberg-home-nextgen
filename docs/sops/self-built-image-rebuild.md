@@ -126,7 +126,7 @@ These are the mistakes this SOP exists to prevent. Read them before starting.
    constraint genuinely originates in the framework's range does this become a
    framework major — then **stop** and split it into its own maintenance-window
    plan rather than stretching the rebuild's risk envelope.
-   Real framework pin: `runbooks/maintenance/plans/harness-frontend-vite7.md`
+   Real framework pin: `git show 66177aa4f:runbooks/maintenance/plans/harness-frontend-vite7.md`
    (F-9f752afd — vite 6 genuinely pins `esbuild ^0.25.0`). Counter-example that
    looked identical and wasn't: commit `8882e3eb`, where the app was already on
    vite 7, did not build with vite at all (plain `npx esbuild`; vite was only a
@@ -295,7 +295,7 @@ HTTP health probe.**
 | pellet-price-monitor | pellet-price-monitor | S | scheduled-rebuild.yml | manual sha | MANUAL | no probes |
 | harness-home-server / -frontend | ha-ai-harrnes | V | scheduled-rebuild.yml | manual `0.5.4-alpha` | MANUAL | no probes |
 | ai-sre | ai-sre | V (was `weekly-<date>`, not selectable) | scheduled-rebuild.yml | manual `2.1.5` | MANUAL | security tooling with cluster credentials |
-| nextcloud-mcp-server | nextcloud-mcp-server (fork, branch `cberg`) | V-like: `<upstream>-fixN` from tag `cberg-<upstream>-fixN`; weekly rebuild `<upstream>-fixN-b<date>` + `weekly` | cberg-image.yml (push tag + schedule) | manual tag@digest | MANUAL | not Renovate-tracked; rebase onto each upstream release by hand, drop the patch once upstream issue #2023 is fixed (procedure: `runbooks/maintenance/plans/nextcloud-mcp-0.229.1.md` section 0) |
+| nextcloud-mcp-server | nextcloud-mcp-server (fork, branch `cberg`) | V-like: `<upstream>-fixN` from tag `cberg-<upstream>-fixN`; weekly rebuild `<upstream>-fixN-b<date>` + `weekly` | cberg-image.yml (push tag + schedule) | manual tag@digest | MANUAL | not Renovate-tracked; rebase onto each upstream release by hand, drop the patch once upstream issue #2023 is fixed (procedure: `git show 66177aa4f:runbooks/maintenance/plans/nextcloud-mcp-0.229.1.md` section 0) |
 | oc8-backend / -frontend | oc8 (fork) | S (rebuilds the newest `oc8home-*` tag) | scheduled-rebuild.yml | manual sha@digest | MANUAL | chart and images must describe the same commit |
 | opencode-web-devcontainer | opencode-web-devcontainer | S | scheduled-rebuild.yml | manual sha | MANUAL | live dev sessions; a roll kills them |
 | sweep-dashboard | this repo, `containers/sweep-dashboard` | S (7hex = last commit touching the dir) | `.github/workflows/sweep-dashboard.yaml` | manual sha (plain Deployment) | MANUAL | no Helm rollback gate |
@@ -542,7 +542,7 @@ reconcile — never patch the Deployment directly (GitOps rule).
   Check `lastPushCommit` before assuming a published tag was rolled out.
 - `docs/sops/vulnerability-disclosure.md` — **read before writing any CVE detail into a committed file**
 - `runbooks/coverage.py` — image-matched REBUILD lane (`SELF_BUILT_REPO_PREFIXES`), `SELF_BUILT` fallback set
-- `runbooks/maintenance/plans/harness-frontend-vite7.md` — worked example of trap 5
+- `git show 66177aa4f:runbooks/maintenance/plans/harness-frontend-vite7.md` — worked example of trap 5
 - Commits: `fb821821` (harness rebuild), `10adb8d6` (absenty plan),
   `1e160d5e` (GHCR token for trivy — the scan blind spot that hid all of this)
 

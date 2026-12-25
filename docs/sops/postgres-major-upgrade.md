@@ -171,7 +171,7 @@ nothing goes wrong.
   owned by it and would cascade. The restore MUST reset every local db-provider
   Admin account before Superset serves traffic (that backup predates the
   2026-09-08 credential rotation). Full procedure: §6 of
-  `runbooks/maintenance/plans/superset-pg-decommission.md`.
+  `git show 66177aa4f:runbooks/maintenance/plans/superset-pg-decommission.md`.
 - **`PGDATA` pinned inside the mount**, `/var/lib/postgresql/data/pgdata`, per
   §5 — the whole reason this SOP exists. `POSTGRES_INITDB_ARGS` was dropped
   because PG18 enables data checksums by default, and that was **asserted with
@@ -332,7 +332,7 @@ a rollback — you have a file.
 
 - [`mariadb-major-upgrade.md`](mariadb-major-upgrade.md) — sibling SOP
 - [`verification-contents-not-shape.md`](verification-contents-not-shape.md) — why "it started" is not evidence
-- `runbooks/maintenance/plans/paperclip-postgresql-18.6.md` — the plan this was found in (carries a DO-NOT-EXECUTE header until reworked)
+- `git show 66177aa4f:runbooks/maintenance/plans/paperclip-postgresql-18.6.md` — the plan this was found in (carries a DO-NOT-EXECUTE header until reworked)
 
 ## Version History
 

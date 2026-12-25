@@ -488,29 +488,25 @@ quarterly.
 posture, and Homepage group lives in [`docs/applications.md`](docs/applications.md),
 which is the authoritative per-namespace count; this section is a category-level map.
 
-> **Decommissioned 2026-10-04 (operator):** hermes-agent, librechat, scrypted-nvr,
-> actual-budget, omni-tools and 11 showcase apps (all but haarfabrik, metaldyne,
-> u-zeit, uzeit-de) are commented out of their namespace kustomizations. Their
-> directories stay in the repo, so the per-namespace counts below still include them.
->
-> **Decommissioned 2026-10-23 (operator):** the showcase app uzeit-de (EOL PHP) is
-> commented out of its namespace kustomization; directory kept, volumes retained.
+> **Decommissioned 2026-10-04 and 2026-10-23 (operator):** hermes-agent, librechat,
+> scrypted-nvr, actual-budget, omni-tools and 12 showcase apps. Their manifests were
+> removed on 2026-12-25; restore them from git history (last commit with them: `66177aa4f`).
 >
 > **Retired 2026-11-28 (owner):** ninth-banner-preview (the v0.6 art-line preview) is
 > commented out of its namespace kustomization at the v0.6.7 cutover (the main host
 > the-ninth-banner now runs v0.6); directory kept, its feedback database kept.
 
-### 🤖 AI (`ai` — 11)
-ai-sre · anythingllm · gods-eye-view · hermes-agent · librechat · mcpo ·
+### 🤖 AI (`ai` — 9)
+ai-sre · anythingllm · gods-eye-view · mcpo ·
 next-ai-draw-io · oc8 · open-webui · openclaw · paperclip
 
 > **External Ollama** on Mac Mini M4 Pro (`192.168.30.111:11434`, gemma 4 +
 > Metal). Provides OpenAI-compatible endpoints to the cluster.
 
-### 🏠 Home Automation (`home-automation` — 21)
+### 🏠 Home Automation (`home-automation` — 20)
 dashcast · esphome · frigate-nvr · home-assistant · iobroker ·
 matter-server · mosquitto · mqttx-web · music-assistant-server · n8n ·
-node-red · otbr · pallet-price-monitor · scrypted-nvr · solarfocus-scraper ·
+node-red · otbr · pallet-price-monitor · solarfocus-scraper ·
 teslamate · traccar · trmnl-ha · wyoming-stt · zero-export-controller · zigbee2mqtt
 
 ### 🗄️ Databases (`databases` — 13)
@@ -523,9 +519,9 @@ docs-site · eck-operator · edot-collector · elasticsearch · grafana · headl
 kibana · kube-prometheus-stack · otel-operator · prometheus-blackbox-exporter ·
 prometheus-pushgateway · sweep-dashboard · unpoller · uptime-kuma
 
-### 📄 Office & Productivity (`office` — 11)
-actual-budget · affine · arag-web · mealie · nextcloud · nextcloud-mcp ·
-omni-tools · paperless-ngx · penpot · sure · vaultwarden
+### 📄 Office & Productivity (`office` — 9)
+affine · arag-web · mealie · nextcloud · nextcloud-mcp ·
+paperless-ngx · penpot · sure · vaultwarden
 
 ### 🎬 Media (`media` — 6)
 immich · jellyfin · library-tools · makemkv · memory-machine · plex
@@ -574,12 +570,10 @@ reloader · spegel
 - absenty-build-runners: image-build runners for a private repo (ARC scale set `absenty-build-k8s`, no idle pod)
 - rainbow-rescue-build-runners: image-build runners for a private repo (ARC scale set `rainbow-rescue-build-k8s`, no idle pod)
 
-### 🏢 Showcase applications (`my-software-showcase` — 15)
+### 🏢 Showcase applications (`my-software-showcase` — 3)
 Legacy/customer-facing apps kept running for reference. All internal-only:
 
-globalmobility · haarfabrik · holm-backend · ibgastro · inbewegung ·
-kfa-medienarchiv · mangold-smarthomeadvisor · max-jung · metaldyne · ordiga ·
-see-edv-ibspm · stepbystepguide · u-zeit · uzeit-de · zuhause-betreut
+haarfabrik · metaldyne · u-zeit
 
 ### 🔍 Utilities (`tools/`)
 - **[SNMP Temperature Scanner](tools/snmp-temp-scan.sh)** — discovers

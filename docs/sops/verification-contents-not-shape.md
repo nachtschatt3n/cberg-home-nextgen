@@ -372,7 +372,7 @@ When writing or vetting a Verification section:
 
 ### Example A — the good one (reference implementation)
 
-`runbooks/maintenance/plans/superset-pg-cutover.md` §3 step 4 dumps exact
+`git show 66177aa4f:runbooks/maintenance/plans/superset-pg-cutover.md` §3 step 4 dumps exact
 per-table counts from **both** databases, diffs them, and refuses to repoint on
 any output — and it does this while Superset is scaled to 0, i.e. before the
 cutover. Its §4(e) then names the human check as *"THE load-bearing check"*.

@@ -154,9 +154,8 @@ check("compared / skipped / unparseable are all accounted for",
 idx = dc._route_owner_index()
 check("real owner index: declared HelmRelease/Kustomization names resolve to their app dir",
       idx.get(("home-automation", "frigate")) == "frigate-nvr"
-      and idx.get(("home-automation", "scrypted")) == "scrypted-nvr"
       and idx.get(("flux-system", "flux-instance")) == "flux-operator",
-      f"{ {k: idx.get(k) for k in (('home-automation', 'frigate'), ('home-automation', 'scrypted'), ('flux-system', 'flux-instance'))} }")
+      f"{ {k: idx.get(k) for k in (('home-automation', 'frigate'), ('flux-system', 'flux-instance'))} }")
 check("real owner index: a grouping dir's ks.yaml maps its children to the CHILD, not the grouping dir",
       idx.get(("network", "adguard-home")) == "adguard-home", f"{idx.get(('network', 'adguard-home'))}")
 real_claims = dc._doc_exposure_claims((ROOT / "docs" / "applications.md").read_text())

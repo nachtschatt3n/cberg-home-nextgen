@@ -48,7 +48,7 @@ conflicts_with:
   - intel-fleet-0.37.3                  # (c) intel-gpu-plugin rolls twice; gate 4.3 ab-works.py --check unjudgeable
   - longhorn-1.13.0                     # (c)+(d) replica rebuild load on 01/03 skews CI-timing/thermal gates; quiet night between
   - phonon-tts-0.10.1                    # (c) its V3 TTFA/RTF perf gates unjudgeable while an EPP/RAPL variant is live
-  - plex-1.43.6.11212                   # (c) plex on nuc14-01: post-start analysis load voids that node's variant power/thermal reading
+  # 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
   - talos-linux-1.14.6                  # (a)+(d) same 3 nodes machine config; A/B re-proven on new kernel in a later window
   - longhorn-priority-class-critical    # (b)+(c) restarts the storage layer + iGPU consumers under the A/B; gate 4.3
 security_ref: null

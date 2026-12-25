@@ -124,7 +124,7 @@ spec:
     # ONLY surviving pre-pg18 metadata copy, its source volume is gone so it can
     # never be re-taken, and deleting BackupVolume/superset-pg-data-26df02ea
     # would cascade-delete it. See §6 of
-    # runbooks/maintenance/plans/superset-pg-decommission.md.)
+    # git show 66177aa4f:runbooks/maintenance/plans/superset-pg-decommission.md.)
     # The bundled-chart volume superset-postgresql-data (postgres 14.17) was
     # decommissioned by the same plan; its pv.yaml / data-pvc.yaml /
     # longhorn-volume.yaml are gone from this folder. Its backups are GONE too

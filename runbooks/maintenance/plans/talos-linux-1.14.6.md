@@ -73,7 +73,7 @@ conflicts_with:
 - edot-collector-0.167.0   # (b)+(c) evicts sole edot replica; per-node kmsg gate 4.4 unjudgeable near a roll
 - envoy-gateway-1.10.1   # (b) drains compete for gateway PDB disruptions (s6.2) and restart pods s4.1-4.5 judge
 - etcd-timeouts-5000-500   # (b)+(d) etcd 3.7.1->3.7.4 under its etcd restarts; must follow Talos roll + >=24h soak
-- float-tag-pinning   # (b) drain before pin reschedules float-tag pods onto new floats, voiding digest premises
+# 2026-12-25: dead ref float-tag-pinning removed (plan executed and retired)
 - flux-fleet-0.65.0   # (b) restarts six Flux controllers (gate 4.4 asserts none) and etcd under gate 2 a0
 - flux-oci-chart-sources   # (b)+(c) restarts source-controller (cold cache) + rebuilds Longhorn under source migration
 - flux-reconciler-impersonation   # (b)+(c) restarts kustomize/helm-controller; breaks gates C1/C3 and the revert path
@@ -84,19 +84,19 @@ conflicts_with:
 - longhorn-1.13.0   # (b)+(d) roll under storage engine change; depends_on with >=2 green backups between
 - longhorn-priority-class-critical   # (b)+(c) restarts every instance-manager + rebuilds replicas under this storage change
 - mac-tooling-pins-2026-11   # (a) both edit .mise.toml and runbooks/auto-update-policy.yaml
-- makemkv-26.12.2   # (b) reboots evict makemkv (i915) and remount its Longhorn+CIFS volumes mid Recreate
+# 2026-12-25: dead ref makemkv-26.12.2 removed (plan executed and retired)
 - mealie-3.32.0   # (b) roll moves mealie + mealie-pg and their RWO volumes mid-window, restarts etcd
 - media-naming-p3   # (b) remounts CATASTROPHIC-tier media shares under in-flight renames; breaks 4(b)/4(e)
 - memgraph-3.15.0   # (b) roll + replica rebuild evicts memgraph's single RWO pod
 - nextcloud-mcp-0.263.0   # (b) node roll evicts nextcloud-mcp and Nextcloud, restarts etcd
-- nextcloud-notify-push-35.0.4   # (b) drain mid occ upgrade/rsync leaves Nextcloud stuck in maintenance, half-migrated DB
-- open-webui-0.14.0   # (b) reschedules open-webui-0 + RWO re-attach; voids 4.0 timing guard and 4.3/4.4 gates
+# 2026-12-25: dead ref nextcloud-notify-push-35.0.4 removed (plan executed and retired)
+# 2026-12-25: dead ref open-webui-0.14.0 removed (plan executed and retired)
 - otbr-0.4.0   # (b) reboots nuc14-03 (otbr's node), flushes host netfilter; voids 2.5 baseline + 4.x gates
 - otbr-thread-rcp-recovery   # (b)+(c) nuc14-03 reboot near scale-up reads as RCP failure in gates 4.3/4.5/4.6
-- otel-operator-0.29.1   # (b)+(c) recreates every daemon-collector pod; 4.4 per-node presence gate unattributable
-- pgvector-fleet-1.0.0   # (b) roll reboots nuc14-01 where all three pgvector servers run
+# 2026-12-25: dead ref otel-operator-0.29.1 removed (plan executed and retired)
+# 2026-12-25: dead ref pgvector-fleet-1.0.0 removed (plan executed and retired)
 - phonon-tts-0.10.1   # (b) reschedules phonon pod, invalidates V4 canary T0, re-attaches RWO model volume
-- plex-1.43.6.11212   # (b) reboots GPU node nuc14-01 (plex), remounts CIFS, rebuilds plex-config replicas
+# 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
 - redis-fleet-8.12.2   # (b) evicts redis pods + two durable RWO volumes mid-leg
 # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
 - talos-power-tuning-ab   # (a)+(d) same 3 nodes' machine config; A/B must re-baseline on new kernel in a later window

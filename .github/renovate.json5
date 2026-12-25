@@ -54,29 +54,8 @@
   // The three per-package approval rules below stay — each guards a coupled pin
   // that a single-file PR would break.
   "dependencyDashboardApproval": false,
-  // Decommissioned 2026-10-04: their ks.yaml is commented out of the namespace
-  // kustomization, so Flux deploys nothing from these dirs. The manifests are kept
-  // for restore. Renovate would still open PRs against them (dry-run measured
-  // hermes-agent and actual-budget branches). Remove an entry when its app is
-  // re-enabled.
   "ignorePaths": [
     "**/*.sops.*",
-    "kubernetes/apps/ai/librechat/**",
-    "kubernetes/apps/ai/hermes-agent/**",
-    "kubernetes/apps/home-automation/scrypted-nvr/**",
-    "kubernetes/apps/office/actual-budget/**",
-    "kubernetes/apps/office/omni-tools/**",
-    "kubernetes/apps/my-software-showcase/globalmobility/**",
-    "kubernetes/apps/my-software-showcase/holm-backend/**",
-    "kubernetes/apps/my-software-showcase/ibgastro/**",
-    "kubernetes/apps/my-software-showcase/inbewegung/**",
-    "kubernetes/apps/my-software-showcase/kfa-medienarchiv/**",
-    "kubernetes/apps/my-software-showcase/mangold-smarthomeadvisor/**",
-    "kubernetes/apps/my-software-showcase/max-jung/**",
-    "kubernetes/apps/my-software-showcase/ordiga/**",
-    "kubernetes/apps/my-software-showcase/see-edv-ibspm/**",
-    "kubernetes/apps/my-software-showcase/stepbystepguide/**",
-    "kubernetes/apps/my-software-showcase/zuhause-betreut/**"
   ],
   "flux": {
     "managerFilePatterns": ["/(^|/)kubernetes/.+\\.ya?ml(?:\\.j2)?$/"]

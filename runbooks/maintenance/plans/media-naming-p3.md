@@ -27,7 +27,7 @@ touches:
 depends_on: []   # NFO backfill EXECUTED 71e6ac58 (stage plan retired).
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - plex-1.43.6.11212                 # (a)+(c) both write the Plex library DB on plex-config; Plex G4 counts gate moves
+  # 2026-12-25: dead ref plex-1.43.6.11212 removed (plan executed and retired)
   - talos-linux-1.14.6                # (b) rolls every node; remounts media shares mid-rename, breaks 4(b)/4(e)
   - longhorn-priority-class-critical  # (b) detaches all Longhorn vols incl. plex/jellyfin config; 4(b)/4(e) unjudgeable
   - longhorn-1.13.0                   # (b) one-way storage-engine upgrade under media-server config vols; 4(b)/4(e)

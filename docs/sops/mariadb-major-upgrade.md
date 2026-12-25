@@ -133,7 +133,7 @@ no chart). Proven twice: 11.8.9 -> 12.3.3, then 12.3.3 -> 13.0.2 (executed
    a downgraded image refuses the converted datadir. Restore with
    `--default-character-set=utf8mb4` on the way in as well.
 
-Plan files: `runbooks/maintenance/plans/paperless-db-13.0.2.md` holds the full
+Plan files: `git show 66177aa4f:runbooks/maintenance/plans/paperless-db-13.0.2.md` holds the full
 step-by-step scripts (§3.2 dump proof, §3.3 baselines, §4 assertions).
 
 ## Examples

@@ -25,7 +25,7 @@ spec:
     # Home Assistant 2026.12 "Next-generation voice" (Labs): a second opinion on
     # the wake word, no wake sound, better end-of-command detection. It fails
     # open: with this pod down the satellites behave exactly as before.
-    # Plan: runbooks/maintenance/plans/ha-voice-next-gen.md
+    # Plan: git show 66177aa4f:runbooks/maintenance/plans/ha-voice-next-gen.md
     #
     # ClusterIP ONLY. The stream is unencrypted microphone audio, so there is
     # deliberately no HTTPRoute and no LoadBalancer. Home Assistant (hostNetwork,

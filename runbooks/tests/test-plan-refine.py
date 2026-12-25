@@ -152,7 +152,7 @@ rows = [
 # block tests the retarget logic, not the status filter (that is covered by the
 # status_override cases), so a retired fixture is refined as if it were a draft.
 _RETIRED = ("executed", "superseded", "reference")
-_live_status = {p: str(pr.fm_parse(pr.split_plan((PLANS / f"{p}.md").read_text())[0]).get("status"))
+_live_status = {p: str(pr.fm_parse(pr.split_plan(next(Path(d2).rglob(f"{p}.md")).read_text())[0]).get("status"))
                 for p in ("redisinsight-3.10", "coredns-1.50.5")}
 cfg, plans, texts, reports, new_texts, degraded, ok, el = run(
     d2, rows, status_override={p: "draft" for p, s in _live_status.items() if s in _RETIRED})

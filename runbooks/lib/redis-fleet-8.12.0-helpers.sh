@@ -1,4 +1,4 @@
-# redis-fleet-8.12.0-helpers.sh -- shell helpers of maintenance plan redis-fleet-8.12.0 (runbooks/maintenance/plans/redis-fleet-8.12.0.md).
+# redis-fleet-8.12.0-helpers.sh -- shell helpers of maintenance plan redis-fleet-8.12.0 (git show 66177aa4f:runbooks/maintenance/plans/redis-fleet-8.12.0.md).
 #
 # SOURCE it from the repo root, in EVERY tool call (shell state does not survive separate calls):
 #     cd /Users/mu/code/cberg-home-nextgen && source runbooks/lib/redis-fleet-8.12.0-helpers.sh
