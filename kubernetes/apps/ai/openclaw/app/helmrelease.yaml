@@ -1231,6 +1231,52 @@ spec:
                 # comes from OLLAMA_API_KEY / models.json / the SQLite profile,
                 # so nothing is seeded here any more.
 
+                # MEMORY EMBEDDING MODEL SWITCH (2026-12-25): nomic-embed-text (768 dim)
+                # -> bge-m3 (1024 dim), chosen for all apps. The stored vectors are
+                # model-specific, so the index must be rebuilt, and `openclaw memory
+                # index` refuses while a Gateway owns the state dir. This init runs
+                # before the Gateway (and outside the app's liveness probe), so it is
+                # the one place a full rebuild can run. Gated by a marker: runs once per
+                # model. Backs up every agent DB first. Failure is NOT fatal: the
+                # Gateway still boots and vector search stays off until a rebuild runs.
+                # Re-run: delete the marker and restart.
+                # Rollback: restore the backup dir below and set the seed + marker back.
+                MEM_MODEL="bge-m3"
+                MEM_MARKER=/home/node/.openclaw/.memory-embed-model
+                if [ -x /home/node/.openclaw/bin/openclaw ] && [ -f /home/node/.openclaw/openclaw.json ] \
+                   && [ "$(cat "$MEM_MARKER" 2>/dev/null || true)" != "$MEM_MODEL" ]; then
+                  MEM_TS=$(date +%Y%m%d_%H%M%S)
+                  MEM_BK=/home/node/.openclaw/backups/memory-embed-$MEM_TS
+                  echo "Memory embeddings -> $MEM_MODEL: backing up agent DBs to $MEM_BK"
+                  mkdir -p "$MEM_BK"
+                  for d in /home/node/.openclaw/agents/*/agent; do
+                    a=$(basename "$(dirname "$d")")
+                    mkdir -p "$MEM_BK/$a"
+                    cp -p "$d"/openclaw-agent.sqlite* "$MEM_BK/$a/" 2>/dev/null || true
+                  done
+                  cp -p /home/node/.openclaw/openclaw.json "$MEM_BK/openclaw.json"
+                  chown -R 1000:1000 "$MEM_BK"
+                  # The app container's seed sets the same value on every boot; set it
+                  # here too so this rebuild already embeds with the new model.
+                  MEM_MODEL="$MEM_MODEL" node -e '
+                    const fs = require("fs"); const p = "/home/node/.openclaw/openclaw.json";
+                    const c = JSON.parse(fs.readFileSync(p, "utf8"));
+                    c.memory = c.memory || {};
+                    c.memory.search = Object.assign({}, c.memory.search, {
+                      provider: "ollama", model: process.env.MEM_MODEL,
+                      remote: { baseUrl: "http://ollama-toolfix.ai.svc.cluster.local" } });
+                    fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");'
+                  chown 1000:1000 /home/node/.openclaw/openclaw.json
+                  if runuser -u node -- env HOME=/home/node bash -c \
+                       'cd /home/node && timeout 2400 /home/node/.openclaw/bin/openclaw memory index --force --verbose'; then
+                    echo "$MEM_MODEL" > "$MEM_MARKER"
+                    chown 1000:1000 "$MEM_MARKER"
+                    echo "Memory index rebuilt with $MEM_MODEL"
+                  else
+                    echo "WARN: memory reindex with $MEM_MODEL failed; Gateway boots anyway, vector search off until rebuilt (backup: $MEM_BK)"
+                  fi
+                fi
+
                 echo "Fixing permissions..."
                 chown -R 1000:1000 /home/node/.openclaw
                 # Fix ownership of backward-compat symlink created during migration
@@ -1491,12 +1537,18 @@ spec:
                   // Codex ChatGPT-login token to api.openai.com/v1/embeddings, which rejects
                   // it (401 invalid_authentication; the token has no API scopes). It only
                   // worked for hours after a re-login, so the index went stale for weeks.
-                  // Use the local nomic-embed-text on the Ollama host instead: no key, no cost.
-                  cfg.agents.defaults.memorySearch = Object.assign({}, cfg.agents.defaults.memorySearch, {
+                  // Use a local embedding model on the Ollama host instead: no key, no cost.
+                  // 2026-12-25: bge-m3 (1024 dim) replaces nomic-embed-text. OpenClaw
+                  // 2026.11 reads memory.search; agents.defaults.memorySearch is the
+                  // legacy key doctor moves on boot, so writing it here changed nothing
+                  // live. The index rebuild for a model change runs in the init container.
+                  cfg.memory = cfg.memory || {};
+                  cfg.memory.search = Object.assign({}, cfg.memory.search, {
                     provider: 'ollama',
-                    model: 'nomic-embed-text:latest',
+                    model: 'bge-m3',
                     remote: { baseUrl: 'http://ollama-toolfix.ai.svc.cluster.local' },
                   });
+                  if (cfg.agents.defaults.memorySearch) delete cfg.agents.defaults.memorySearch;
                   // the chosen primary (any provider) is always allowlisted; openai refs
                   // additionally run on the codex harness (set just below)
                   cfg.agents.defaults.models = cfg.agents.defaults.models || {};
