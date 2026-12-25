@@ -142,7 +142,7 @@ spec:
                           - name: OC8_DEFAULT_MODEL
                             value: "gemma4:26b-mlx"
                           - name: OC8_DEFAULT_EMBEDDING_MODEL
-                            value: "nomic-embed-text"
+                            value: "bge-m3"
                           # Core i18n catalogs are baked at /app/i18n by our
                           # image; the setting resolves relative to WORKDIR.
                           - name: OC8_CORE_I18N_PATH
@@ -208,7 +208,7 @@ spec:
                           - name: OC8_DEFAULT_MODEL
                             value: "gemma4:26b-mlx"
                           - name: OC8_DEFAULT_EMBEDDING_MODEL
-                            value: "nomic-embed-text"
+                            value: "bge-m3"
                           - name: OC8_CORE_I18N_PATH
                             value: "/app/i18n"
 
@@ -302,7 +302,7 @@ spec:
                           - name: OC8_DEFAULT_MODEL_PROVIDER
                             value: "ollama"
                           - name: OC8_DEFAULT_EMBEDDING_MODEL
-                            value: "nomic-embed-text"
+                            value: "bge-m3"
 
   values:
     images:
@@ -310,11 +310,11 @@ spec:
         repository: ghcr.io/nachtschatt3n/oc8-backend
         # Built by our fork's CI; upstream publishes nothing. Digest-pinned
         # because GHCR does not enforce tag immutability.
-        tag: sha-3b79e23-b20261102@sha256:c733a57fc06c3b1c50028d520e5e63b24377d328d07e395f30d7d8f884a75db9
+        tag: sha-1fee0c0@sha256:77b60ee6a57dfb05c42e397fff1c7bcfb7e7e67542e6687d8adfbe5fdad5f67e
         pullPolicy: IfNotPresent
       frontend:
         repository: ghcr.io/nachtschatt3n/oc8-frontend
-        tag: sha-3b79e23-b20261102@sha256:4dcdfd15d01adc9b199de81640bcd7c37b5df4faa510b7515802a9756cd6caa6
+        tag: sha-1fee0c0@sha256:d6142c029a5223b67c651a4c169414dae7af7081df814dfbad79397cdf2f32bd
         pullPolicy: IfNotPresent
       redis:
         repository: redis

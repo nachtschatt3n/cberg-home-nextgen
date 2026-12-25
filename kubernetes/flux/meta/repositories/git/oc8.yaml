@@ -41,7 +41,7 @@ spec:
   interval: 1h
   url: https://github.com/nachtschatt3n/oc8
   ref:
-    tag: oc8home-2026.09.17
+    tag: oc8home-2026.12.25
   # The repo carries a full frontend + backend + docs tree; we need one chart
   # directory. `ignore` (applied when the artifact is built) rather than
   # sparseCheckout (applied during checkout): a bad pattern here degrades to an
