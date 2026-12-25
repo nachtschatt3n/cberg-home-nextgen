@@ -434,14 +434,14 @@ spec:
         # separate EMBEDDING_URI_BASE/EMBEDDING_ACCESS_TOKEN needed.
         - name: VECTOR_STORE_PROVIDER
           value: "pgvector"
-        # nomic-embed-text is the only embedding-capable model pulled on the
-        # Ollama host (confirmed via /api/tags) — mxbai-embed-large (Sure's
-        # default) is not pulled. embedding_length 768 per Ollama, must match
-        # EMBEDDING_DIMENSIONS (the vector_store_chunks column width).
+        # bge-m3 is the embedding model chosen for all apps (2026-12).
+        # embedding_length 1024 per Ollama, must match EMBEDDING_DIMENSIONS
+        # (the vector_store_chunks column width) — when the dimension changes,
+        # the vector_store_chunks table must be dropped and recreated.
         - name: EMBEDDING_MODEL
-          value: "nomic-embed-text"
+          value: "bge-m3"
         - name: EMBEDDING_DIMENSIONS
-          value: "768"
+          value: "1024"
       externalAssistant:
         enabled: false
 
