@@ -32,3 +32,10 @@ configMapGenerator:
       # game's poc3d-tools folder; npm ci --prefix in the pod, clipgate.sh)
       - poc3d-tools-package.json=./poc3d-tools/package.json
       - poc3d-tools-package-lock.json=./poc3d-tools/package-lock.json
+  # TEMPORARY, until the move to Playwright 1.64: libsoup 3.6.6 from Playwright's
+  # own 1.64.0 WebKit bundle (LGPL). webkit-2359 ships 3.6.5, which crashes
+  # (Playwright issue 42803). sha256 47ac78474975d417b377a68cbbea58794a90c533f8ec93f6d2c6d96312956bd7
+  # ../job-template.yaml.tpl mounts it (lines marked #@soup). docs/sops/ci-runner.md §2g
+  - name: the-ninth-banner-tests-libsoup
+    files:
+      - ./libsoup/libsoup-3.6.6.so
