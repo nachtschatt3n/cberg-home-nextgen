@@ -84,11 +84,11 @@ conflicts_with:
   - nextcloud-mcp-0.263.0             # (a) same HR office/nextcloud-mcp; (c) §4.1 revision-identity + rev-gate
   - otbr-0.4.0                        # (a) same HR otbr; (c) §3.0.0 steps 6/8 no-Helm-upgrade gate
   - otbr-thread-rcp-recovery          # (a) same HR otbr (its step 3.5 Helm upgrade); (c) §4.1 revision-identity gate
-  - pgvector-fleet-1.0.0              # (a) same HRs office/affine-pg + sure-pg; (c) §4.1 revision-identity gate
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   - trmnl-ha-0.15.10                  # (a) same HR trmnl-ha; (c) rev-gate no-Helm-upgrade gate, P1 must be last HR change
   # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
   # plan-refine 2026-12-22: dead ref(s) music-assistant-server-2.11.0, nextcloud-notify-push-35.0.4 pruned
+  # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the
                                       # same manifests, it merely starts to notice edits

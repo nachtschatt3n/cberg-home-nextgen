@@ -80,6 +80,8 @@ sops_refs:
   - docs/sops/verification-contents-not-shape.md
   - docs/sops/vulnerability-disclosure.md
 generated: "2026-12-23"
+needs_replan: "premise-fail: live-image-is-1.37.5: got 'vaultwarden/server:1.38.0', want exactly 'vaultwarden/server:1.37.5'; repo-pins-1.37.5-once: got '0', want exactly '1'"
+needs_replan_since: "2026-12-25"
 ---
 
 # vaultwarden: image 1.37.5 -> 1.38.0 (13 SQLite migrations; rollback needs a DB restore)

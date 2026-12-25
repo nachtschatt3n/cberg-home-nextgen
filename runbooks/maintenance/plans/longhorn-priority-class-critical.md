@@ -80,7 +80,6 @@ conflicts_with:
   - media-naming-p3                    # (b) detaches plex/jellyfin config volumes: 4(b)/4(e) unjudgeable
   - memgraph-3.15.0                    # (a)+(b) detaches memgraph-data, scales deployment/memgraph to 0
   - nextcloud-mcp-0.263.0              # (b) scales Nextcloud+MariaDB to 0 under its §4 live gates
-  - pgvector-fleet-1.0.0               # (b) detaches postgresql/affine/sure pg volumes under pgvector
   - redis-fleet-8.12.2                 # (b) detaches redis's durable PVCs and their instance-managers
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
@@ -92,6 +91,7 @@ conflicts_with:
   - voice-support-0.4.0                # (b) detaches voice-support-data (no backup) mid-Recreate
   - wazuh-5.0.0                        # (b) detaches the wazuh volumes during its migration
   # plan-refine 2026-12-23: dead ref(s) redisinsight-3.12 pruned
+  # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
@@ -198,6 +198,8 @@ sops_refs:
   - docs/sops/home-assistant-updates.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-21"
+needs_replan: "premise-fail: detached-set-is-baseline: got 'pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d restoretest-vaultwarden-data zigbee2mqtt-dat"
+needs_replan_since: "2026-12-25"
 ---
 
 # Longhorn priority class -> system-node-critical (full-detach window)
