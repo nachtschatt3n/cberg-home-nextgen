@@ -158,7 +158,18 @@ spec:
       containers:
         - name: runner
           image: *image
-          command: ["bash", "/opt/ci/run.sh"]
+          # Browser suites first log which libsoup their headless WebKit loads
+          # (3.6.6 mounted below, or the image's with TNB_LIBSOUP=0; SOP §2g),
+          # then run.sh takes over as PID 1. Back to ["bash", "/opt/ci/run.sh"]
+          # when the #@soup lines go.
+          command:
+            - bash
+            - -c
+            - |
+              case "$SUITE" in e2e|nightly|responsive|release)
+                printf '[ci] libsoup sha256: '; sha256sum /ms-playwright/webkit-2359/minibrowser-wpe/sys/lib/libsoup-3.0.so.0.7.4 2>&1 ;;
+              esac
+              exec bash /opt/ci/run.sh
           env:
             - name: SUITE
               value: __SUITE__
@@ -231,6 +242,11 @@ spec:
             # mounted. The trigger deletes the #@nas lines for NAS=0 (default
             # for unit and sims) and the #@nasout line unless NAS_OUT=1, so a
             # farm folder exists only for Jobs that asked for one. docs/sops/ci-runner.md §2f
+            # TEMPORARY until Playwright 1.64: libsoup 3.6.6 over the 3.6.5 of the
+            # headless WebKit (WPE) of webkit-2359, which crashes (Playwright issue
+            # 42803). Browser suites only; TNB_LIBSOUP=0 drops the #@soup lines.
+            # docs/sops/ci-runner.md §2g
+            - { name: libsoup, mountPath: /ms-playwright/webkit-2359/minibrowser-wpe/sys/lib/libsoup-3.0.so.0.7.4, subPath: libsoup-3.6.6.so, readOnly: true }   #@soup
             - { name: nas, mountPath: /nas/shared, subPath: shared, readOnly: true }   #@nas
             - { name: nas, mountPath: /nas/farm/__JOB_NAME__, subPath: farm/__JOB_NAME__ }   #@nasout
       volumes:
@@ -257,4 +273,5 @@ spec:
           secret:
             secretName: the-ninth-banner-git-credential
             defaultMode: 0440
+        - { name: libsoup, configMap: { name: the-ninth-banner-tests-libsoup, defaultMode: 0555 } }   #@soup
         - { name: nas, persistentVolumeClaim: { claimName: the-ninth-banner-nas } }   #@nas

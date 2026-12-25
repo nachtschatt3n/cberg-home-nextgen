@@ -45,6 +45,8 @@
 # 0 for unit/sims) mounts /nas/shared read-only; NAS_OUT=1 also mounts
 # /nas/farm/<job> read-write (only then is a farm folder created) and copies each shard's results to /nas/farm/<job>/shard-N/results,
 # which the Mac reads at TNB_NAS_MAC_DIR (default ~/nas-ai/ninth-banner)/farm/<job>/.
+# TNB_LIBSOUP=1 (default, browser suites; SOP §2g): libsoup 3.6.6 mounted over the
+# 3.6.5 of the image's headless WebKit; TNB_LIBSOUP=0 runs one Job with the image's own.
 # The collector takes a shard's artifacts (and, with no pod left, its verdict
 # from exit-code) from there when its pod is gone or `kubectl cp` fails.
 # ---
@@ -192,6 +194,12 @@ nas_sed='/[[:space:]]#@nas$/d'; [ "$nas" = 1 ] && nas_sed='s/[[:space:]]*#@nas$/
 # /nas/farm/<job> (read-write) only on request (owner 2026-11-25): NAS_OUT=1;
 # without it no farm folder is created. /nas/shared (ro) follows NAS.
 nasout_sed='/[[:space:]]#@nasout$/d'; [ "$nas_out" = 1 ] && nasout_sed='s/[[:space:]]*#@nasout$//'
+# libsoup 3.6.6 over the image's crashing 3.6.5 (SOP §2g; temporary, until
+# Playwright 1.64): browser suites only, TNB_LIBSOUP=0 = the image's own file.
+libsoup="${TNB_LIBSOUP:-1}"
+[[ "$libsoup" =~ ^[01]$ ]] || { echo "TNB_LIBSOUP must be 0 or 1"; exit 2; }
+case "$suite" in e2e|nightly|responsive|release) ;; *) libsoup=0 ;; esac
+soup_sed='/[[:space:]]#@soup$/d'; [ "$libsoup" = 1 ] && soup_sed='s/[[:space:]]*#@soup$//'
 [[ "${SPECS:-}" =~ ^[A-Za-z0-9._/@\ -]*$ ]] || { echo "SPECS: spec paths only"; exit 2; }
 [[ "${PROJECT:-}" =~ ^[A-Za-z0-9_-]*$ ]] || { echo "PROJECT: a project name only"; exit 2; }
 [[ "${DRY_RUN:-0}" =~ ^[01]$ ]] || { echo "DRY_RUN must be 0 or 1"; exit 2; }
@@ -268,7 +276,7 @@ sed -e "s|__JOB_NAME__|tnb-probe|g" -e "s|__REF__|$sha|g" -e "s|__SUITE__|$suite
     -e "s|__EPH_REQ__|$eph_req|g" -e "s|__EPH_LIM__|$eph_lim|g" \
     -e "s|__CHROMIUM_ARGS__||g" -e "s|__SPECS__||g" -e "s|__PROJECT__||g" \
     -e "s|__CLIP_ARGS__||g" -e "s|__PICS__|0|g" -e "s|__PICS_ENV__||g" -e "s|__PICS_CAP_MB__|$pics_cap|g" \
-    -e "s|__NAS_OUT__|0|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" "$TEMPLATE" > "$probe"
+    -e "s|__NAS_OUT__|0|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" -e "$soup_sed" "$TEMPLATE" > "$probe"
 # the pod's CPU request comes from the rendered pod spec, never hardcoded
 req_m="$(python3 "$admit" podreq "$probe")" || { rm -f "$probe"; echo "admission: cannot read the pod CPU request from the rendered template"; exit 3; }
 rm -f "$probe"
@@ -299,7 +307,7 @@ render() {
         -e "s|__EPH_REQ__|$eph_req|g" -e "s|__EPH_LIM__|$eph_lim|g" \
         -e "s|__CHROMIUM_ARGS__|$chromium_args|g" -e "s|__SPECS__|${SPECS:-}|g" -e "s|__PROJECT__|${PROJECT:-}|g" \
         -e "s|__CLIP_ARGS__|$clip_args|g" -e "s|__PICS__|$pics|g" -e "s|__PICS_ENV__|$pics_env|g" -e "s|__PICS_CAP_MB__|$pics_cap|g" \
-        -e "s|__NAS_OUT__|$nas_out|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" \
+        -e "s|__NAS_OUT__|$nas_out|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" -e "$soup_sed" \
         "$TEMPLATE" > "$2"
 }
 if [ "${DRY_RUN:-0}" = 1 ]; then

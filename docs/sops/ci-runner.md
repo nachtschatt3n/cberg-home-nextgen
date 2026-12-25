@@ -1,8 +1,8 @@
 # SOP: CI Runner — The Ninth Banner test suites as sharded Kubernetes Jobs
 
 > Description: How The Ninth Banner's test suites (unit/check, Playwright e2e, responsive, simulation sweeps) run as ephemeral, sharded, locked-down Kubernetes Jobs in the `ci-runner` namespace, triggered with one command from the Mac mini, and how results are collected; plus the self-hosted GitHub Actions runners (ARC, controller in `arc-system`, §2c). Also the image-build pools for Absenty and rainbow-rescue in `arc-build` (§2e).
-> Version: `2026.11.25`
-> Last Updated: `2026-11-25`
+> Version: `2026.12.25`
+> Last Updated: `2026-12-25`
 > Owner: `homelab operator (cberg-home-nextgen)`
 
 ---
@@ -306,6 +306,23 @@ Deleting the claim (`git revert`, prune) leaves the PV `Released` and the data u
 
 ---
 
+## 2g) libsoup 3.6.6 in the browser shards (since 2026-12-25, TEMPORARY until Playwright 1.64)
+
+The image's headless WebKit (`webkit-2359`, Playwright 1.63) bundles libsoup 3.6.5, which crashes (Playwright issue 42803). Every farm Job of a browser suite (`e2e`, `nightly`, `responsive`, `release`) mounts the 3.6.6 file of Playwright's own 1.64.0 WebKit bundle read-only over it.
+
+| Item | Value |
+|---|---|
+| File | `app/libsoup/libsoup-3.6.6.so`, 599,104 bytes, sha256 `47ac78474975d417b377a68cbbea58794a90c533f8ec93f6d2c6d96312956bd7`; ConfigMap `the-ninth-banner-tests-libsoup` (`binaryData`) |
+| Mount | `subPath` over `/ms-playwright/webkit-2359/minibrowser-wpe/sys/lib/libsoup-3.0.so.0.7.4` (the real file; `libsoup-3.0.so.0` links to it), runner container only. Template lines tagged `#@soup` |
+| Original | 3.6.5, sha256 `03d635a54478e3aefd5fb202e53c8897431a6c9aaaad0408698c4b2c3a1275a3` |
+| Off for one Job | `TNB_LIBSOUP=0 scripts/ninth-banner-test.sh <sha> e2e` (comparison runs) |
+| Check | first line of every browser shard's log: `[ci] libsoup sha256: <sum>  <path>` (runner `command` in the template) |
+| Not covered | `minibrowser-gtk` (headed WebKit only; the farm never starts it) and the ARC runners of §2c (GitHub Actions jobs keep 3.6.5) |
+
+**Remove with the image bump to 1.64 (§4 step 5), in the same change:** the `#@soup` lines and the logging `command` of the template (back to `["bash", "/opt/ci/run.sh"]`) and the `TNB_LIBSOUP` / `soup_sed` parts of `scripts/ninth-banner-test.sh`. The path names the WebKit build, so a forgotten mount would silently hit nothing. When no older farm Job is left: the generator entry and `app/libsoup/`.
+
+---
+
 ## 3) Blueprints
 
 Pod flow, one per shard:
@@ -345,6 +362,7 @@ Security model: the runner executes third-party code (npm install scripts, the g
    curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json' \
      https://mcr.microsoft.com/v2/playwright/manifests/v$V-noble | grep -i docker-content-digest
    ```
+   Bumping to 1.64 or later: also remove the libsoup mount (§2g).
    Put `mcr.microsoft.com/playwright:v$V-noble@sha256:<that digest>` (the multi-arch **index** digest, not a per-arch one) into `job-template.yaml.tpl` AND the `image:` of the `runner` container in both ARC runner HelmReleases (`kubernetes/apps/ci-runner/the-ninth-banner-runners/app/helmrelease.yaml`, `.../the-ninth-banner-browser-runners/app/helmrelease.yaml`; same digest in all three), commit, then run `scripts/ninth-banner-test.sh main unit` and `... e2e 3` as the gate. The template needs no Flux reconcile (the trigger reads it at run time); the two HelmReleases do, and ARC runners already running keep the old image until they are replaced.
 
 ---
@@ -464,6 +482,7 @@ runbooks/policy-cli.py risk add AR-<next> \
 - **CI CPU caps (2026-12-14)**: `git revert` the commits `feat(ci-runner): cap CI CPU to keep home automation and voice responsive` and `fix(ci-runner): LimitRange max.cpu 3 -> 4 ...` and push: restores max 8, the 6/4 CPU limits and `limits.cpu` 154. Running pods are not touched.
 - **`ninth-banner-k8s` max 8 (2026-11-14, superseded by the 2026-12-14 caps; revert those first)**: `git revert` the commit `feat(ci-runner): ninth-banner-k8s maxRunners 4 -> 8` and push. It restores `maxRunners: 4` and the 31-pod quota in one step; running jobs finish, the listener just stops scaling past 4. When to do it: §7 etcd row.
 - **NAS workspace (2026-11-25)**: `git revert` `43137f9b4`, `6eefddd2f` and `8f482f2d7` (claim, quota, mounts), then `23caeb34a` (class), and push. Flux prunes the claim; the PV stays `Released` (Retain) and the share data is untouched. Delete that PV only after the `docs/sops/storage-safety.md` Hard Rule 1 pre-flight. The trigger and template revert with the same commits (atomic replace of the trigger, §7). To keep the claim but stop mounting it for one run: `NAS=0`.
+- **libsoup 3.6.6 mount (2026-12-25)**: set `TNB_LIBSOUP=0` for one Job; for all, revert the template/script commit first and the ConfigMap commit only when no farm Job with the mount is left (§2g).
 - Stop runs: `kubectl delete jobs -n ci-runner --all`.
 - Remove the runner: `git revert` the commit that added `kubernetes/apps/ci-runner/` and push. The NAS workspace PV (Retain) is then left `Released`; see the NAS bullet above. The namespace is annotated `prune: disabled`, so delete it by hand afterwards: `kubectl delete ns ci-runner`.
 
@@ -480,6 +499,7 @@ runbooks/policy-cli.py risk add AR-<next> \
 
 ## Version History
 
+- `2026.12.25` (WebKit crash; Ninth Banner quality lead approved): browser shards mount libsoup 3.6.6 read-only over the 3.6.5 of `webkit-2359` (§2g), off per Job with `TNB_LIBSOUP=0`. Temporary, leaves with Playwright 1.64.
 - `2026.12.15.2` (Ninth Banner retro, operator approved): two farm submits of the same suite and commit in the same second got the same Job name and cost jobs. `scripts/ninth-banner-test.sh` now appends a random 4-hex suffix (`tnb-<suite>[-gpu]-<sha7>-<MMDDHHMMSS>-<rand4>`); the name stays a DNS-1123 label of at most 63 chars (only the prefix is cut, to 58 chars, never the suffix). Parsers checked: `--collect` regex, `scripts/ninth-banner-logs.sh` (prefix `tnb-`), the coord tools (`[a-z0-9-]` / `tnb-*` matches) need no change; the pod-name regex in `runbooks/maintenance/plans/talos-power-tuning-ab.md` now accepts the optional suffix. Rollback: `git revert` the commit.
 - `2026.12.15` (CI queue, operator option A): with the 26-CPU limits quota shared first-come, test shards (4 x 3) left room for only 4 of the 5 `ninth-banner-k8s` runners (ARC: `exceeded quota ... limits.cpu=26`), so one CI run held every runner and the rest queued. Runner pools -> `PriorityClass ci-low-runner`; new `ci-runner-farm-quota` caps `ci-low` pods at limits.cpu 6; total stays 26; runners keep the required OpenClaw anti-affinity. Rollback: `git revert`.
 - `2026.12.15` (follow-up): `scripts/ninth-banner-capacity.py` now also checks `limits.cpu` quotas and PriorityClass-scoped quotas (`podreq` token `<cpu_m>,<mem_b>,<cpu_limit_m>,<class>`; older 1/2-field tokens still work without the limits check), so a shard Job waits in the trigger's queue instead of being created and burning its `activeDeadlineSeconds` while the farm quota refuses its pod. `KubeQuotaExceeded` re-declared in `ci-runner-alerts.yaml` minus `ci-runner/ci-runner-farm-quota` (over 100% by design while pods from before a class move drain).
