@@ -1267,7 +1267,13 @@ spec:
                       remote: { baseUrl: "http://ollama-toolfix.ai.svc.cluster.local" } });
                     fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");'
                   chown 1000:1000 /home/node/.openclaw/openclaw.json
-                  if runuser -u node -- env HOME=/home/node bash -c \
+                  # openclaw.json references app-container env vars (MCP urls/tokens,
+                  # provider keys) that this init does not have; config validation then
+                  # rejects the empty splitfairy url and the CLI exits before indexing
+                  # (seen 2026-12-25). The rebuild uses none of them: placeholders only.
+                  if runuser -u node -- env HOME=/home/node \
+                       SPLITFAIRY_URL=http://placeholder.invalid SPLITFAIRY_PAT=placeholder \
+                       ANTHROPIC_API_KEY=placeholder TRIPSY_TOKEN_MATHIAS=placeholder bash -c \
                        'cd /home/node && timeout 2400 /home/node/.openclaw/bin/openclaw memory index --force --verbose'; then
                     echo "$MEM_MODEL" > "$MEM_MARKER"
                     chown 1000:1000 "$MEM_MARKER"
