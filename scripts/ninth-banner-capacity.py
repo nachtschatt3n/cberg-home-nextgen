@@ -505,6 +505,23 @@ def guarded_create(manifest, req, parallel):
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.environ.get("TNB_RELEASE_SWEEP") != "1":
+            queue = os.environ.get(
+                "TNB_PREGATE_QUEUE_TOOL",
+                "/Users/mu/code/the-ninth-banner-worktrees/coord/tools/pregate-queue.py",
+            )
+            # A queue tool without this subcommand cannot queue release sweeps
+            # either: nothing to wait for. A missing tool still fails loud.
+            with open(queue, encoding="utf-8") as tool:
+                knows_release = "release-waiting" in tool.read()
+            if knows_release:
+                state = subprocess.run([sys.executable, "-B", queue, "release-waiting"],
+                                       capture_output=True, text=True, timeout=10)
+                if state.returncode == 0:
+                    print("queued: release sweep parts waiting for farm admission")
+                    return EXIT_QUEUE
+                if state.returncode != 1 or state.stderr:
+                    raise DataError(f"release priority check failed: {state.stderr.strip()}")
         _, _, limit, priority = req
         quotas, jobs, pods = cpu_quota_snapshot()
         for quota in quotas:

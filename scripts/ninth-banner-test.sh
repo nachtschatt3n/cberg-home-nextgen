@@ -200,7 +200,36 @@ libsoup="${TNB_LIBSOUP:-1}"
 [[ "$libsoup" =~ ^[01]$ ]] || { echo "TNB_LIBSOUP must be 0 or 1"; exit 2; }
 case "$suite" in e2e|nightly|responsive|release) ;; *) libsoup=0 ;; esac
 soup_sed='/[[:space:]]#@soup$/d'; [ "$libsoup" = 1 ] && soup_sed='s/[[:space:]]*#@soup$//'
-[[ "${SPECS:-}" =~ ^[A-Za-z0-9._/@\ -]*$ ]] || { echo "SPECS: spec paths only"; exit 2; }
+specs_rendered="${SPECS:-}"
+if [ "${TNB_RELEASE_SWEEP:-0}" = 1 ]; then
+    # Oversized suites can use a source line and, for parameterized tests
+    # sharing a declaration, one hex-encoded title pattern.
+    read -r -a release_specs <<< "${SPECS:-}"
+    paths=0; title_filters=0; lone_line=0
+    title_filter='^--grep=\\u0020\(\?:\\u[0-9a-f]{4}(\\u[0-9a-f]{4})*([|](\\u[0-9a-f]{4})+)*\)\(\?=\$\|\\u0020@\)$'
+    path_filter='^tests/e2e/[A-Za-z0-9._/-]+\.(spec|test)\.[cm]?[jt]sx?(:[1-9][0-9]*)?$'
+    for selector in "${release_specs[@]}"; do
+        if [[ "$selector" =~ $path_filter ]]; then
+            paths=$((paths + 1))
+            [[ "$selector" != *:* ]] || lone_line=1
+        elif [[ "$selector" =~ $title_filter ]]; then
+            title_filters=$((title_filters + 1))
+        else
+            echo "SPECS: invalid release spec, source line or title filter"
+            exit 2
+        fi
+    done
+    if [[ "${SPECS:-}" == *$'\n'* ]] || [ "$paths" -eq 0 ] ||
+       { [ "$title_filters" -ne 0 ] && { [ "$title_filters:$paths:$lone_line" != 1:1:1 ]; }; }; then
+        echo "SPECS: a release title filter needs exactly one spec:line"
+        exit 2
+    fi
+    # Sed consumes the first doubling and the double-quoted YAML value
+    # consumes the second. The pod receives the original Playwright regex.
+    specs_rendered=$(printf '%s' "$SPECS" | sed 's/\\/\\\\\\\\/g')
+else
+    [[ "${SPECS:-}" =~ ^[A-Za-z0-9._/@\ -]*$ ]] || { echo "SPECS: spec paths only"; exit 2; }
+fi
 [[ "${PROJECT:-}" =~ ^[A-Za-z0-9_-]*$ ]] || { echo "PROJECT: a project name only"; exit 2; }
 [[ "${DRY_RUN:-0}" =~ ^[01]$ ]] || { echo "DRY_RUN must be 0 or 1"; exit 2; }
 if [ "$gpu" = 1 ]; then
@@ -305,7 +334,7 @@ render() {
         -e "s|__CPU_REQ__|$cpu_req|g" -e "s|__CPU_LIM__|$cpu_lim|g" -e "s|__GPU_RES__|$gpu_res|g" \
         -e "s|__LANE__|$lane|g" -e "s|__MEM_REQ__|$mem_req|g" -e "s|__MEM_LIM__|$mem_lim|g" \
         -e "s|__EPH_REQ__|$eph_req|g" -e "s|__EPH_LIM__|$eph_lim|g" \
-        -e "s|__CHROMIUM_ARGS__|$chromium_args|g" -e "s|__SPECS__|${SPECS:-}|g" -e "s|__PROJECT__|${PROJECT:-}|g" \
+        -e "s|__CHROMIUM_ARGS__|$chromium_args|g" -e "s#__SPECS__#$specs_rendered#g" -e "s|__PROJECT__|${PROJECT:-}|g" \
         -e "s|__CLIP_ARGS__|$clip_args|g" -e "s|__PICS__|$pics|g" -e "s|__PICS_ENV__|$pics_env|g" -e "s|__PICS_CAP_MB__|$pics_cap|g" \
         -e "s|__NAS_OUT__|$nas_out|g" -e "s|__SPARSE__|$sparse|g" -e "$nas_sed" -e "$nasout_sed" -e "$soup_sed" \
         "$TEMPLATE" > "$2"
