@@ -15,16 +15,18 @@ data:
     CTX = ssl.create_default_context(cafile=os.environ.get("ES_CA", "/certs/ca.crt"))
 
 
-    def newest(event):
-        """Unix time of the newest line with this event, 0 if the log stream holds none."""
+    def lines(event, size, *extra):
+        """The newest log lines with this event, parsed, newest first."""
         query = {
-            "size": 20,
+            "size": size,
             "sort": [{"@timestamp": "desc"}],
+            "_source": ["body.text"],
             "query": {"bool": {"filter": [
                 {"term": {"resource.attributes.k8s.namespace.name": "my-software-production"}},
                 {"term": {"resource.attributes.service.name": "splitfairy"}},
                 # The app's JSON is stored unparsed in this one keyword field.
                 {"wildcard": {"body.text": {"value": '*"event":"' + event + '"*'}}},
+                *extra,
             ]}},
         }
         req = urllib.request.Request(
@@ -36,24 +38,48 @@ data:
             result = json.load(res)
         if result["timed_out"] or result["_shards"]["failed"]:
             raise RuntimeError("incomplete search result")
+        found = []
         for hit in result["hits"]["hits"]:
             try:
                 line = json.loads(hit["_source"]["body"]["text"])
             except ValueError:
                 continue
-            if line.get("event") == event:
-                return line["time"] / 1000
-        return 0
+            if isinstance(line, dict) and line.get("event") == event:
+                found.append(line)
+        return found
+
+
+    def newest(event):
+        """Unix time of the newest line with this event, 0 if the log stream holds none."""
+        return next((line["time"] / 1000 for line in lines(event, 20)), 0)
+
+
+    def reported(event):
+        """Time of the newest line and sum of `count` in the last 24 hours, (0, 0) if none.
+
+        At most 1000 lines are read, so in a flood the sum is a lower bound.
+        """
+        found = lines(event, 1000, {"range": {"@timestamp": {"gte": "now-24h"}}})
+        # A line of the app before v1.3.0 has no count and stands for one crash.
+        return (found[0]["time"] / 1000 if found else 0,
+                sum(n if type(n := line.get("count")) is int and n > 0 else 1 for line in found))
 
 
     # Any error ends the run before the push. The old timestamps then stay and keep ageing.
     seen = {event: newest(event) for event in EVENTS}
+    crash_ts, crashes = reported("client_crash")
     out = ["# TYPE splitfairy_backup_last_event_timestamp_seconds gauge"]
     for event, ts in seen.items():
         out.append('splitfairy_backup_last_event_timestamp_seconds{event="%s"} %.3f' % (event, ts))
         print(event, datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat() if ts else "none")
     out += ["# TYPE splitfairy_backup_probe_last_success_timestamp_seconds gauge",
             "splitfairy_backup_probe_last_success_timestamp_seconds %d" % time.time()]
+    # Numbers only: anyone can send a crash report, so none of its text leaves the log.
+    out += ["# TYPE splitfairy_client_crash_last_timestamp_seconds gauge",
+            "splitfairy_client_crash_last_timestamp_seconds %.3f" % crash_ts,
+            "# TYPE splitfairy_client_crashes_24h gauge",
+            "splitfairy_client_crashes_24h %d" % crashes]
+    print("client_crash, last 24h:", crashes)
     body = "\n".join(out) + "\n"
     if os.environ.get("DRY_RUN") == "true":
         sys.exit(print(body))

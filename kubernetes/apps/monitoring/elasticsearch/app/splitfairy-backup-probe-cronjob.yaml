@@ -2,6 +2,8 @@
 # Reads the backup events of my-software-production/splitfairy from the pod
 # logs in Elasticsearch and pushes the time of the newest one per event to the
 # Pushgateway. Rules: kube-prometheus-stack/app/splitfairy-backup-alerts.yaml.
+# It also pushes the time and number of the app crashes (client_crash) of the
+# last 24 hours. Rule: kube-prometheus-stack/app/splitfairy-client-crash-alerts.yaml.
 #
 # It pushes TIMESTAMPS, never ages: the Pushgateway keeps the last value for
 # ever, so an age would freeze when this job stops. On any error it pushes

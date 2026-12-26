@@ -29,6 +29,16 @@ spec:
         matchers:
           - name: alertname
             value: InfoInhibitor
+      # Notice, not a page: anyone on the internet can trigger it, so once a day.
+      # Must stay above the severity=warning route (first match wins).
+      - receiver: telegram
+        matchers:
+          - name: alertname
+            value: SplitfairyClientCrash
+        groupWait: 1s
+        groupInterval: 15m
+        repeatInterval: 24h
+        continue: false
       # Critical alerts - page immediately, then hourly.
       # WITHOUT this route criticals match no child and are handled by the
       # PARENT node, whose repeatInterval is the fallback set above. That is

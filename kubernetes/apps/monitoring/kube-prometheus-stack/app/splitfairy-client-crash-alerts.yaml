@@ -1,0 +1,45 @@
+---
+# Notice when the Splitfairy web app reported a crash (log event client_crash).
+# The series come from the CronJob monitoring/splitfairy-backup-probe.
+#
+# Anyone on the internet can send an invented crash, so this is one alert
+# without labels from the report, and Alertmanager repeats it once a day
+# (routes for this alertname in alertmanager-telegram-config.yaml and
+# claude-watch-webhook.yaml). Severity is warning because InfoInhibitor
+# suppresses info alerts. Tests: runbooks/tests/test-splitfairy-client-crash.py.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus-stack
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+  name: splitfairy-client-crash-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: splitfairy.client-crash
+      interval: 60s
+      rules:
+        - alert: SplitfairyClientCrash
+          # The timestamp decides, not the number: the Pushgateway keeps the last
+          # number for ever when the probe stops, but the timestamp ages out.
+          expr: |
+            max(splitfairy_client_crashes_24h) > 0
+            and
+            time() - max(splitfairy_client_crash_last_timestamp_seconds) < 24 * 3600
+          # A restarted Pushgateway is empty until the next probe run (15 minutes).
+          # Without this the gap would resolve the alert and send it again.
+          keep_firing_for: 30m
+          labels:
+            severity: warning
+            category: my-software-production
+            component: splitfairy
+          annotations:
+            summary: >-
+              The Splitfairy web app reported at least {{ $value | printf "%.0f" }} crash(es)
+              within 24 hours. Not urgent: open the app, your account, "Meldungen (Admin)".
+            description: >-
+              Reports are unauthenticated and can be invented. A crash of an app version
+              before v1.3.0 is only in the log, not in the list. Clears 24 hours after
+              the last report.

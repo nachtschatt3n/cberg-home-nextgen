@@ -51,6 +51,7 @@ resources:
   - ./gas-price-monitor-alerts.yaml
   - ./splitfairy-alerts.yaml
   - ./splitfairy-backup-alerts.yaml
+  - ./splitfairy-client-crash-alerts.yaml
   - ./splitfairy-test-alerts.yaml
   - ./andreamosteller-legacy-alerts.yaml
   - ./the-ninth-banner-alerts.yaml

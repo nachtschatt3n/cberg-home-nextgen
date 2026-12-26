@@ -71,8 +71,8 @@ spec:
             summary: The Splitfairy backup probe has not succeeded for over an hour
             description: >-
               CronJob monitoring/splitfairy-backup-probe runs every 15 minutes and last
-              succeeded {{ $value | humanizeDuration }} ago. SplitfairyBackupFailed is
-              blind until it works again. Check its latest Job and Elasticsearch.
+              succeeded {{ $value | humanizeDuration }} ago. SplitfairyBackupFailed and
+              SplitfairyClientCrash are blind until it works again. Check its latest Job and Elasticsearch.
         - alert: SplitfairyBackupMetricMissing
           # Without the series the rules above match nothing and look healthy.
           expr: |

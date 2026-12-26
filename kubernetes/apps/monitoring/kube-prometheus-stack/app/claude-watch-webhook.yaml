@@ -32,6 +32,14 @@ spec:
     groupInterval: 1m
     repeatInterval: 4h
     matchers: []            # all alerts
+    routes:
+      # Once a day, as in alertmanager-telegram-config.yaml: anyone on the
+      # internet can trigger this one.
+      - receiver: claude-webhook
+        matchers:
+          - name: alertname
+            value: SplitfairyClientCrash
+        repeatInterval: 24h
   receivers:
     - name: claude-webhook
       webhookConfigs:
