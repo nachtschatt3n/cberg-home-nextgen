@@ -44,7 +44,8 @@ data:
                 line = json.loads(hit["_source"]["body"]["text"])
             except ValueError:
                 continue
-            if isinstance(line, dict) and line.get("event") == event:
+            # Without a usable time one bad line would stop every metric of this probe.
+            if isinstance(line, dict) and line.get("event") == event and type(line.get("time")) in (int, float):
                 found.append(line)
         return found
 

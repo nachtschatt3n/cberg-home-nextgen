@@ -101,6 +101,9 @@ def probe_case(name, crashes, ts, count):
 
 
 def probe_tests():
+    # A line without a usable time is skipped; it must not stop the backup metrics.
+    for label, bad in (("no time", None), ("time as text", "x"), ("time as bool", True)):
+        probe_case(f"a crash line with {label} is skipped", [crash(time=bad), crash()], T0, 1)
     probe_case("no crash", [], 0, 0)
     probe_case("one crash", [crash()], T0, 1)
     probe_case("count is summed", [crash(count=7), crash(T0 - 300, count=2)], T0, 9)
