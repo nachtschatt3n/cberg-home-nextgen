@@ -44,7 +44,6 @@ touches:
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - absenty-drop-npm-runtime          # (a) same absenty helmrelease.yaml files (dev C0 + prod B1)
   - mealie-3.32.0                     # (a) same file/HR: office/mealie helmrelease.yaml (B2)
   - memgraph-3.15.0                   # (a) same file/HR: databases/memgraph helmrelease.yaml (B2)
   - nextcloud-mcp-0.263.0             # (a) same file/HR: office/nextcloud-mcp helmrelease.yaml (B2)
@@ -65,6 +64,7 @@ conflicts_with:
   # plan-refine 2026-12-21: dead ref(s) phonon-tts-0.10.0 pruned
   # plan-refine 2026-12-22: dead ref(s) music-assistant-server-2.11.0 pruned
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
+  # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
 exclusive: false
 security_ref: null                    # no security driver: policy-cli finding list --grep app-template (2026-12-14) shows no security row
 capability_change: false              # template-library bump; rendered objects byte-identical except the chart label (measured, section 1.4).

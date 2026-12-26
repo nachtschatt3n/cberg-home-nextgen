@@ -58,7 +58,6 @@ touches:
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - absenty-drop-npm-runtime           # (b) full storage detach; scales absenty pods to 0
   - anythingllm-1.20                   # (b) detaches anythingllm volume; scales deployment/anythingllm to 0
   - app-template-5.4.0                 # (a) suspends/scales the same app-template HRs+Deployments; (b) storage roll
   - authentik-2026.11.0                # (b) swaps Longhorn under authentik-pg-data during forward-only migrations
@@ -92,6 +91,7 @@ conflicts_with:
   - wazuh-5.0.0                        # (b) detaches the wazuh volumes during its migration
   # plan-refine 2026-12-23: dead ref(s) redisinsight-3.12 pruned
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
+  # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same

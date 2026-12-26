@@ -64,7 +64,6 @@ touches:
 depends_on: []
 conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
-  - absenty-drop-npm-runtime  # (a) P1 driftDetection gives helmrelease/absenty a new generation; same object
   - app-template-5.4.0                # (a) same 77 app-template HRs + cluster ks.yaml; (d) 7-day P1->P2 warn soak
   - coredns-1.50.10                   # (a) same HR kube-system/coredns; (c) its Helm upgrade voids the §3.0.0 step 6/8 no-Helm-upgrade gate (reciprocal, plan-reviewer 2026-12-18)
   - authentik-2026.11.0               # (a) same HR kube-system/authentik; (c) its no-Helm-upgrade gate
@@ -89,6 +88,7 @@ conflicts_with:
   # plan-refine 2026-12-21: dead ref(s) otel-operator-0.29.1 pruned
   # plan-refine 2026-12-22: dead ref(s) music-assistant-server-2.11.0, nextcloud-notify-push-35.0.4 pruned
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
+  # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the
                                       # same manifests, it merely starts to notice edits
