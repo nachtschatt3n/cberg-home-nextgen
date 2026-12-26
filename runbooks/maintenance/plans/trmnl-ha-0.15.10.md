@@ -61,6 +61,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-24"
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 0.16.2 is the stable-channel head"
+needs_replan_since: "2026-12-26"
 ---
 
 # trmnl-ha: 0.15.9 -> 0.16.1 (0.x minor; re-planned from 0.16.0)

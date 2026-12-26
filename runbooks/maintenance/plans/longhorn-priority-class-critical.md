@@ -198,8 +198,6 @@ sops_refs:
   - docs/sops/home-assistant-updates.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-21"
-needs_replan: "premise-fail: detached-set-is-baseline: got 'pvc-da17b5c6-0d8c-42cf-9a25-bc444ac9a71d restoretest-vaultwarden-data zigbee2mqtt-dat"
-needs_replan_since: "2026-12-25"
 ---
 
 # Longhorn priority class -> system-node-critical (full-detach window)
