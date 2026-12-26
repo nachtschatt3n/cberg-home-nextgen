@@ -29,7 +29,7 @@ spec:
           app:
             image:
               repository: ghcr.io/nachtschatt3n/absenty
-              tag: production-20261221124840 # {"$imagepolicy": "my-software-production:absenty:tag"}
+              tag: production-20261226025017 # {"$imagepolicy": "my-software-production:absenty:tag"}
               pullPolicy: IfNotPresent
             env:
               - name: TZ
