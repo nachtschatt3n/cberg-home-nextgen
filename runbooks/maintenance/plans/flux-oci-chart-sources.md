@@ -45,9 +45,9 @@ conflicts_with:
   - talos-linux-1.14.6                # (b) node roll restarts source-controller, etcd and every falco pod
   - longhorn-1.13.0                   # (b) storage-layer swap under the wazuh-manager PVC the sink gate reads
   - longhorn-priority-class-critical  # (b) full storage downtime, same PVC
-  - kube-prometheus-stack-94.7.1      # (c) moves the instrument of the 2(0) etcd gate
   - mac-tooling-pins-2026-11          # (c) swaps the flux/helm binaries that validate the render
   - wazuh-5.0.0                       # (c) replaces the sink the falco gate reads; its own Falco-ingest gate reads falco
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 security_ref: null                     # F-0e310ef2 (plan-section, not security) RESOLVED 102ec800; no security finding drives this plan
 capability_change: true                # PROGRAMME value: stage 9 adds spec.verify enforcement, stage 10 an eviction limit.
                                        # The falco slot alone changes no behaviour (it would be false).

@@ -33,7 +33,7 @@ touches:
     - file/docs/sops/monitoring.md
     - file/docs/sops/alertmanager-config-routing.md
 depends_on: []   # 2026-12-26: kube-prometheus-stack-94.7.1 EXECUTED green (ef3227157, sat-attended:2026-12-26); dependency satisfied
-conflicts_with: [kube-prometheus-stack-94.7.1]   # (a) same HelmRelease and CRs; it is exclusive, so never the same window
+conflicts_with: []   # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 security_ref: null
 capability_change: true               # new out-of-cluster alarm path + AM HA
 rollback_class: git-revert

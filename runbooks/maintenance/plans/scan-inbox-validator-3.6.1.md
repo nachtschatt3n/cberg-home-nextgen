@@ -53,7 +53,7 @@ conflicts_with:
   - cilium-1.20.6                     # (b) CNI roll under two Recreate rolls and the CIFS mounts (exclusive there too)
   - helm-drift-detection              # (a) gives helmrelease/paperless-ngx a new generation; (c) its no-Helm-upgrade / revision-identity gate cannot be judged across our two upgrades
   - flux-reconciler-impersonation     # (b) swaps the identity that applies office and rolls the Flux controllers = this plan's delivery and rollback path
-  - kube-prometheus-stack-94.7.1      # (c) replaces Prometheus/kube-state-metrics, the instrument both 4.9 CONTROL lines read
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: false
 security_ref: F-9a2cba5f                      # security finding on 3.5.1 whose remedy is "newer upstream tag"; detail stays
                                               # in the DB. This plan makes NO claim that 3.6.3 clears it -- re-read the

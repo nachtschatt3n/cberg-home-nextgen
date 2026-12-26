@@ -59,7 +59,6 @@ conflicts_with:
   # 2026-12-14 narrowed to window-level conflicts only (ed9255bf1); ordering-only overlaps moved to touches.shared
   - app-template-5.4.0                  # (a) its B1/B2 commits edit the same helmrelease/redis, affine-, sure-, immich-, tube-archivist-redis files
   - flux-oci-chart-sources              # (a)+(b) Stage 5 re-sources and rolls helmrelease/open-webui, the HR leg 9 edits
-  - kube-prometheus-stack-94.7.1        # (c) replaces kube-state-metrics, source of the section-4 gating control (nine redis pods ready)
   - flux-reconciler-impersonation       # (a)+(b) canary edits helmrelease/tube-archivist-redis (leg 4); swaps the Flux applier identity
   - talos-linux-1.14.6                  # (b) node reboots evict the redis pods and the two durable RWO volumes mid-leg
   - etcd-timeouts-5000-500              # (b) restarts etcd on all 3 control-plane nodes; wait_img applies read as NOT_ROLLED
@@ -67,6 +66,7 @@ conflicts_with:
   - longhorn-priority-class-critical    # (b) full storage downtime: detaches redis's two durable PVCs
   # 2026-12-17: dead ref superset-0.23.1 pruned (executed nightly 2026-12-17, retired 5202c3e84)
   # plan-refine 2026-12-22: dead ref(s) open-webui-0.14.0 pruned
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: false
 capability_change: false                # same behaviour for every consumer: a patch on the same minor, no new command used, no route, permission,
                                         # auth, persistence or config change. The only file edit is one image tag line per leg.

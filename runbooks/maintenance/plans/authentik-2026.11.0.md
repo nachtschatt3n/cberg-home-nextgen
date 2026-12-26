@@ -65,7 +65,6 @@ conflicts_with:
   - flux-oci-chart-sources               # (a)+(b) stage 5 rewrites helmrelease/kube-system/authentik to OCI chartRef + rolls it
   - helm-drift-detection                 # (a) patches the same HR kube-system/authentik (driftDetection)
   - flux-reconciler-impersonation        # (b) reworks helm-controller, the layer applying this forward-only upgrade
-  - kube-prometheus-stack-94.7.1         # (c) Prometheus restart resets alert state; pre-check 0b and G4/G6 unjudgeable
   - longhorn-priority-class-critical     # (b) swaps Longhorn control plane under authentik-pg-data mid-migration
   - talos-linux-1.14.6                   # (b)+(c) node roll + etcd bump evicts authentik mid-migration; breaks 0b gate
   - longhorn-1.13.0                      # (b) storage-layer swap under authentik-pg-data during forward migrations
@@ -74,6 +73,7 @@ conflicts_with:
   - envoy-gateway-1.10.1                 # (b) swaps gateway data plane carrying extAuth + authentik route; G5/G6 depend on it
   - grafana-14.9.0                       # (c) G5b fresh OIDC login to Grafana; Grafana is the login target
   # plan-refine 2026-12-15: dead ref(s) pgadmin-9.20.0 pruned
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: false
 security_ref: F-550353b8              # open security finding on the LIVE ghcr.io/goauthentik/proxy:2026.8.7 tag, rated fixable by a
                                       # newer upstream tag (the 17 outposts this plan pushes in step 6). Also driven by F-dde4caa6,

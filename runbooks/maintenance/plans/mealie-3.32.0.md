@@ -48,7 +48,6 @@ conflicts_with:
   - app-template-5.4.0                # (a) its B2 edits the same file office/mealie helmrelease.yaml + helmrelease/mealie
   - authentik-2026.11.0               # (c) 4.5 OIDC login gate unattributable if authentik migrations/blueprints run in-window
   - envoy-gateway-1.10.1              # (b)+(c) swaps gateway layer + k8s-gateway DNS; blinds 4.4 polyfill gate and 4.5
-  - kube-prometheus-stack-94.7.1      # (c) replaces kube-state-metrics; 4.6 ready_series_sum + 3.6 MealiePodNotReady read it
   - flux-oci-chart-sources            # (b) edits cluster-meta + rolls cilium/longhorn-manager under 3.5 apply and 3.8 restore
   - helm-drift-detection              # (a)+(c) re-generates helmrelease/mealie; its no-upgrade gate vs our planned upgrade
   - longhorn-1.13.0                   # (a)+(b) its 4.4 restarts deploy/mealie; one-way storage engine upgrade under our PVCs
@@ -56,6 +55,7 @@ conflicts_with:
   - talos-linux-1.14.6                # (b) rolls all nodes + etcd; moves mealie/mealie-pg pods and RWO volumes mid-window
   - flux-reconciler-impersonation     # (b) swaps the kustomize/helm-controller identity for office; edits cluster-apps/meta
   - etcd-timeouts-5000-500            # (b) restarts etcd on all 3 CP nodes under our Flux apply, roll and 3.6/4.x gates
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: false
 security_ref: F-3db1cd24              # security finding on v3.31.0; remedy is this bump (detail in sweep_findings only).
                                       # v3.33.0 is labelled a security release upstream (dependency swap, section 1.2).

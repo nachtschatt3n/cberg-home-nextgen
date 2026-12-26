@@ -77,7 +77,6 @@ conflicts_with:
   - talos-linux-1.14.6                # (b) rolling reboot of all 3 nodes; P1 Ready/rev-gate unjudgeable (§6.5)
   - longhorn-1.13.0                   # (b) swaps storage layer; (c) P1 ready premise + rev-gate + §2.1 SSA dry-run
   - longhorn-priority-class-critical  # (b)/(c) full storage downtime, suspends HRs; P1 gates unjudgeable
-  - kube-prometheus-stack-94.7.1      # (a) same prometheus/kube-prometheus-stack (P2 §3.2.0 re-apply) + HR
   - talos-power-tuning-ab             # (c) P2 intel-gpu-plugin DaemonSet roll voids its A/B iGPU timing gates
   - mealie-3.32.0                     # (a) same HR mealie; (c) P1 no-Helm-upgrade gate
   - nextcloud-mcp-0.263.0             # (a) same HR office/nextcloud-mcp; (c) §4.1 revision-identity + rev-gate
@@ -89,6 +88,7 @@ conflicts_with:
   # plan-refine 2026-12-22: dead ref(s) music-assistant-server-2.11.0, nextcloud-notify-push-35.0.4 pruned
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
   # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 security_ref: null
 capability_change: false              # no user-visible behaviour changes; Flux reconciles the
                                       # same manifests, it merely starts to notice edits

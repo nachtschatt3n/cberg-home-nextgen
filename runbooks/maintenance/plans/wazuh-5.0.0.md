@@ -48,8 +48,8 @@ conflicts_with:
   - cilium-1.20.6                     # (b) rolls the CNI and owns LB-IPAM, which must hand over 192.168.55.27
   - envoy-gateway-1.10.1              # (b) swaps the gateway layer; the dashboard/SAML gate 4.6 cannot be judged
   - authentik-2026.11.0               # (c) replaces the SAML identity provider; a failed login in 4.6 could not be attributed
-  - kube-prometheus-stack-94.7.1      # (c) restarts Prometheus and resets alert state; 4.1 and the CONTROL lines cannot be judged
   - flux-oci-chart-sources            # (c) re-sources helmrelease/security/falco; the Falco part of 4.3 cannot be judged
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: false
 security_ref: F-f6c8f130              # image findings; detail stays in sweep_findings (docs/sops/vulnerability-disclosure.md)
 capability_change: true               # XML rules become engine decoders + Sigma rules, "alerts" become "findings" in new indices, the manager

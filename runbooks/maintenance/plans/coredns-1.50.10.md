@@ -55,9 +55,9 @@ conflicts_with:
   # this one, or make section 4 unjudgeable. Plan set re-read 2026-12-16 (`maintenance-plan.py --open` + frontmatter scan).
   - talos-linux-1.14.6                # why: rolling reboot of all 3 control-plane nodes reschedules both CoreDNS pods mid-roll
   - etcd-timeouts-5000-500            # why: control-plane/etcd restarts; section 2.0 requires 2 h without a leader change
-  - kube-prometheus-stack-94.7.1      # why: restarts Prometheus; section 4's 5-min increase()/min_over_time gates read empty or reset just after it
   - envoy-gateway-1.10.1              # why: swaps the gateway data plane the 4 http probe_success gates of section 4 go through
   - helm-drift-detection              # (a) its P1 gives helmrelease/kube-system/coredns a new generation; (c) its §3.0.0 step 6/8 no-Helm-upgrade gate (plan-reviewer 2026-12-18)
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 capability_change: false              # same image coredns/coredns:1.14.7, byte-identical Corefile, same Service spec, same probes.
                                       # The two template fixes do not render with our values; nothing CoreDNS can do or serve changes
 rollback_class: git-revert

@@ -73,11 +73,11 @@ conflicts_with:                       # Narrowed rule (2026-12-14). `exclusive: 
   - longhorn-priority-class-critical  # detaches/reattaches every volume; a CNI roll under it makes both unattributable
   - envoy-gateway-1.10.1              # swaps the gateway data plane; §3.4b/§4.5 gate on the .103/.104 VIPs
   - coredns-1.50.10                   # §4.9 FQDN canary resolves through coredns; a mid-flight DNS change fails it for the wrong reason
-  - kube-prometheus-stack-94.7.1      # replaces §4.2's instrument (README: same-night KPS bump must be listed)
   - otbr-0.4.0                        # host-netfilter change on k8s-nuc14-03, one of the rolled nodes
   - multus-macvlan-foundation         # its own frontmatter: "do NOT co-schedule with any Cilium/Talos plan"
   - ci-git-object-cache               # same object: it edits helmrelease/the-ninth-banner-runners, which §3.0/§3.7 pause and
                                       # revert; its own test needs CI running
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: true                       # README names a CNI bump as the canonical "nothing else in flight" case
 security_ref: F-773cd658              # agent image; operator image is F-25063ca3. This plan moves both digests (the
                                       # remedy). Detail stays in DB.

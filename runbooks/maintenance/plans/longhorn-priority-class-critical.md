@@ -69,7 +69,6 @@ conflicts_with:
   - flux-reconciler-impersonation      # (c) 74 suspended Flux objects: gate C3 reconcile floors unreachable; (b)
   - grafana-14.9.0                     # (a)+(b) detaches grafana-config, scales deployment/grafana to 0
   - helm-drift-detection               # (b)/(c) suspends HRs: P1 no-suspended-HR/all-ready gates unjudgeable
-  - kube-prometheus-stack-94.7.1       # (a) pauses/edits the same prometheus+alertmanager CRs; (b) detaches TSDB
   - longhorn-1.13.0                    # (a) same helmrelease/longhorn, longhorn-manager, instance-managers, volumes
   - talos-linux-1.14.6                 # (b) rolls all nodes, restarts etcd + instance-managers
   - etcd-timeouts-5000-500             # (b) restarts etcd; (c) §2.3 etcd-stall start gate unjudgeable
@@ -92,6 +91,7 @@ conflicts_with:
   # plan-refine 2026-12-23: dead ref(s) redisinsight-3.12 pruned
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
   # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
+  # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
