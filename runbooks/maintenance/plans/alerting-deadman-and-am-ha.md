@@ -32,8 +32,7 @@ touches:
     - file/runbooks/alert-watcher/claude-watch-webhook.yaml    # ephemeral copy: comment only
     - file/docs/sops/monitoring.md
     - file/docs/sops/alertmanager-config-routing.md
-depends_on: [kube-prometheus-stack-94.7.1]   # slotted sat-attended:2026-12-26; its premise values-unchanged-since-render pins the
-                                             # helmvalues.yaml commit, so a values commit from THIS plan first would invalidate it. Run after it.
+depends_on: []   # 2026-12-26: kube-prometheus-stack-94.7.1 EXECUTED green (ef3227157, sat-attended:2026-12-26); dependency satisfied
 conflicts_with: [kube-prometheus-stack-94.7.1]   # (a) same HelmRelease and CRs; it is exclusive, so never the same window
 security_ref: null
 capability_change: true               # new out-of-cluster alarm path + AM HA
