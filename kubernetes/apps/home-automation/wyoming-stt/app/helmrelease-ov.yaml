@@ -82,7 +82,7 @@ spec:
           prepare:
             image: &image
               repository: openvino/ubuntu24_runtime
-              tag: 2026.5.0@sha256:2c30e8daebc5bec3dd605d028c018ce97c1bdaeb1a9a908c550d7fd7eb859f49
+              tag: 2026.5.1@sha256:10c6bdf111559f1022c50e1cce245e33cda9364433fdddfdb1d7f971425a71b0
             command: ["python3", "-I", "/ov/prepare.py"]
             env:
               HOME: /tmp
