@@ -323,6 +323,22 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
     echo "DRY_RUN=1: no Job was created"
     exit 0
 fi
+job=""
+prepare_job() {
+    # Random 4-hex suffix: two submits of the same suite + commit in the same second
+    # collided twice (2026-12-15 retro). The name stays a DNS-1123 label <= 63 chars:
+    # only the prefix is cut (to 58 + "-" + 4), never the suffix.
+    if [ -z "${job:-}" ]; then
+        job_rand="$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+        job="tnb-${suite}$([ "$gpu" = 1 ] && echo -gpu)-${sha:0:7}-$(date +%m%d%H%M%S)"
+        job="${job:0:58}"; job="${job%-}-${job_rand}"
+        dest="${RESULTS_DIR:-$HOME/ci-results}/$job"
+        mkdir -p "$dest"
+    fi
+
+    render "$job" "$dest/job.yaml"
+}
+
 queue_start=$(date +%s)
 while :; do
     msg=""
@@ -341,7 +357,18 @@ while :; do
                 other="$(python3 "$admit" inflight "$submitter")" || { echo "admission: cannot read the Job list (fail loud)"; exit 3; }
                 [ -z "$other" ] || msg="queued: submitter $submitter already has sims job $other in flight"
             fi
-            if [ -z "$msg" ]; then parallelism="$chosen"; break; fi
+            if [ -z "$msg" ]; then
+                parallelism="$chosen"
+                set_job_deadline
+                prepare_job
+                create_rc=0
+                create_log="$(python3 "$admit" create "$dest/job.yaml" "$req_m" "$parallelism")" || create_rc=$?
+                case "$create_rc" in
+                    0) break ;;
+                    10) msg="$create_log" ;;
+                    *) printf '%s\n' "$create_log"; echo "admission: Job create failed"; exit 3 ;;
+                esac
+            fi
         elif [ "$rc" -eq 10 ]; then
             read -r _ need_cpu free_cpu <<<"$verdict"; msg="queued: need $need_cpu, free $free_cpu"
         else
@@ -356,19 +383,7 @@ while :; do
     sleep "$poll"
 done
 queue_wait=$(( $(date +%s) - queue_start ))
-set_job_deadline   # the Job's deadline for the parallelism the admission picked
 
-# Random 4-hex suffix: two submits of the same suite + commit in the same second
-# collided twice (2026-12-15 retro). The name stays a DNS-1123 label <= 63 chars:
-# only the prefix is cut (to 58 + "-" + 4), never the suffix.
-job_rand="$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
-job="tnb-${suite}$([ "$gpu" = 1 ] && echo -gpu)-${sha:0:7}-$(date +%m%d%H%M%S)"
-job="${job:0:58}"; job="${job%-}-${job_rand}"
-dest="${RESULTS_DIR:-$HOME/ci-results}/$job"
-mkdir -p "$dest"
-
-render "$job" "$dest/job.yaml"
-k create -f "$dest/job.yaml" >/dev/null
 start=$(date +%s)
 say "job $NS/$job  commit ${sha:0:12}  suite $suite  shards $shards (parallel $parallelism = $rounds round(s))  lane=$lane gpu=$gpu cpu=$cpu_req/$cpu_lim mem=$mem_req/$mem_lim  deadline=${deadline}s pod_deadline=${pod_deadline}s  queued=${queue_wait}s parallelism=$parallelism submitter=$submitter($submitter_src)"
 if [ "$collect" != 1 ]; then

@@ -53,6 +53,8 @@ FITS means all of:
 Not modelled: limits.memory / ephemeral-storage quotas, extended resources
 (iGPU), and Pending pods not yet bound to a node.
 """
+from collections import Counter
+import fcntl
 import json
 import math
 import os
@@ -420,11 +422,11 @@ def resolve_submitter(sha, env=None, game_repo=None, run=subprocess.run):
     return sanitize_label(sha[:8]) or "unknown", "sha"
 
 
-def kubectl_json(*args):
+def kubectl_json(*args, timeout=120):
     cmd = shlex.split(os.environ.get("TNB_KUBECTL", "mise exec -- kubectl")) + list(args) + ["-o", "json"]
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     try:
-        out = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+        out = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise DataError(f"kubectl failed: {e}")
     if out.returncode != 0:
@@ -433,6 +435,127 @@ def kubectl_json(*args):
         return json.loads(out.stdout)
     except ValueError:
         raise DataError(f"kubectl {' '.join(args)} returned unparseable output")
+
+
+FARM_QUOTA = "ci-runner-farm-quota"
+STOPPED_JOB = {"Complete", "Failed", "FailureTarget", "SuccessCriteriaMet"}
+
+
+def cpu_quota_snapshot():
+    # Read Jobs first so a Job listed here can be matched against a Pod
+    # appearing during the snapshot. Include nonterminal Pending Pods,
+    # including those with no node assigned yet.
+    jobs = kubectl_json("get", "jobs", "-n", DEFAULT_NAMESPACE, timeout=10)["items"]
+    pods = kubectl_json("get", "pods", "-n", DEFAULT_NAMESPACE, timeout=10)["items"]
+    quotas = kubectl_json("get", "resourcequota", "-n", DEFAULT_NAMESPACE, timeout=10)["items"]
+    return quotas, jobs, pods
+
+
+def cpu_quota_room(quota, jobs, pods):
+    """CPU limit in millicores, after charging live Pods and pending Job creates."""
+    live_cpu = 0
+    pods_by_job = Counter()
+    for pod in pods:
+        spec = pod["spec"]
+        if (pod.get("status", {}).get("phase") in {"Succeeded", "Failed"}
+                or not quota_applies(quota, spec.get("priorityClassName", ""))):
+            continue
+        live_cpu += pod_cpu_limit(spec)
+        for owner in pod["metadata"].get("ownerReferences", []):
+            if owner.get("kind") == "Job" and owner.get("controller"):
+                pods_by_job[owner["uid"]] += 1
+
+    reserved = 0
+    for job in jobs:
+        spec, meta = job["spec"], job["metadata"]
+        status = job.get("status", {})
+        pod_spec = spec["template"]["spec"]
+        if (spec.get("suspend") or meta.get("deletionTimestamp")
+                or not quota_applies(quota, pod_spec.get("priorityClassName", ""))
+                or any(c["type"] in STOPPED_JOB and c["status"] == "True"
+                       for c in status.get("conditions", []))):
+            continue
+        parallel = spec.get("parallelism", 1)
+        if "completions" in spec:
+            parallel = min(parallel, spec["completions"] - status.get("succeeded", 0))
+        missing = max(0, parallel - pods_by_job[meta["uid"]])
+        reserved += missing * pod_cpu_limit(pod_spec)
+
+    hard = parse_cpu(quota["status"]["hard"]["limits.cpu"])
+    used = parse_cpu(quota["status"]["used"]["limits.cpu"])
+    return hard, max(0, hard - max(used, live_cpu) - reserved)
+
+
+def farm_slots(limit):
+    quotas, jobs, pods = cpu_quota_snapshot()
+    quota = next((q for q in quotas if q["metadata"]["name"] == FARM_QUOTA), None)
+    if quota is None or not quota_applies(quota, "ci-low"):
+        raise DataError(f"no applicable {FARM_QUOTA} CPU-limit quota")
+    hard, room = cpu_quota_room(quota, jobs, pods)
+    print(hard // limit, room // limit)
+    return 0
+
+
+def guarded_create(manifest, req, parallel):
+    # This file stays on disk; removing it would let two waiters lock
+    # different inodes. All Mac submitters share it, across worktrees.
+    lock_path = os.environ.get(
+        "TNB_ADMISSION_LOCK", f"/tmp/tnb-ci-runner-admission-{os.getuid()}.lock"
+    )
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _, _, limit, priority = req
+        quotas, jobs, pods = cpu_quota_snapshot()
+        for quota in quotas:
+            hard = quota["status"]["hard"]
+            if "limits.cpu" not in hard or not quota_applies(quota, priority):
+                continue
+            _, room = cpu_quota_room(quota, jobs, pods)
+            if limit * parallel > room:
+                print(f"queued: need {fmt_cpu(limit * parallel)}, free {fmt_cpu(room)} "
+                      f"(quota {quota['metadata']['name']} limits.cpu: "
+                      "remaining after reserving pending Jobs)")
+                return EXIT_QUEUE
+        client = shlex.split(os.environ.get("TNB_KUBECTL", "mise exec -- kubectl"))
+        # The pregate journal wrapper inherits the lock if its collector is
+        # stopped during create. Keep its original create -f interface.
+        # cwd: mise finds the pinned kubectl and KUBECONFIG only inside the repo.
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        result = subprocess.run([*client, "create", "-f", manifest], cwd=root,
+                                pass_fds=(lock.fileno(),), timeout=120)
+        return 0 if result.returncode == 0 else 3
+
+
+def never_started(name):
+    """Check non-start from terminal API state, even after a sleep gap."""
+    job = kubectl_json("get", "job", "-n", DEFAULT_NAMESPACE, name, timeout=10)
+    status = job["status"]
+    conditions = {c["type"]: c.get("reason") for c in status.get("conditions", [])
+                  if c["status"] == "True"}
+    if conditions.get("Failed") != "DeadlineExceeded":
+        return EXIT_QUEUE if conditions.get("FailureTarget") == "DeadlineExceeded" else 1
+    uncounted = status.get("uncountedTerminatedPods") or {}
+    if (any(uncounted.values()) or any(status.get(k) for k in (
+            "active", "ready", "terminating", "succeeded", "completedIndexes"))):
+        return 1
+    failed = status.get("failed", 0)
+    if failed == 0 and not status.get("failedIndexes"):
+        return 0
+    if failed != 1:
+        return 1
+    # A retained Pod can also prove it never got onto a node. Once the Pod
+    # is gone, a failed count alone cannot show whether it ran.
+    uid = job["metadata"]["uid"]
+    pods = kubectl_json("get", "pods", "-n", DEFAULT_NAMESPACE, "-l",
+                        f"batch.kubernetes.io/controller-uid={uid}", timeout=10)["items"]
+    if len(pods) != 1:
+        return 1
+    pod = pods[0]
+    state = pod["status"]
+    return 0 if (state.get("phase") == "Failed" and not pod["spec"].get("nodeName")
+                 and not state.get("startTime") and not state.get("containerStatuses")
+                 and not state.get("initContainerStatuses")) else 1
 
 
 def _opt(rest, flag, default=None):
@@ -449,6 +572,12 @@ def main(argv):
         return 2
     cmd, rest = argv[0], argv[1:]
     try:
+        if cmd == "farm-slots":
+            return farm_slots(parse_cpu(rest[0]))
+        if cmd == "create":
+            return guarded_create(rest[0], parse_req_token(rest[1]), int(rest[2]))
+        if cmd == "never-started":
+            return never_started(rest[0])
         if cmd in ("free", "table", "decide"):
             nodes = kubectl_json("get", "nodes")
             pods = kubectl_json("get", "pods", "-A")
@@ -508,7 +637,8 @@ def main(argv):
         if cmd == "inflight":
             print(job_in_flight(kubectl_json("get", "jobs", "-n", "ci-runner"), rest[0]))
             return 0
-    except (DataError, ValueError, IndexError, KeyError, OSError) as e:
+    except (DataError, ValueError, OSError, KeyError, TypeError, IndexError,
+            subprocess.SubprocessError) as e:
         print(f"ninth-banner-capacity: FAIL ({type(e).__name__}): {e}", file=sys.stderr)
         return 3
     print(f"unknown subcommand {cmd}", file=sys.stderr)
