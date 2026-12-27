@@ -1,7 +1,7 @@
 # SOP: maintenance-windows — planning + executing NON-safe updates
 
-> Version: `2026.12.14`
-> Last Updated: `2026-12-14`
+> Version: `2026.12.27`
+> Last Updated: `2026-12-27`
 
 ## 1) Description
 
@@ -817,7 +817,7 @@ kubectl -n ai exec deploy/openclaw -c app -- sh -lc \
 | `exhausted-idle` | `/clear to save …` / `100% context used` in the footer, idle, EMPTY input | `/clear`, wait ≤30s for a fresh prompt, log `CONSOLE_AUTO_CLEARED`, deliver | same | **exit 4** (attended, never cleared) | same auto-clear |
 | `exhausted-draft` | as above but text in the input | exit 4 | exit 4 | exit 4 | exit 4 |
 | `exhausted-busy` | exhausted + spinner / agents / menu | exit 4 | exit 4 | exit 4 | exit 4 |
-| `exhausted-unclear` | exhaustion text only in the transcript, not the footer | exit 4 | exit 4 | exit 4 | exit 4 |
+| `exhausted-unclear` | exhaustion text only in the transcript, not the footer (the idle `new task? /clear to save N tokens` tip above the input is stripped first: that pane is `idle`, since 2026-12-27) | exit 4 | exit 4 | exit 4 | exit 4 |
 
 **Retry refusals page (operator decision 2026-09-26).** `retry` reads the
 ledger first. If a row exists for (slot, today) it is a no-op, exit 0, whatever

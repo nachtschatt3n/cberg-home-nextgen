@@ -143,8 +143,8 @@ def test_idle_tip():
     long_tip = "      new task? /clear to save 1.2M tokens"
     for t in (tip, long_tip):
         scr = dl._pane("⏺ Report complete.\n\n" + t, f"❯{dl.NB}", dl.FOOT)
-        check("control: the raw classifier misreads the tip", cp.classify_pane(scr) == "exhausted-unclear")
-        check("idle pane with tip -> idle", cp.pane_state(scr) == "idle", cp.pane_state(scr))
+        check("control: the exhaustion pattern does match the tip", bool(cp.PANE_EXHAUSTED_RE.search(scr)))
+        check("idle pane with tip -> idle", cp.classify_pane(scr) == "idle", cp.classify_pane(scr))
         S["idle-tip"] = scr
         try:
             p, h, clk, notes = mk("idle-tip")
@@ -155,12 +155,10 @@ def test_idle_tip():
         finally:
             S.pop("idle-tip", None)
     # NEG: the tip must not hide a real state
-    check("NEG: tip + exhausted footer stays exhausted", cp.pane_state(
+    check("NEG: tip + exhausted footer stays exhausted", cp.classify_pane(
         dl._pane("x\n" + tip, f"❯{dl.NB}", dl.FOOT_EXH)) == "exhausted-idle")
-    check("NEG: tip + spinner stays busy", cp.pane_state(
+    check("NEG: tip + spinner stays busy", cp.classify_pane(
         dl._pane("✻ Brewing… (3s · esc to interrupt)\n" + tip, f"❯{dl.NB}", dl.FOOT)) == "busy")
-    for name, want in EXPECT.items():
-        check(f"pane_state {name} unchanged -> {want}", cp.pane_state(S[name]) == want)
 
 
 def test_filter_and_line():

@@ -84,7 +84,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIGMAP = REPO / "kubernetes/apps/ai/openclaw/app/skills-configmap.sops.yaml"
-KEYS = ("maintenance-window.py", "operation.py")
+KEYS = ("maintenance-window.py", "operation.py", "openclaude.py")
 FAILURES: list[str] = []
 NB = "\xa0"
 RULE = "─" * 60
@@ -139,6 +139,15 @@ S = {
                        + FOOT_EXH),
     "exhausted-unclear": _pane("⏺ The cron refused: the pane showed '/clear to save 812k "
                                "tokens'.\n  (that was yesterday)", f"❯{NB}", FOOT),
+    # 2026-12-27: a long-idle pane shows this tip two lines above its input. It is
+    # NOT exhaustion (6 idle panes were misread as exhausted-unclear that day).
+    "idle-tip": _pane("⏺ Done. Pushed the fix.\n\n      new task? /clear to save 184.3k tokens",
+                      f"❯{NB}", FOOT),
+    "idle-tip-truncated": _pane("⏺ Done.\n\n      new task? /clear to save 184.3k to… · "
+                                "✔ Update installed · Restart to update", f"❯{NB}", FOOT),
+    "idle-tip-1.2M": _pane("⏺ Done.\n\n      new task? /clear to save 1.2M tokens", f"❯{NB}", FOOT),
+    "tip-plus-exhausted": _pane("⏺ Done.\n\n      new task? /clear to save 184.3k tokens",
+                                f"❯{NB}", FOOT_EXH),
 }
 EXPECT = {
     "idle": "idle", "idle-draft": "idle", "idle-old-box": "idle", "idle-placeholder": "idle",
@@ -148,6 +157,8 @@ EXPECT = {
     "exhausted-draft": "exhausted-draft", "exhausted-busy": "exhausted-busy",
     "exhausted-bg-agents": "exhausted-busy", "exhausted-menu": "exhausted-busy",
     "exhausted-unclear": "exhausted-unclear",
+    "idle-tip": "idle", "idle-tip-truncated": "idle", "idle-tip-1.2M": "idle",
+    "tip-plus-exhausted": "exhausted-idle",
 }
 
 
@@ -258,6 +269,15 @@ def test_classifier(mod, tag):
         check(f"{tag} classify {name} -> {EXPECT[name]}", got == EXPECT[name], f"got {got!r}")
         check(f"{tag} console_busy({name}) is {EXPECT[name] != 'idle'}",
               mod.console_busy(text) == (EXPECT[name] != "idle"))
+    # The second, non-shared exhaustion check (pane_identity_ok) must agree:
+    # the idle tip alone passes, a real exhausted footer still refuses.
+    info = {"path": mod.OPERATION_REPO}
+    for name in ("idle-tip", "idle-tip-truncated", "idle-tip-1.2M"):
+        ok, why = mod.pane_identity_ok(info, S[name])
+        check(f"{tag} pane_identity_ok({name}) passes (tip is not exhaustion)", ok, why)
+    for name in ("tip-plus-exhausted", "exhausted-idle", "exhausted-idle-2"):
+        ok, why = mod.pane_identity_ok(info, S[name])
+        check(f"{tag} pane_identity_ok({name}) still refuses", not ok, why)
     check(f"{tag} pane_draft reads the draft", mod.pane_draft(S["idle-draft"]) == "do #4 next",
           repr(mod.pane_draft(S["idle-draft"])))
     check(f"{tag} pane_draft ignores the placeholder", mod.pane_draft(S["idle-placeholder"]) == "")
@@ -567,12 +587,205 @@ def test_operation(op):
             check("op sweep prompt is untouched by the retro directive",
                   "ops-retro" not in out and "weekly ops retro" not in out, out[:300])
 
+            # -- 2026-12-27: an idle pane with the "new task?" tip is deliverable --
+            con.set(S["idle-tip-truncated"])
+            code, out = run_main(op.main, ["sweep"], via_sys_argv=True)
+            check("op sweep MANUAL into idle-tip pane: delivered (ctrl+u + one prompt), exit 0",
+                  code == 0 and len(con.prompts()) == 1, f"{code} {con.typed()} {out[-300:]}")
+            con.set(S["tip-plus-exhausted"])
+            code, out = run_main(op.main, ["sweep"], via_sys_argv=True)
+            check("op sweep MANUAL into tip + exhausted footer: exit 4, nothing typed",
+                  code == 4 and not con.typed(), f"{code} {con.typed()}")
+            test_operation_ask(op, con)
+
             con.set(S["exhausted-idle"])
             code, out = run_main(op.main, ["classify"], via_sys_argv=True)
             check("op classify: read-only, exit 0, reports exhausted-idle",
                   code == 0 and not con.typed() and '"exhausted-idle"' in out, f"{code} {out[:200]}")
     finally:
         op.oc = orig
+
+
+def test_operation_ask(op, con):
+    """`operation ask` (2026-12-27): one free-form request, same pane gate,
+    SENT only after typing, NOT SENT on any failure before it, never re-sent."""
+    req = "Investigate why envoy-gateway in network restarted once. Read-only."
+    check("op: ask is a SENDING intent (pane gate applies)", "ask" in op.SENDING_INTENTS)
+    for name in ("busy-spinner", "busy-bg-agents", "menu-question", "menu-permission"):
+        con.set(S[name])
+        code, out = run_main(op.main, ["ask", req], via_sys_argv=True)
+        check(f"op ask into {name}: exit 13, NOTHING typed, says NOT SENT",
+              code == 13 and not con.typed() and "NOT SENT" in out and "SENT to" not in out,
+              f"{code} {con.typed()} {out[-300:]}")
+    for name in ("exhausted-idle", "exhausted-busy", "exhausted-unclear"):
+        con.set(S[name], after_clear=S["idle"])
+        code, out = run_main(op.main, ["ask", req], via_sys_argv=True)
+        check(f"op ask into {name}: exit 4, nothing typed, never auto-cleared, NOT SENT",
+              code == 4 and not con.typed() and "NOT SENT" in out, f"{code} {con.typed()}")
+    con.set(S["idle"])
+    code, out = run_main(op.main, ["ask"], via_sys_argv=True)
+    check("op ask without a request: exit 2, nothing typed", code == 2 and not con.typed(),
+          f"{code} {out[-200:]}")
+    code, out = run_main(op.main, ["ask", req, "--trigger", "cron"], via_sys_argv=True)
+    check("op ask on a cron trigger: refused exit 2, nothing typed (manual only)",
+          code == 2 and not con.typed(), f"{code} {out[-200:]}")
+    code, out = run_main(op.main, ["sweep", "stray text"], via_sys_argv=True)
+    check("op sweep with a stray request text: exit 2, nothing typed",
+          code == 2 and not con.typed(), f"{code} {out[-200:]}")
+
+    # Idle pane: ctrl+u, ONE prompt, and SENT printed only AFTER the text was typed.
+    orig_oc = con.oc
+
+    def marking_oc(*args, timeout=120):
+        r = orig_oc(*args, timeout=timeout)
+        if args[0] == "send":
+            print("<<TYPED>>")
+        return r
+    op.oc = marking_oc
+    try:
+        for name in ("idle", "idle-draft", "idle-tip"):
+            con.set(S[name])
+            code, out = run_main(op.main, ["ask", req], via_sys_argv=True)
+            pr = con.prompts()
+            keys = [c for c in con.calls if c[0] == "key"]
+            check(f"op ask into {name}: ctrl+u + ONE prompt carrying the request, exit 0",
+                  code == 0 and len(pr) == 1 and req in pr[0][2]
+                  and keys == [("key", "EF748825-0000", "ctrl+u")], f"{code} {con.typed()}")
+            check(f"op ask into {name}: SENT line printed after typing, no NOT SENT",
+                  "<<TYPED>>" in out and "SENT to" in out
+                  and out.index("<<TYPED>>") < out.index("SENT to") and "NOT SENT" not in out,
+                  out[-400:])
+        check("op ask prompt: names the relay and is read-only unless asked",
+              bool(pr) and "relayed by Juno" in pr[0][2] and "read-only" in pr[0][2], str(pr)[:300])
+
+        # --wait: SENT first, then a bounded wait; exactly one prompt, never re-sent.
+        con.set(S["idle"])
+        with fake_time():
+            code, out = run_main(op.main, ["ask", req, "--wait"], via_sys_argv=True)
+        check("op ask --wait: SENT, then the reply once the console is idle, ONE prompt",
+              code == 0 and len(con.prompts()) == 1 and "SENT to" in out and "REPLY from" in out
+              and out.index("SENT to") < out.index("REPLY from"), f"{code} {out[-300:]}")
+        con.set(S["busy-spinner"])
+        con.text = S["idle"]  # gate sees idle ...
+
+        def busy_after_send(*args, timeout=120):
+            r = marking_oc(*args, timeout=timeout)
+            if args[0] == "send":
+                con.text = S["busy-spinner"]  # ... then the console stays busy
+            return r
+        op.oc = busy_after_send
+        with fake_time():
+            code, out = run_main(op.main, ["ask", req, "--wait", "--timeout", "60"],
+                                 via_sys_argv=True)
+        check("op ask --wait, console busy past the timeout: exit 0, says still working, "
+              "ONE prompt (no re-send)",
+              code == 0 and len(con.prompts()) == 1 and "still working" in out
+              and "do not send the request again" in out, f"{code} {con.typed()} {out[-300:]}")
+    finally:
+        op.oc = con.oc
+
+    # A failed send says NOT SENT and never claims SENT.
+    def failing_oc(*args, timeout=120):
+        if args[0] == "send":
+            con.calls.append(args)
+            return Res(9, "", "openclaude: harness timed out after 30s on GET /sessions -- NOTHING SENT")
+        return con.oc(*args, timeout=timeout)
+    con.set(S["idle"])
+    op.oc = failing_oc
+    try:
+        code, out = run_main(op.main, ["ask", req], via_sys_argv=True)
+    finally:
+        op.oc = con.oc
+    check("op ask whose send fails: exit 5, NOT SENT, no SENT line",
+          code == 5 and "NOT SENT" in out and "SENT to" not in out, f"{code} {out[-300:]}")
+    con.set(S["idle"])
+    code, out = run_main(op.main, ["ask", req, "--dry-run"], via_sys_argv=True)
+    check("op ask --dry-run: prints the framed request, types nothing",
+          code == 0 and req in out and not con.typed(), out[:300])
+
+
+class _FakeHTTP:
+    def __init__(self, body=b'{"sessions": []}'):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_openclaude_retry(ocl):
+    """openclaude (2026-12-27): an idempotent GET is retried ONCE after a timeout;
+    a POST never is; every failure says whether anything was typed."""
+    import urllib.request as ur
+    calls = []
+    o_open, o_sleep = ur.urlopen, ocl.time.sleep
+
+    def run(fn):
+        return run_main(lambda _argv: fn(), [])
+
+    def scripted(*outcomes):
+        seq = list(outcomes)
+
+        def fake(req, timeout=30):
+            calls.append((req.get_method(), req.full_url))
+            r = seq.pop(0) if seq else outcomes[-1]
+            if isinstance(r, BaseException):
+                raise r
+            return r
+        return fake
+    ocl.time.sleep = lambda s: None
+    try:
+        ocl.DELIVERY["typed"] = False
+        calls.clear()
+        ur.urlopen = scripted(TimeoutError("timed out"), _FakeHTTP())
+        code, out = run(lambda: print(len(ocl._sessions())))
+        check("openclaude GET /sessions: one timeout, then retried once and answered",
+              code == 0 and len(calls) == 2 and "retrying once" in out, f"{code} {calls} {out}")
+        calls.clear()
+        ur.urlopen = scripted(TimeoutError("timed out"))
+        code, out = run(lambda: ocl._sessions())
+        check("openclaude GET timing out twice: exit 9, 2 attempts, says NOTHING SENT",
+              code == ocl.HARNESS_TIMEOUT_EXIT == 9 and len(calls) == 2
+              and "NOTHING SENT" in out and "Traceback" not in out, f"{code} {calls} {out}")
+        calls.clear()
+        ur.urlopen = scripted(ocl.urllib.error.URLError(TimeoutError("timed out")))
+        code, out = run(lambda: ocl._sessions())
+        check("openclaude GET with a URLError-wrapped timeout: also retried once, exit 9",
+              code == 9 and len(calls) == 2, f"{code} {calls} {out}")
+        calls.clear()
+        ur.urlopen = scripted(TimeoutError("timed out"))
+        code, out = run(lambda: ocl._req("POST", "/sessions/X/send-text",
+                                         body={"text": "hi", "enter": False}))
+        check("openclaude POST send-text timing out: NEVER retried (1 attempt), exit 9, "
+              "delivery UNKNOWN", code == 9 and len(calls) == 1 and "delivery UNKNOWN" in out,
+              f"{code} {calls} {out}")
+        calls.clear()
+        ocl.DELIVERY["typed"] = True
+        ur.urlopen = scripted(TimeoutError("timed out"))
+        code, out = run(lambda: ocl._screen("X", tail=14))
+        check("openclaude GET timeout AFTER the text was typed: says it WAS sent, "
+              "never NOTHING SENT", code == 9 and "WAS already sent" in out
+              and "NOTHING SENT" not in out, out)
+        calls.clear()
+        ocl.DELIVERY["typed"] = False
+        ur.urlopen = scripted(_FakeHTTP(b"{}"))
+        sent = []
+        o_req = ocl._req
+        ocl._req = lambda m, p, body=None, **k: sent.append((m, p)) or {}
+        try:
+            code, out = run(lambda: ocl._send_text("X", "hi", True, False))
+        finally:
+            ocl._req = o_req
+        check("openclaude _send_text marks the text as typed (after send-text, before enter)",
+              ocl.DELIVERY["typed"] and sent[0][1].endswith("/send-text"), f"{sent}")
+    finally:
+        ur.urlopen, ocl.time.sleep = o_open, o_sleep
+        ocl.DELIVERY["typed"] = False
 
 
 DISPATCHER_SID = "D15FA7C0-0000"
@@ -851,6 +1064,9 @@ def main() -> int:
         test_maintenance_window(mw)
         test_operation(op)
         test_headless(mw, op)
+        os.environ.setdefault("OPENCLAUDE_TOKEN", "test-token-not-real")
+        ocl = load("openclaude_under_test", src / "openclaude.py")
+        test_openclaude_retry(ocl)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print()
