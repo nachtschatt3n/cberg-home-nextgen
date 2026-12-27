@@ -1,14 +1,15 @@
 ---
 plan_id: phonon-tts-0.10.1
 component: phonon-tts
-pr: 784                               # Renovate "update ghcr.io/gradium-ai/ptts-openai-server ( 0.10.0 → 0.10.1 )": OPEN, MERGEABLE,
-                                      # 3/3 checks SUCCESS, head b041b6a1, only helmrelease.yaml +2 -2 (read 2026-12-24)
+pr: 784                               # Renovate "update ghcr.io/gradium-ai/ptts-openai-server ( 0.10.0 → 0.10.2 )": OPEN, MERGEABLE,
+                                      # 3/3 checks SUCCESS, head 38a91018, only helmrelease.yaml +2 -2 (read 2026-12-27)
 kind: image
 current: "0.10.0@sha256:9e766cfa8a77ca79e51f62ee40e4c27e70bf34ea2efbc35a847072c86d0d4690"
-target: "0.10.1@sha256:314dde6e36c8edda0f243ed4f40b0045bdb8286c28c14869d63d4f0e30644772"
+target: "0.10.2@sha256:8231c35fb78e633c7a65a067fcbc041ff27a634c08463784f81255ad6d3b967d"   # plan_id and filename keep 0.10.1 on purpose (re-planned in place)
 update_type: patch
-risk: low                             # stateless, read-only model mount, 1 replica, git-revert rollback; server code change is a pure
-                                      # refactor, text-reading rules change for English plus `--` in every language
+risk: low                             # stateless, read-only model mount, 1 replica, git-revert rollback; server code change is a refactor
+                                      # plus a config check at load that our config passes; text-reading rules change for English and
+                                      # French, plus `--` in every language
 est_duration_min: 40                  # pre-checks + baseline 12, merge + Recreate 5, probes 8, canary/SLO to T0+15
 needs_reboot: false
 touches:
@@ -38,15 +39,14 @@ conflicts_with:                       # window-level conflicts only; ordering ov
 exclusive: false
 security_ref: F-3c5b085f              # detail on the finding record only
 capability_change: false              # no env, flag, route, port, voice, language or permission added or removed (diff read, section 1).
-                                      # Same requests are accepted; some English text and `--` are PRONOUNCED differently.
+                                      # Same requests are accepted; some English and French text and `--` are PRONOUNCED differently.
 rollback_class: git-revert
-finding_refs: [F-63f67402, F-3c5b085f]  # version drift row 0.10.0 -> 0.10.1; security row answered by this tag
-review: ready-for-go@2026-12-24       # plan-reviewer: 4 text blockers + 2 notes, all applied; 12/12 premises PASS
-status: vetted
-window: "nightly:2026-12-29"          # 12-28 is full: music-assistant-server-2.11.2 + n8n-2.50.20
+finding_refs: [F-63f67402, F-3c5b085f]  # version drift row 0.10.0 -> 0.10.2; security row answered by this tag
+status: draft                         # re-planned 2026-12-27 for 0.10.2; needs a fresh plan review before scheduling
+window: null                          # former slot: nightly:2026-12-29 (given up by the re-plan)
 premises:
   - id: phonon-live-image-is-0-10-0
-    why: "Bump and rollback start from 0.10.0. A 0.10.1 string means Step 0 or another run already applied it: report, do not run."
+    why: "Bump and rollback start from 0.10.0. A 0.10.2 string means Step 0 or another run already applied it: report, do not run."
     run: kubectl get deploy phonon-tts -n ai -o jsonpath='{.spec.template.spec.containers[*].image}'
     expect_exact: "ghcr.io/gradium-ai/ptts-openai-server:0.10.0@sha256:9e766cfa8a77ca79e51f62ee40e4c27e70bf34ea2efbc35a847072c86d0d4690 ghcr.io/gradium-ai/ptts-openai-server:0.10.0@sha256:9e766cfa8a77ca79e51f62ee40e4c27e70bf34ea2efbc35a847072c86d0d4690"
   - id: phonon-repo-pin-is-0-10-0-twice
@@ -98,26 +98,28 @@ sops_refs:
   - docs/sops/phonon-tts.md
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-24"
-needs_replan: "pr-retargeted: PR #784 now proposes 0.10.2, so pre-check 2.1 STOPs (a retarget means re-plan, never edit numbers in place)"
-needs_replan_since: "2026-12-27"
+generated: "2026-12-27"
 ---
 
-# phonon-tts 0.10.0 -> 0.10.1 (ghcr.io/gradium-ai/ptts-openai-server)
+# phonon-tts 0.10.0 -> 0.10.2 (ghcr.io/gradium-ai/ptts-openai-server)
 
 ## 1. Summary & why held
 
 **Change.** The image tag of both containers (`de`, `en`) in `kubernetes/apps/ai/phonon-tts/app/helmrelease.yaml`. Nothing else.
 TTS is down for about 1-3 minutes while the pod is recreated.
 
-**Why held.** The auto-updater reported "release notes could not be read". That is a lookup gap on our side, not a missing
-release. The notes exist: <https://github.com/gradium-ai/xn-ptts/releases/tag/v0.10.1> (published 2026-12-23), and PR #784 quotes
-them. The checker derives the project `gradium-ai/ptts-openai-server` from the image name, and that repository does not exist
-(404). `IMAGE_RELEASE_NOTES_PROJECTS` in `runbooks/check-all-versions.py` has no row for this image. See section 6.
+**Why held.** The auto-updater reported "release notes could not be read": it derives the project `gradium-ai/ptts-openai-server`
+from the image name, and that repository does not exist (404). The project is `gradium-ai/xn-ptts` (section 6).
+
+**Why re-planned.** The plan was written for 0.10.1. Renovate retargeted PR #784 to 0.10.2 on 2026-12-25, so this bump now spans two
+releases. The [0.10.1 notes](https://github.com/gradium-ai/xn-ptts/releases/tag/v0.10.1) are complete. The
+[0.10.2 notes](https://github.com/gradium-ai/xn-ptts/releases/tag/v0.10.2) are **only a placeholder** (read 2026-12-27: "Release
+artifacts are being prepared. Review the release notes before publishing."). For 0.10.2 the evidence is therefore the source diff
+`v0.10.1...v0.10.2` (25 commits, 46 files), not a statement by upstream. Pre-check 2.1b reads the notes again.
 
 > **Security driver, detail withheld from this public repo.** Tracked as **F-3c5b085f** (`runbooks/policy-cli.py finding show F-3c5b085f`).
 
-**What the notes and the code say** (all 32 commits of `v0.10.0...v0.10.1`; server and text-rule diffs read 2026-12-24):
+**0.10.0 -> 0.10.1: what the notes and the code say** (32 commits; server and text-rule diffs read 2026-12-24):
 
 | Upstream change | Effect here |
 |---|---|
@@ -127,14 +129,29 @@ them. The checker derives the project `gradium-ai/ptts-openai-server` from the i
 | "`lang` condition" default (#486) | Not used: our `/models/model/config.json` has only the conditioners `num_speakers` and `duration_delta`. |
 | `inline_decode` (Rust API), `ptts --file` (CLI) | Not used by the server; `inline_decode` defaults to off. |
 
-Upstream states that the default model and voice catalog are unchanged. There is no breaking item and no model, volume or config
-migration.
+Upstream states for 0.10.1 that the default model and voice catalog are unchanged.
 
-**Image evidence** (ghcr, 2026-12-24): `0.10.1` and `latest` both resolve to the target digest. The amd64 manifest is
-`sha256:4712b50a37e1c56bd42d476a101fb82d8937548349f3e67995b85657d53e33ec`, created 2026-12-23T08:56Z. User, entrypoint, ports and
-env defaults are identical to 0.10.0, and the Debian base is a newer build. Never pin a `-vulkan` tag.
+**0.10.1 -> 0.10.2: what the code says** (server, loader, synthesis and text-rule diffs read 2026-12-27):
 
-**Verdict.** Safe patch. The one thing to tell the household: English on-the-hour times now sound like "18 hundred".
+| Upstream change | Effect here |
+|---|---|
+| Config dimensions and frame timing are checked before the weights open; a bad config now stops the start (#502) | **The one new way to fail at start.** Our live `/models/model/config.json` passes by calculation (read 2026-12-27): both codecs 24000 Hz / 12.5 fps = 1920 samples = 120 x 16 (`mimi`) and 960 x 2 (`speaker_mimi`); 512 / 8 heads = 64, even; `ldim` 32 = `quantizer_dimension` 32; 512 = 512. If this is wrong, the pod never becomes Ready and V1 fails. |
+| Checkpoint and voice discovery shared by both servers (#504) | Same language filter, order and log messages. V7, V10 and V11 test it. |
+| One decoder output path for streaming (#506) | Runs on every request. Batching, fade, flush and chunk reset are the same in the diff. V3 and V6 test it. |
+| French readings: amounts, dates, codes, abbreviations, decades (#508, #512) | Gated on `Lang::Fr`. Audible only for a French voice over Wyoming or `language: fr`. |
+| A lone Arabic letter is read as its name (#500) | Gated on `Lang::Ar`. Not used. |
+| Graphon speech-to-text checks (#498, #501), C API, wasm, Swift, CI | Not used: no `PTTS_ASR_MODEL`. |
+
+English and German rules do not change in 0.10.2, so the V14 expectations still hold. No env or flag is added, removed or renamed, and
+the only new dependency edge in `Cargo.lock` is `safetensors` for `graphon`. There is no model, volume or config migration in either
+step.
+
+**Image evidence** (ghcr, 2026-12-27): `0.10.2` and `latest` both resolve to the target digest, which is also the digest in the PR
+diff. The amd64 manifest is `sha256:39aecfff64a1b59273d6ac7b731aa518711ceb9a36f1d75866d0c7cd89b31dd4`, created 2026-12-25T10:57Z.
+User, entrypoint, ports and env defaults are identical to 0.10.0. The Debian base layer is the one 0.10.1 has, newer than in 0.10.0.
+Never pin a `-vulkan` tag.
+
+**Verdict.** Low-risk patch, with the 0.10.2 part judged from source because its notes are missing. The one thing to tell the household: English on-the-hour times now sound like "18 hundred".
 
 **Not touched:** thread cap, voices, model volume, secrets, OpenClaw, Open WebUI, Home Assistant config, and the
 Wyoming/Whisper workloads in `home-automation`. Home Assistant is never restarted.
@@ -149,14 +166,19 @@ export PATH="$PWD/.venv/bin:$HOME/.local/share/mise/shims:$PATH"
 
 # 2.1 PR is still exactly this change
 gh pr view 784 --json state,mergeable,title,statusCheckRollup,files --jq '{state,mergeable,title,checks:[.statusCheckRollup[].conclusion],files:[.files[]|"\(.path) +\(.additions) -\(.deletions)"]}'
-# expect OPEN, MERGEABLE, title "... ( 0.10.0 → 0.10.1 )", every check SUCCESS, only helmrelease.yaml +2 -2
-gh pr diff 784 | grep -c -e '^-  *tag: 0.10.0@sha256:9e766cfa8a77ca79e51f62ee40e4c27e70bf34ea2efbc35a847072c86d0d4690$' -e '^+  *tag: 0.10.1@sha256:314dde6e36c8edda0f243ed4f40b0045bdb8286c28c14869d63d4f0e30644772$'
-# expect 4. A newer version in the title = retargeted -> needs_replan, do not edit numbers.
+# expect OPEN, MERGEABLE, title "... ( 0.10.0 → 0.10.2 )", every check SUCCESS, only helmrelease.yaml +2 -2
+gh pr diff 784 | grep -c -e '^-  *tag: 0.10.0@sha256:9e766cfa8a77ca79e51f62ee40e4c27e70bf34ea2efbc35a847072c86d0d4690$' -e '^+  *tag: 0.10.2@sha256:8231c35fb78e633c7a65a067fcbc041ff27a634c08463784f81255ad6d3b967d$'
+# expect 4 (dry-tested 2026-12-27). A newer version in the title = retargeted -> needs_replan, do not edit numbers.
+
+# 2.1b The 0.10.2 notes were a placeholder when this plan was written; read them again
+gh api repos/gradium-ai/xn-ptts/releases/tags/v0.10.2 --jq .body
+# still "Release artifacts are being prepared..." = known, continue. Real notes = read them: a breaking change, a migration, a
+# withdrawn release, or a German/English/server change that section 1 does not list -> STOP. 404 = release withdrawn -> STOP.
 
 # 2.2 The registry still serves the pinned digest
 TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:gradium-ai/ptts-openai-server:pull" | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
-curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json" https://ghcr.io/v2/gradium-ai/ptts-openai-server/manifests/0.10.1 | grep -i docker-content-digest
-# expect sha256:314dde6e36c8edda0f243ed4f40b0045bdb8286c28c14869d63d4f0e30644772
+curl -sI -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.oci.image.index.v1+json" https://ghcr.io/v2/gradium-ai/ptts-openai-server/manifests/0.10.2 | grep -i docker-content-digest
+# expect sha256:8231c35fb78e633c7a65a067fcbc041ff27a634c08463784f81255ad6d3b967d
 
 # 2.3 Nothing in flight
 flux get kustomizations -A | awk 'NR==1 || $5 != "True"'; flux get helmreleases -A | awk 'NR==1 || $5 != "True"'   # headers only
@@ -183,20 +205,20 @@ full rollback. No probe, smoke run or optional re-run may start after 06:50. If 
 cannot finish by 06:50, still revert and notify the operator that the briefing voice is at risk.
 
 **2.6 Probe files.** Five probes come verbatim from the executed 0.10.0 plan in git history, `reading.py` is new. Everything goes
-to `/tmp/phonon0101`; nothing is written to the repo or a pod. `env.sh` is sourced again in every new shell.
+to `/tmp/phonon0102`; nothing is written to the repo or a pod. `env.sh` is sourced again in every new shell.
 
 ```bash
-mkdir -p /tmp/phonon0101
+mkdir -p /tmp/phonon0102
 git show d4b23deb8^:runbooks/maintenance/plans/phonon-tts-0.10.0.md | python3 -c '
 import re,sys
 t=sys.stdin.read()
 for v,n in (("P","probe"),("A","asr"),("W","wylang"),("V","voices"),("L","lang"),("H","ha")):
-    m=re.search(r"cat > \"\$%s\" <<.EOF.\n(.*?)\nEOF\n"%v,t,re.S); open("/tmp/phonon0101/%s.py"%n,"w").write(m.group(1)+"\n"); print(n,m.group(1).count("\n")+1)'
+    m=re.search(r"cat > \"\$%s\" <<.EOF.\n(.*?)\nEOF\n"%v,t,re.S); open("/tmp/phonon0102/%s.py"%n,"w").write(m.group(1)+"\n"); print(n,m.group(1).count("\n")+1)'
 # expect: probe 45, asr 12, wylang 22, voices 12, lang 15, ha 18 (extraction dry-tested 2026-12-24)
 
-cat > /tmp/phonon0101/reading.py <<'EOF'
-# reading-probe: per case, RAW text vs the text 0.10.1 should turn it into, REPS each, on the SAME server.
-# READ-NEW  = RAW median within 12 % of NORM median (the server normalises RAW itself: 0.10.1)
+cat > /tmp/phonon0102/reading.py <<'EOF'
+# reading-probe: per case, RAW text vs the text 0.10.1+ should turn it into, REPS each, on the SAME server.
+# READ-NEW  = RAW median within 12 % of NORM median (the server normalises RAW itself: 0.10.1 and later)
 # READ-OLD  = RAW differs from NORM (0.10.0). READ-BAD = non-200 / non-WAV / silent: never a pass.
 import json, statistics, struct, sys, urllib.request
 BASE = {8000: "http://phonon-tts.ai:8000", 8001: "http://phonon-tts.ai:8001"}
@@ -220,8 +242,8 @@ for name, port, voice, raw, norm in CASES:
     print("%s %s raw=%.2f norm=%.2f ratio=%.2f" % ("READ-NEW" if abs(r / m - 1) <= 0.12 else "READ-OLD", name, r, m, r / m))
 EOF
 
-cat > /tmp/phonon0101/env.sh <<'EOF'
-D=/tmp/phonon0101
+cat > /tmp/phonon0102/env.sh <<'EOF'
+D=/tmp/phonon0102
 IMG=$(kubectl get cronjob phonon-tts-canary -n ai -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
 phrun() {
   if [ "$(kubectl get deploy openclaw -n ai -o jsonpath='{.status.readyReplicas}')" = "1" ]; then
@@ -251,7 +273,7 @@ EOF
 **2.7 Baseline on the 0.10.0 pod.**
 
 ```bash
-source /tmp/phonon0101/env.sh
+source /tmp/phonon0102/env.sh
 for m in functional wyoming; do smoke $m; done                       # RESULT: ALL PASS twice, else STOP
 smoke perf --runs 10 | tee $D/perf-base.txt                          # RESULT: ALL PASS
 grep -c 'RTF p50=' $D/perf-base.txt                                  # 6
@@ -284,8 +306,8 @@ once, then STOP.
 **2.8 Home Assistant snapshot.**
 
 ```bash
-python3 runbooks/lib/ha-integration-gate.py snapshot --out /tmp/phonon0101/ha-snap.json; echo "rc=$?"    # rc=0, else STOP
-python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=sorted(v["state"] for v in s["entries"].values() if v["domain"]=="wyoming" and v["title"]=="Phonon"); w=s["domains"].get("wyoming",{"e":[],"u":[]}); print("PHONON entries=%s tts=%s" % (",".join(e), ",".join(sorted(x for x in w["e"] if x.startswith("tts.phonon_") and x not in w["u"]))))'
+python3 runbooks/lib/ha-integration-gate.py snapshot --out /tmp/phonon0102/ha-snap.json; echo "rc=$?"    # rc=0, else STOP
+python3 -c 'import json; s=json.load(open("/tmp/phonon0102/ha-snap.json")); e=sorted(v["state"] for v in s["entries"].values() if v["domain"]=="wyoming" and v["title"]=="Phonon"); w=s["domains"].get("wyoming",{"e":[],"u":[]}); print("PHONON entries=%s tts=%s" % (",".join(e), ",".join(sorted(x for x in w["e"] if x.startswith("tts.phonon_") and x not in w["u"]))))'
 # expect `PHONON entries=loaded,loaded tts=tts.phonon_de,tts.phonon_en`, else STOP
 ```
 
@@ -294,10 +316,10 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
 1. Re-run the 2.5 time gate; continue only on `TIME-GATE PASS`. Then merge the PR. Do not hand-edit the tags.
 
    ```bash
-   gh pr merge 784 --squash --subject "fix(container): update ghcr.io/gradium-ai/ptts-openai-server ( 0.10.0 → 0.10.1 )"
+   gh pr merge 784 --squash --subject "fix(container): update ghcr.io/gradium-ai/ptts-openai-server ( 0.10.0 → 0.10.2 )"
    git pull --ff-only origin main || echo "STOP: pull failed, resolve before continuing"
-   MERGE_SHA=$(gh pr view 784 --json mergeCommit --jq .mergeCommit.oid); echo "$MERGE_SHA" > /tmp/phonon0101/merge-sha; git show --stat --format=%s "$MERGE_SHA"   # only helmrelease.yaml
-   grep -c "0.10.1@sha256:314dde6e36c8edda0f243ed4f40b0045bdb8286c28c14869d63d4f0e30644772" kubernetes/apps/ai/phonon-tts/app/helmrelease.yaml   # 2
+   MERGE_SHA=$(gh pr view 784 --json mergeCommit --jq .mergeCommit.oid); echo "$MERGE_SHA" > /tmp/phonon0102/merge-sha; git show --stat --format=%s "$MERGE_SHA"   # only helmrelease.yaml
+   grep -c "0.10.2@sha256:8231c35fb78e633c7a65a067fcbc041ff27a634c08463784f81255ad6d3b967d" kubernetes/apps/ai/phonon-tts/app/helmrelease.yaml   # 2
    ```
 
    If the PR cannot merge, STOP and report. Do not work around it at night.
@@ -306,14 +328,17 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
    old one:
 
    ```bash
-   for i in $(seq 1 60); do kubectl get deploy phonon-tts -n ai -o jsonpath='{.spec.template.spec.containers[*].image}' | grep -q '0.10.1@sha256:314dde6e' && break; sleep 10; done
+   for i in $(seq 1 60); do kubectl get deploy phonon-tts -n ai -o jsonpath='{.spec.template.spec.containers[*].image}' | grep -q '0.10.2@sha256:8231c35f' && break; sleep 10; done
    kubectl get deploy phonon-tts -n ai -o jsonpath='{.spec.template.spec.containers[*].image}'; echo
    # still 0.10.0 after 10 min = Flux did not apply: report it; this is not a V1 FAIL
    kubectl rollout status deploy/phonon-tts -n ai --timeout=10m
    kubectl get pod -n ai -l app.kubernetes.io/name=phonon-tts -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].imageID}{" "}{.status.containerStatuses[*].ready}{"\n"}{end}'
-   # one line, both imageIDs end in @sha256:314dde6e36c8..., "true true"
+   # one line, both imageIDs end in @sha256:8231c35fb78e..., "true true"
    kubectl get pod -n ai -l app.kubernetes.io/name=phonon-tts -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].lastTransitionTime}'   # = T0
    ```
+
+   A container that restarts instead of becoming Ready: read `kubectl logs deploy/phonon-tts -n ai -c de --previous`. A line naming
+   `flow_lm`, `mimi` or `speaker_mimi` is the new 0.10.2 config check refusing our model: V1 FAIL -> section 5.
 
    Stuck in `ContainerCreating` with a volume-attach event = storage, not the image. Do NOT revert, since the revert needs the
    same attach. Follow docs/sops/longhorn-rwo-multi-attach.md and report. Never delete `phonon-tts-model`.
@@ -325,7 +350,7 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
 
 ## 4. Verification
 
-`source /tmp/phonon0101/env.sh`, then `suite 2>&1 | tee $D/suite-new.txt` after V1 and V8.
+`source /tmp/phonon0102/env.sh`, then `suite 2>&1 | tee $D/suite-new.txt` after V1 and V8.
 
 - **V1 image is live.** The deployment's two images are the `target` string, and HelmRelease Ready is `True`. Helm's own rollback
   also ends Ready, so the image string is the gate. First FAIL after the step 2 loop has matched once -> section 5.
@@ -338,7 +363,7 @@ python3 -c 'import json; s=json.load(open("/tmp/phonon0101/ha-snap.json")); e=so
 python3 -c 'import re,sys
 rows=lambda f: {(a,b):float(c) for a,b,c in re.findall(r"^(de|en) (short|mid|long) .*RTF p50=([0-9.]+)", open(f).read(), re.M)}
 b,n=rows(sys.argv[1]),rows(sys.argv[2]); bad=[k for k in b if k not in n or n[k]>1.5*b[k]]
-print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len(n),len(b)), bad)' /tmp/phonon0101/perf-base.txt /tmp/phonon0101/perf-new.txt
+print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len(n),len(b)), bad)' /tmp/phonon0102/perf-base.txt /tmp/phonon0102/perf-new.txt
 # expect RTF-GATE PASS rows=6/6 []. A FAIL here alone: re-run perf once (node noise), then it counts.
 ```
 
@@ -360,21 +385,21 @@ print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len
 - **V6 no cut-off audio, German numbers intact.** B7 twice `OK`, each within 0.8x-1.25x of the baseline mean. B5 three times `OK`,
   each >= 4.5 s.
 - **V7 all voices loaded.** `startline` prints exactly `num_voices=103 default_voice=Anton` and `num_voices=103 default_voice=Juniper`.
-  This is the direct check of the refactored catalog loader: a language-filter mistake lowers the count. Then:
+  This is the direct check of the catalog loader, refactored in both releases: a language-filter mistake lowers the count. Then:
 
   ```bash
   BAD='made for another model|failed to load additional voice|some voices failed to load|skipping voice embedding|failed to fetch catalog voice'
-  # known-bad control: the five upstream v0.10.1 messages must all match -> 5
+  # known-bad control: the five upstream messages (unchanged in v0.10.2) must all match -> 5
   printf '%s\n' 'voice was made for another model: it was encoded by' 'failed to load additional voice embedding' 'Some voices failed to load, so speaking in' 'skipping voice embedding' 'failed to fetch catalog voice' | grep -E -i -c "$BAD"
-  for c in de en; do kubectl logs deploy/phonon-tts -n ai -c $c > /tmp/phonon0101/log-$c.txt; echo "$c seen=$(grep -c 'voice embedding model_ext from metadata' /tmp/phonon0101/log-$c.txt) bad=$(grep -E -i -c "$BAD" /tmp/phonon0101/log-$c.txt)"; done
+  for c in de en; do kubectl logs deploy/phonon-tts -n ai -c $c > /tmp/phonon0102/log-$c.txt; echo "$c seen=$(grep -c 'voice embedding model_ext from metadata' /tmp/phonon0102/log-$c.txt) bad=$(grep -E -i -c "$BAD" /tmp/phonon0102/log-$c.txt)"; done
   # expect 5, then `de seen=103 bad=0` and `en seen=103 bad=0` (measured on 0.10.0, 2026-12-24).
   # control != 5 or seen=0 = the check is blind = FAIL. bad > 0 = FAIL.
   ```
 - **V8 Home Assistant link, right after V1.**
 
   ```bash
-  python3 runbooks/lib/ha-integration-gate.py compare --snapshot /tmp/phonon0101/ha-snap.json --settle 120 --json > /tmp/phonon0101/ha.out; echo "rc=$?"
-  python3 -c 'import json; r=json.loads(open("/tmp/phonon0101/ha.out").readline())["regressions"]; p=[x for x in r if x[1]=="wyoming" and (x[2]=="Phonon" or x[2].startswith("tts.phonon_"))]; print("PHONON_ROWS=%d OTHER_ROWS=%d" % (len(p), len(r)-len(p)))'
+  python3 runbooks/lib/ha-integration-gate.py compare --snapshot /tmp/phonon0102/ha-snap.json --settle 120 --json > /tmp/phonon0102/ha.out; echo "rc=$?"
+  python3 -c 'import json; r=json.loads(open("/tmp/phonon0102/ha.out").readline())["regressions"]; p=[x for x in r if x[1]=="wyoming" and (x[2]=="Phonon" or x[2].startswith("tts.phonon_"))]; print("PHONON_ROWS=%d OTHER_ROWS=%d" % (len(p), len(r)-len(p)))'
   ```
 
   rc=0 PASS. rc=1 with PHONON_ROWS>=1 FAIL. rc=1 with PHONON_ROWS=0 PASS, report the rows. rc=2 (HA unreadable): notify, not a
@@ -389,10 +414,10 @@ print("RTF-GATE", "PASS" if len(b)==6 and not bad else "FAIL", "rows=%d/%d"%(len
   (de and en, restarts=0, last= empty).
   CONTROL: metric container_memory_working_set_bytes - de and en below 1200Mi.
   CONTROL: metric kube_pod_container_status_restarts_total - 0 for the new pod.
-- **V14 CONTENTS ASSERTION (new): the 0.10.1 reading rules are really running** - measured by `reading.py`, compared to the same
+- **V14 CONTENTS ASSERTION: the reading rules added in 0.10.1 are really running** - measured by `reading.py`, compared to the same
   server speaking the already-expanded text. Expect three `READ-NEW` lines (`fractions`, `digit-run`, `de-hyphens`). 0.10.0 printed
   `READ-OLD` for all three in three runs, so the old image fails this gate. The PASS side is derived from upstream's unit tests,
-  not measured, because no 0.10.1 server has run here.
+  not measured, because no 0.10.1 or 0.10.2 server has run here.
   `READ-BAD` -> FAIL. `READ-OLD` with V1 green: re-run once. If one or more lines stay `READ-OLD` while every other gate is green,
   record it as a wrong plan expectation and report it. Do NOT roll back: speech works and only a pronunciation differs.
 - **V9 SLO, at T0+15 min.** With the 2.4 port-forward: `min_over_time(slo:sli_ratio{slo="phonon-tts-availability"}[10m])` = 1 and
@@ -407,29 +432,29 @@ PASS = V1-V13 green and V14 recorded. A FAIL in V1-V13 -> section 5.
 
 Stateless service and a read-only model volume, so a revert is complete. Target: 0.10.0.
 
-1. `git revert --no-edit "$(cat /tmp/phonon0101/merge-sha)"`; `git show --stat HEAD` lists only the helmrelease; push. Note the time.
+1. `git revert --no-edit "$(cat /tmp/phonon0102/merge-sha)"`; `git show --stat HEAD` lists only the helmrelease; push. Note the time.
 2. Wait as in step 2 for `0.10.0@sha256:9e766cfa`, one pod `true true`.
 3. Confirm: `smoke functional` and `smoke wyoming` ALL PASS; `reading` prints three `READ-OLD` lines; `startline` shows 103/Anton and
    103/Juniper; the canary succeeds for de and en with timestamps after the revert; V8 against the same snapshot has PHONON_ROWS=0.
    If PHONON_ROWS>=1 after the revert, escalate. Never restart HA and never roll back a second time.
 4. Record the failed gate on `F-63f67402` (`policy-cli.py finding detail`). To stop Step 0 re-applying the bump, add a time-boxed
    deny rule for this version in `runbooks/auto-update-policy.yaml`.
-5. A crash loop on a missing checkpoint is the volume, not the image: docs/sops/phonon-tts.md section 4.
+5. A crash loop on a missing checkpoint is the volume, not the image: docs/sops/phonon-tts.md section 4. A crash loop on a config
+   dimension or `frame_rate` message is the image (0.10.2 check): revert.
 
 ## 6. Interference notes
 
 - **Execution class: AUTO-NIGHT, pre-approved after review** (SD-10: risk low, no capability change, git-revert, no reboot, no
   storage/DNS/CNI/gateway/Flux token in `touches.shared`). No operator GO needed. 40 min fits the 70-min nightly budget.
-- **Slot: nightly 2026-12-29.** Taken: 12-25 esphome, 12-26 absenty (alone), 12-27 headlamp, 12-28 music-assistant-server + n8n (40 of
-  70 min, so 40 more do not fit).
-- **Step 0 may get there first.** Once the notes lookup works, #784 is an ordinary safe patch and Step 0 can merge it in the same
+- **Slot: none.** Former slot nightly:2026-12-29, given up by the re-plan of 2026-12-27. Reschedule after a fresh review; it needs 40 of
+  the 70 nightly minutes.
+- **Step 0 may get there first.** Once the notes lookup works, #784 may count as an ordinary safe patch and Step 0 can merge it in the same
   window. Premise `phonon-live-image-is-0-10-0` then fails, which means "already applied", not a problem.
 - **Repo correction (separate change, not in this plan):** add `'ghcr.io/gradium-ai/ptts-openai-server': ('gradium-ai', 'xn-ptts')`
   to `IMAGE_RELEASE_NOTES_PROJECTS` in `runbooks/check-all-versions.py`. Without it every future Phonon patch is held for the same
-  false reason. The table's seeding rule is met: release `v0.10.1` resolves there.
+  false reason. The table's seeding rule is met: release `v0.10.1` resolves there. The 0.10.2 notes stay a
+  placeholder until upstream writes them, so for this version the lookup alone proves nothing.
 - **Consumers lose TTS for 1-3 min:** OpenClaw `say`, Open WebUI read-aloud, HA announcements. Tell the OpenClaw owner only if this
   runs outside the night.
 - **Ordering, not conflicts:** a kube-prometheus-stack roll blinds V4/V9, and a `voice-support` or Home Assistant restart confounds
   V8/V12. Finish and verify one before starting the other.
-- **Stale references elsewhere:** `longhorn-1.13.0`, `etcd-timeouts-5000-500`, `talos-linux-1.14.6` and `talos-power-tuning-ab` still
-  name the retired `phonon-tts-0.9.0` in `conflicts_with`.
