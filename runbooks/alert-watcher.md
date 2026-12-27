@@ -20,6 +20,8 @@
 >   `exhausted-unclear` (exhaustion text only in the transcript) -> retry with
 >   backoff (15 s .. 3 min) for 15 min, then ONE Telegram notice. Exhausted
 >   idle/draft/busy pane -> immediate Telegram notice, nothing typed.
+>   The tip `new task? /clear to save N tokens` above the input of a long-idle pane is
+>   NOT exhaustion: `pane_state()` removes it before `classify_pane` (2026-12-27).
 > - **Enter guard:** after typing, the bridge re-reads the input box (joining its
 >   soft-wrapped rows) and presses Enter only if it holds EXACTLY the typed line.
 >   If the operator started typing in between, Enter is NOT pressed, an `ERROR`

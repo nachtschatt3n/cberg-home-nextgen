@@ -283,6 +283,19 @@ def build_line(items, suppressed=0):
     return line + tail
 
 
+# Claude Code shows this tip right-aligned above the input of ANY long idle session
+# ("new task? /clear to save 184.3k tokens"). It is not exhaustion, but classify_pane
+# reads it as `exhausted-unclear` (every long-idle pane was refused, 2026-12-27).
+# Removed HERE, before classifying, because the classifier block above is byte-pinned
+# to the OpenClaw skills. A really exhausted pane says so in its footer, without "new task?".
+IDLE_TIP_RE = re.compile(r"new task\?\s+/clear to save [\d.,]+[a-z]?", re.I)
+
+
+def pane_state(screen_text):
+    """classify_pane() on the screen without the idle "new task?" tip."""
+    return classify_pane(IDLE_TIP_RE.sub("", screen_text or ""))
+
+
 class Harness:
     """Thin client for the LOCAL iterm2-harness (the OpenClaw crons use the same one)."""
 
@@ -509,7 +522,7 @@ class Pusher:
         if sid:
             try:
                 scr = self.h.screen(sid)
-                state = classify_pane(scr)
+                state = pane_state(scr)
                 if state == "idle" and pane_draft(scr):
                     state = "draft"
             except Exception as e:  # noqa: BLE001
@@ -581,7 +594,7 @@ def main(argv=None):
     h = Harness()
     sid, why = resolve_console(h)
     if a.classify:
-        print(f"{sid}: {classify_pane(h.screen(sid))}" if sid else f"unresolved: {why}")
+        print(f"{sid}: {pane_state(h.screen(sid))}" if sid else f"unresolved: {why}")
         return 0 if sid else 2
     if len(a.alert) < 2:
         ap.error("need: severity alertname [ns/pod] [summary...]")

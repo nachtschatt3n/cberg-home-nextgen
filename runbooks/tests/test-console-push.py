@@ -137,6 +137,32 @@ def test_classifier():
         check(f"classify {name} -> {want}", cp.classify_pane(S[name]) == want)
 
 
+def test_idle_tip():
+    """The "new task? /clear to save N tokens" tip of a long-idle pane is not exhaustion."""
+    tip = "      new task? /clear to save 184.3k to… · ✔ Update installed · Restart to update"
+    long_tip = "      new task? /clear to save 1.2M tokens"
+    for t in (tip, long_tip):
+        scr = dl._pane("⏺ Report complete.\n\n" + t, f"❯{dl.NB}", dl.FOOT)
+        check("control: the raw classifier misreads the tip", cp.classify_pane(scr) == "exhausted-unclear")
+        check("idle pane with tip -> idle", cp.pane_state(scr) == "idle", cp.pane_state(scr))
+        S["idle-tip"] = scr
+        try:
+            p, h, clk, notes = mk("idle-tip")
+            p.submit(evt())
+            clk.t += cp.COALESCE_S + 1
+            r = p.tick()
+            check("idle pane with tip: alert typed, no Telegram fallback", r == "typed" and not notes, f"{r} {notes}")
+        finally:
+            S.pop("idle-tip", None)
+    # NEG: the tip must not hide a real state
+    check("NEG: tip + exhausted footer stays exhausted", cp.pane_state(
+        dl._pane("x\n" + tip, f"❯{dl.NB}", dl.FOOT_EXH)) == "exhausted-idle")
+    check("NEG: tip + spinner stays busy", cp.pane_state(
+        dl._pane("✻ Brewing… (3s · esc to interrupt)\n" + tip, f"❯{dl.NB}", dl.FOOT)) == "busy")
+    for name, want in EXPECT.items():
+        check(f"pane_state {name} unchanged -> {want}", cp.pane_state(S[name]) == want)
+
+
 def test_filter_and_line():
     check("firing warning wanted", cp.wanted(evt()))
     check("firing critical wanted", cp.wanted(evt(sev="critical")))
@@ -443,6 +469,7 @@ def main() -> int:
     print("test-console-push")
     test_classifier()
     test_pin()
+    test_idle_tip()
     test_filter_and_line()
     test_delivery()
     test_not_deliverable()
