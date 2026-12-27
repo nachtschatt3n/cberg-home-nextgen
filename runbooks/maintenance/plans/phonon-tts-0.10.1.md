@@ -99,6 +99,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-24"
+needs_replan: "pr-retargeted: PR #784 now proposes 0.10.2, so pre-check 2.1 STOPs (a retarget means re-plan, never edit numbers in place)"
+needs_replan_since: "2026-12-27"
 ---
 
 # phonon-tts 0.10.0 -> 0.10.1 (ghcr.io/gradium-ai/ptts-openai-server)
