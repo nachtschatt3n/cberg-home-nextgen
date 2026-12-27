@@ -103,11 +103,11 @@ rollback_class: git-revert            # `git revert` restores the values. CAVEAT
                                       # before §3.8 scale-up, and afterwards only at the next full detach.
 finding_refs: []                      # none for the 12-11 preemption (checked 2026-12-12). F-2bc6acc6 (etcd stalls caused by CI
                                       # disk load) is NOT listed: this plan pauses CI for one window, it does not fix that finding.
-status: vetted   # 2026-12-21 re-planned + reviewed; operator GO with all seven items of 2.1 (incl. CI pause) still required
+status: awaiting-go   # 2026-12-27 deferred, nothing applied: CI was not paused before the window (2.1/3.0) and the run was unattended. 2026-12-21 re-planned + reviewed; operator GO with all seven items of 2.1 (incl. CI pause) still required
 review: ready-for-go@2026-12-21   # plan-reviewer on 3807646d2, conditional on the clone guard in section 11 (pasted verbatim)
-window: "sun-attended:2026-12-27"   # exclusive: true; slot otherwise empty. Operator GO required: the full list is §2.1. It includes the
-                                      # CI pause as a step BEFORE the window (by 08:15). NOT GIVEN YET (2026-12-21).
-                                      # Between Christmas and New Year: the GO also confirms operator presence.
+window: "sun-attended:2027-01-24"   # moved from 2026-12-27: first Sunday with no other plan. exclusive: true. Operator GO required: the full list is §2.1. It includes the
+                                      # CI pause as a step BEFORE the window (by 08:15). NOT GIVEN YET (2026-12-27).
+                                      # The GO also confirms operator presence 09:00-13:00.
 premises:
   - id: priority-setting-still-longhorn-critical
     why: >-
@@ -411,7 +411,7 @@ done; wc -l $W/lh-fulldetach.py $W/etcd-gate.py $W/tier-volumes.py $W/edit.py $W
 output in a file, or run gate, scale and wait as separate calls. Never start the next tier before
 the last one has ended.
 
-**Order and times** (Europe/Berlin, 2026-12-27):
+**Order and times** (Europe/Berlin, 2027-01-24):
 
 | When | What |
 |---|---|
@@ -621,7 +621,7 @@ First tell the Ninth Banner session, and send the operator this text, in the GO 
 through home-operation (still up now). It works even if this session is gone:
 
 ```text
-CI is paused for the Longhorn window. Deadline: 2026-12-27 13:30. If nobody has told you by then
+CI is paused for the Longhorn window. Deadline: 2027-01-24 13:30. If nobody has told you by then
 that CI runs again, run this on the Mac:
   cd /Volumes/MacOffload/code/cberg-home-nextgen
   sed -n '/^#!\/bin\/bash$/,/^echo "\$1 OK/p' runbooks/maintenance/plans/longhorn-priority-class-critical.md > /tmp/lhpc-git.sh
