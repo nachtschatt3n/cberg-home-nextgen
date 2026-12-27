@@ -26,7 +26,11 @@
 # think) are relayed byte for byte.
 # SSE is relayed as it arrives.
 # A refused connection to Ollama (nothing can have reached it) is retried for
-# about 15 s before the 502; no other failure is retried.
+# about 15 s before the 502; no other failure is retried, and nothing is sent
+# for a client that left meanwhile. After 3 requests in a row used up their
+# retries the pod's circuit opens: one attempt per request, no waiting, until
+# a connection succeeds (one probe per 30 s may retry).
+# err=Upstream* in the access line is Ollama's side, ClientGone the caller's.
 #
 # One "access " line per request (not /healthz): caller IP, client headers,
 # method, path without query, status, timings, request bytes. Never bodies or
@@ -39,10 +43,10 @@ metadata:
 data:
   proxy.py: |
     """Minimal streaming proxy: fix tool_call argument encoding for Ollama."""
-    import hashlib, json, os, signal, sys, threading, time
+    import hashlib, json, os, signal, socket, sys, threading, time
     from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import urllib.request, urllib.error
+    import http.client, urllib.request, urllib.error
 
     UPSTREAM = os.environ.get("OLLAMA_UPSTREAM", "http://192.168.30.111:11434").rstrip("/")
     PORT = int(os.environ.get("PORT", "8080"))
@@ -57,6 +61,9 @@ data:
     # Waits between attempts while Ollama refuses connections (15.5 s in all).
     # Part of the request, so the drain covers it.
     RETRY_DELAYS = (0.5, 1, 2, 4, 8)
+    BREAKER_THRESHOLD = 3     # requests in a row that used up their retries
+    BREAKER_COOLDOWN = 30     # seconds before one request may retry again
+    MAX_RETRYING = 16         # requests waiting in retry at once
     HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
            "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length",
            "expect"}
@@ -239,18 +246,115 @@ data:
 
     OPENER = urllib.request.build_opener(NoRedirect)
 
-    def _open(req):
-        """OPENER.open, repeated only while the connection is refused."""
-        for attempt, delay in enumerate(RETRY_DELAYS, 1):
-            try:
-                return OPENER.open(req, timeout=TIMEOUT)
-            except urllib.error.URLError as exc:   # HTTPError has a str reason
-                if not isinstance(exc.reason, ConnectionRefusedError):
-                    raise
-            log(f"toolfix: upstream refused, retry {attempt}/{len(RETRY_DELAYS)} "
-                f"in {delay}s path={json.dumps(req.selector.split('?', 1)[0][:200])}")
-            time.sleep(delay)
-        return OPENER.open(req, timeout=TIMEOUT)
+    class UpstreamError(Exception):
+        """A failure on Ollama's side, kept apart from the client's socket."""
+        def __init__(self, cause):
+            super().__init__(str(cause))
+            self.name = "Upstream" + (type(cause).__name__
+                                      if isinstance(cause, BaseException)
+                                      else "URLError")
+            self.refused = isinstance(cause, ConnectionRefusedError)
+
+    class Breaker:
+        """Stops the waiting while Ollama stays down. Per pod."""
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.failures = 0         # exhausted requests since a connection
+            self.open_until = None    # None: closed
+            self.probing = False
+            self.retrying = 0
+
+        def start_retry(self):
+            """None: fail now. Else whether this request is the probe."""
+            with self.lock:
+                if self.retrying >= MAX_RETRYING:
+                    return None
+                probe = self.open_until is not None
+                if probe:
+                    if self.probing or time.monotonic() < self.open_until:
+                        return None
+                    self.probing = True
+                self.retrying += 1
+                return probe
+
+        def end_retry(self, probe):
+            with self.lock:
+                self.retrying -= 1
+                if probe:
+                    self.probing = False
+
+        def is_open(self):
+            with self.lock:
+                return self.open_until is not None
+
+        def exhausted(self):
+            with self.lock:
+                self.failures += 1
+                if self.failures < BREAKER_THRESHOLD:
+                    return
+                if self.open_until is None:
+                    log(f"toolfix: circuit open after {self.failures} requests "
+                        f"used up their retries, cooldown {BREAKER_COOLDOWN}s")
+                self.open_until = time.monotonic() + BREAKER_COOLDOWN
+
+        def connected(self):
+            with self.lock:
+                self.failures = 0
+                if self.open_until is not None:
+                    self.open_until = None
+                    log("toolfix: circuit closed, upstream reachable")
+
+    BREAKER = Breaker()
+
+    def _attempt(req):
+        """One try at Ollama."""
+        try:
+            up = OPENER.open(req, timeout=TIMEOUT)
+        except urllib.error.HTTPError:          # it answered
+            BREAKER.connected()
+            raise
+        except urllib.error.URLError as exc:    # not connected, or not sent
+            raise UpstreamError(exc.reason)
+        except http.client.InvalidURL:          # nothing was tried
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            BREAKER.connected()                 # accepted, then failed
+            raise UpstreamError(exc)
+        BREAKER.connected()
+        return up
+
+    def _open(req, client_gone):
+        """_attempt, repeated only while the connection is refused."""
+        try:
+            return _attempt(req)
+        except UpstreamError as exc:
+            if not exc.refused:
+                raise
+            failed = exc
+        probe = BREAKER.start_retry()
+        if probe is None:
+            raise failed
+        path = json.dumps(req.selector.split("?", 1)[0][:200])
+        try:
+            for attempt, delay in enumerate(RETRY_DELAYS, 1):
+                log(f"toolfix: upstream refused, retry {attempt}/"
+                    f"{len(RETRY_DELAYS)} in {delay}s path={path}")
+                time.sleep(delay)
+                if client_gone():               # send nothing on its behalf
+                    raise ConnectionResetError
+                try:
+                    return _attempt(req)
+                except UpstreamError as exc:
+                    if not exc.refused:
+                        raise
+                    failed = exc
+                if not probe and BREAKER.is_open():
+                    raise failed                # others have given up already
+            BREAKER.exhausted()
+            raise failed
+        finally:
+            BREAKER.end_retry(probe)
+
     DRAINING = threading.Event()
     LOCK = threading.Lock()
     inflight = 0
@@ -288,6 +392,16 @@ data:
             # unsupported method or malformed request: still one line
             self._access(time.monotonic(), int(code), None, 0, "Rejected")
             super().send_error(code, message, explain)
+
+        def _client_gone(self):
+            """Whether the caller has closed its end (nothing is consumed)."""
+            try:
+                return not self.connection.recv(
+                    1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                return False                      # open and quiet
+            except OSError:
+                return True
 
         def _read_body(self):
             if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
@@ -351,8 +465,13 @@ data:
             while not bodyless:                      # stream straight through
                 # read1 returns what has arrived; read() would wait for the
                 # full size and hold tokens back.
-                chunk = up.read1(65536)
+                try:
+                    chunk = up.read1(65536)
+                except (OSError, http.client.HTTPException) as exc:
+                    raise UpstreamError(exc)
                 if not chunk:
+                    if up.length:         # closed short of its Content-Length
+                        raise UpstreamError(http.client.IncompleteRead(b""))
                     break
                 first = first or time.monotonic()
                 self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk)
@@ -377,11 +496,14 @@ data:
                 req = urllib.request.Request(UPSTREAM + self.path, data=body,
                                              headers=headers, method=self.command)
                 try:
-                    with _open(req) as up:
+                    with _open(req, self._client_gone) as up:
                         first = self._relay(up)
                         status = up.status
                 except urllib.error.HTTPError as e:
-                    data = e.read()
+                    try:
+                        data = e.read()
+                    except (OSError, http.client.HTTPException) as exc:
+                        raise UpstreamError(exc)
                     status, first = e.code, time.monotonic()
                     self._reply(e.code, e.headers.items(), data)
             except (BrokenPipeError, ConnectionResetError):
@@ -391,7 +513,8 @@ data:
                 status, err, self.close_connection = exc.code, "BadRequest", True
                 self._error(exc.code, "request body rejected")
             except Exception as exc:
-                err = type(exc).__name__
+                err = getattr(exc, "name", None) if isinstance(
+                    exc, UpstreamError) else type(exc).__name__
                 if self.started_response:   # a second response would corrupt it
                     status, self.close_connection = self.started_response, True
                 else:
@@ -458,7 +581,7 @@ spec:
       annotations:
         # The script is read once at start; bump this to force a rollout
         # (reloader also restarts it on a ConfigMap change).
-        ollama-toolfix/script-revision: "5"
+        ollama-toolfix/script-revision: "6"
     spec:
       automountServiceAccountToken: false
       # linger 5 s + drain 600 s for requests already running
