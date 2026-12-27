@@ -25,6 +25,8 @@
 # Native /api requests and responses (NDJSON streams, images, keep_alive,
 # think) are relayed byte for byte.
 # SSE is relayed as it arrives.
+# A refused connection to Ollama (nothing can have reached it) is retried for
+# about 15 s before the 502; no other failure is retried.
 #
 # One "access " line per request (not /healthz): caller IP, client headers,
 # method, path without query, status, timings, request bytes. Never bodies or
@@ -52,6 +54,9 @@ data:
     # On SIGTERM: keep serving while endpoints drop away, then finish what runs.
     LINGER_SECONDS = float(os.environ.get("LINGER_SECONDS", "5"))
     DRAIN_SECONDS = float(os.environ.get("DRAIN_SECONDS", "600"))
+    # Waits between attempts while Ollama refuses connections (15.5 s in all).
+    # Part of the request, so the drain covers it.
+    RETRY_DELAYS = (0.5, 1, 2, 4, 8)
     HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
            "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length",
            "expect"}
@@ -233,6 +238,19 @@ data:
             return None              # hand redirects to the client unchanged
 
     OPENER = urllib.request.build_opener(NoRedirect)
+
+    def _open(req):
+        """OPENER.open, repeated only while the connection is refused."""
+        for attempt, delay in enumerate(RETRY_DELAYS, 1):
+            try:
+                return OPENER.open(req, timeout=TIMEOUT)
+            except urllib.error.URLError as exc:   # HTTPError has a str reason
+                if not isinstance(exc.reason, ConnectionRefusedError):
+                    raise
+            log(f"toolfix: upstream refused, retry {attempt}/{len(RETRY_DELAYS)} "
+                f"in {delay}s path={json.dumps(req.selector.split('?', 1)[0][:200])}")
+            time.sleep(delay)
+        return OPENER.open(req, timeout=TIMEOUT)
     DRAINING = threading.Event()
     LOCK = threading.Lock()
     inflight = 0
@@ -359,7 +377,7 @@ data:
                 req = urllib.request.Request(UPSTREAM + self.path, data=body,
                                              headers=headers, method=self.command)
                 try:
-                    with OPENER.open(req, timeout=TIMEOUT) as up:
+                    with _open(req) as up:
                         first = self._relay(up)
                         status = up.status
                 except urllib.error.HTTPError as e:
@@ -440,7 +458,7 @@ spec:
       annotations:
         # The script is read once at start; bump this to force a rollout
         # (reloader also restarts it on a ConfigMap change).
-        ollama-toolfix/script-revision: "4"
+        ollama-toolfix/script-revision: "5"
     spec:
       automountServiceAccountToken: false
       # linger 5 s + drain 600 s for requests already running
