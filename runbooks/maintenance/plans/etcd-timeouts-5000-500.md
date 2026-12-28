@@ -59,7 +59,6 @@ conflicts_with:
   - longhorn-priority-class-critical  # (b)+(c) etcd restarts blind its 2.3 start gate and ~320 attach/scale writes
   # 2026-12-25: dead ref makemkv-26.12.2 removed (plan executed and retired)
   - mealie-3.32.0  # (b) etcd restarts under mealie's Flux apply, Recreate roll and 3.6/4.x gates
-  - music-assistant-server-2.11.2  # (b) etcd restarts stall the apiserver during its Recreate roll and V1-V6 gates
   - media-naming-p3  # (b) etcd restarts under its mnp3 ConfigMap/Job create/delete, rollback-input capture and 4(e) gates
   - memgraph-3.15.0  # (b) etcd restarts stall apiservers under memgraph HR upgrade, Recreate re-attach, 4.2/4.5 reads
   - nextcloud-mcp-0.263.0  # (b) etcd restarts stall apiserver/VIP for its 4.1 Flux Ready and 4.2 imageID gates

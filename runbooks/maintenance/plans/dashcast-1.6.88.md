@@ -279,6 +279,5 @@ Nothing here is forward-only: no PVC, no database, no device change. A revert re
   plus a few seconds. Only streamed dashboards are affected. Home Assistant does not depend on dashcast, and nothing here restarts it.
 - **Run order, not a conflict:** run it after anything that restarts Home Assistant (Step 0 included), once HA is Ready, otherwise
   V2 can show a token warning that is not dashcast's fault.
-- `n8n-2.50.20` and `music-assistant-server-2.11.2` share the namespace but no object. They can share a night with this plan.
 - Node, CNI, storage and etcd plans are not listed: dashcast has no volume, and those plans are exclusive or guard their own slot.
 - After this lands, `app-template-5.4.0` meets a new image line in the same file. It edits only the chart version line.

@@ -4,8 +4,8 @@
 > cluster: the bgutil PO-token sidecar, how the owner adds the provider in the
 > MA UI, and how to recover when the login cookie expires.
 > **Status: sidecar RE-ENABLED 2026-12-06 evening.** See section 0.
-> Version: `2026.12.06.4`
-> Last Updated: `2026-12-06`
+> Version: `2026.12.28`
+> Last Updated: `2026-12-28`
 > Owner: `platform-sre`
 
 ---
@@ -137,6 +137,18 @@ digest>`. GitOps only; the bump restarts the whole MA pod (brief audio drop on
 all players).
 
 ---
+
+### 4.4 Never delete the built-in Alexa provider
+
+Since 2.11.2 upstream marks the built-in `alexa` provider as deprecated. A configured
+instance keeps working, but once deleted it **cannot be added again**. For a renewed
+Amazon login use **Reconfigure**, never delete and add. Read the notes of every later
+release for its removal before bumping.
+
+The successor is **Alexa Devices** (`alexa_devices`) from the community catalog. It uses
+the same skill sidecar (`http://localhost:5000`). Set it up and test it before deleting
+the old provider, and check that the Echo `media_player` entities in Home Assistant keep
+their names. The operator does this step, because it needs the Amazon login.
 
 ## 5) Examples
 
