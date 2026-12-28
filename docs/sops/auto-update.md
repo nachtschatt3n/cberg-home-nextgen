@@ -1,7 +1,7 @@
 # SOP: auto-update — SAFE Renovate PRs auto-applied at Step 0 of each maintenance window (sweep is read-only)
 
-> Version: `2026.12.23`
-> Last Updated: `2026-12-23`
+> Version: `2026.12.28`
+> Last Updated: `2026-12-28`
 
 ## 1) Description
 
@@ -361,6 +361,16 @@ permanent (F-d614133c, §2 G3s); an unreadable PR file list, a policy
 that does not parse, a protection entry whose dump job is not in git, a target that is
 a floating series pointer or digest-twin of an `-rc` tag (`gate=prerelease`) => not
 AUTO. The authentik fail-open (2026-09-22) is this branch, now tested.
+
+**Held PRs get a plan (2026-12-28)**: an open Renovate PR no longer makes its item AUTO
+by itself. `coverage.py` asks the engine, and a PR held by `breaking`,
+`breaking-unverified`, `structural` or `structural-unverified` (not WAIT) is a PLAN item,
+so a planner picks it up. Before, such an item was applied by nobody and planned by
+nobody. Policy holds are not routed this way. Charts released from a monorepo are listed
+in `CHART_NOTES_SOURCES`; they stay unverified when the chart moves its `appVersion`, when
+the release body has no list item or heading, or when the release list does not reach back
+to the running version. A 0.x minor is held (`gate=type`), as coverage already did. Test:
+`runbooks/tests/test-pr-hold-routing-and-chart-notes.py`.
 
 **Home Assistant**: `runbooks/lib/ha-integration-gate.py snapshot|compare` reads
 config-entry states and per-integration entity availability before/after a bump (see

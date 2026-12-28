@@ -481,6 +481,40 @@ def parse_pr(pr):
 
 
 # ── G3 breaking-change scan (best-effort, reuses version engine) ─────────────
+_AQUA_RE = re.compile(r"^aqua:([^/\s]+)/([^/\s]+)$", re.IGNORECASE)
+
+
+def _chart_source(dep):
+    """(owner, repo, tag prefix, chart dir) for a chart released from a charts
+    monorepo (check-all-versions.py CHART_NOTES_SOURCES), else None. Exact name
+    only: an image path such as `docker.io/grafana/grafana` never matches."""
+    try:
+        return _cav_module().CHART_NOTES_SOURCES.get(str(dep).strip().lower())
+    except Exception:
+        return None
+
+
+def _strip_prefix(tag, prefix):
+    """`grafana-14.7.1` -> `14.7.1`; None for another chart's tag (also
+    `grafana-mcp-0.48.0`, whose remainder does not start with a digit)."""
+    if not prefix:
+        return tag
+    t = str(tag)
+    rest = t[len(prefix):] if t.startswith(prefix) else ""
+    return rest if re.match(r"v?\d", rest) else None
+
+
+# Monorepo release lists are shared by every chart, so one page need not reach
+# back to the version we run. Pages read before the range counts as unreadable.
+_CHART_RELEASE_PAGES = 5
+
+
+def _notes_have_content(body):
+    """False for a release body that only repeats the chart description (no
+    list item, no heading): there is nothing in it that was 'checked'."""
+    return bool(re.search(r"^\s*(?:[-*+]\s+\S|\d+\.\s+\S|#{1,6}\s+\S)", str(body or ""), re.MULTILINE))
+
+
 def _owner_repo(checker, dep):
     """(owner, repo) on GitHub for a dep, or None. Image first, then chart.
 
@@ -493,6 +527,14 @@ def _owner_repo(checker, dep):
     """
     try:
         owner_repo = None
+        src = _chart_source(dep)
+        if src:
+            return src[0], src[1]
+        # `aqua:<owner>/<repo>` is a mise tool pin; the prefix names the
+        # registry, not the owner (`aqua:helm/helm` is github.com/helm/helm).
+        m = _AQUA_RE.match(str(dep))
+        if m:
+            return m.group(1), m.group(2)
         # A slash-less dep is normally a CHART name — except an official
         # Docker Hub image listed in the notes map (`redis`, 2026-09-27),
         # which would otherwise fall through to the chart lookup and never
@@ -568,6 +610,15 @@ def github_releases(checker, dep, timeout: int = 15):
     data = _gh_api_json(path, timeout)
     if data is _NOT_FOUND or not isinstance(data, list):
         return None
+    if _chart_source(dep):
+        data = list(data)
+        for page in range(2, _CHART_RELEASE_PAGES + 1):
+            if len(data) < 100 * (page - 1):
+                break
+            more = _gh_api_json(f"{path}&page={page}", timeout)
+            if more is _NOT_FOUND or not isinstance(more, list):
+                return None     # a hole in the list is not a short list
+            data += more
     out = [(str(d.get("tag_name") or ""), bool(d.get("prerelease")))
            for d in data if d.get("tag_name")]
     _RELEASES_CACHE[key] = out
@@ -600,16 +651,23 @@ def release_tags_between(checker, dep, cur_tag, new_tag, timeout: int = 15):
 
     lo, hi = pad(a), pad(b)
     between = []
+    src = _chart_source(dep)
+    prefix = src[2] if src else ""
+    if prefix and not any(pad(_vt(v) or (0,)) == lo for v in
+                          (_strip_prefix(tag, prefix) for tag, _pre in rels) if v):
+        return None, (f"release list for {dep} does not reach back to {cur_tag} — "
+                      f"releases in between may be missing")
     for tag, pre in rels:
         if pre:
             continue
-        t = _vt(tag)
+        bare = _strip_prefix(tag, prefix)
+        t = _vt(bare) if bare else None
         if not t:
             continue
         tp = pad(t)
         if lo < tp < hi:
             between.append(tag)
-    ordered = sorted(set(between), key=lambda x: pad(_vt(x) or (0,)))
+    ordered = sorted(set(between), key=lambda x: pad(_vt(_strip_prefix(x, prefix)) or (0,)))
     return ordered, (f"{len(ordered)} intermediate release(s) read between "
                      f"{cur_tag} and {new_tag}")
 
@@ -652,6 +710,9 @@ def breaking_signal(checker, dep, new_tag, cur_tag=None, utype=None, corpus=None
         rel_tag = _CAV_RELEASE_TAG(dep, new_tag)
     except Exception:
         rel_tag = new_tag
+    chart = _chart_source(dep)
+    if chart:
+        rel_tag = chart[2] + str(new_tag).lstrip("vV")
     tags, resolved_range = [rel_tag], True
     if cur_tag and str(cur_tag) not in ("", "?"):
         between, _why = release_tags_between(checker, dep, cur_tag, new_tag)
@@ -676,6 +737,9 @@ def breaking_signal(checker, dep, new_tag, cur_tag=None, utype=None, corpus=None
                 unknowable.append(tag)
                 continue
             if not notes or not notes.get("body"):
+                continue
+            if chart and not _notes_have_content(notes["body"]):
+                resolved_range = False      # published, but it says nothing
                 continue
             any_resolved = True
             # GRADED read (update_risk): a bare "Breaking Changes" heading lists
@@ -767,6 +831,9 @@ def distro_range_read(checker, dep):
 
 def _build_context(checker, dep):
     """Repository-relative build-context prefix for `dep`, or None."""
+    src = _chart_source(dep)
+    if src:
+        return src[3]
     try:
         fn = getattr(checker, "get_image_build_context", None)
         ctx = fn(dep) if fn else None
@@ -870,17 +937,23 @@ def _tag_pair_candidates(checker, dep, cur_tag, new_tag):
     exact = {}
     rels = github_releases(checker, dep) or []
     want = {"cur": _vt(cur_tag), "new": _vt(new_tag)}
+    src = _chart_source(dep)
+    prefix = src[2] if src else ""
     for prefer_stable in (True, False):
         for tag, pre in rels:
             if pre == prefer_stable:
                 continue
-            vt = _vt(tag)
+            bare = _strip_prefix(tag, prefix)
+            vt = _vt(bare) if bare else None
             for k, v in want.items():
                 if v and vt == v and k not in exact:
                     exact[k] = tag
     pairs = []
     if "cur" in exact and "new" in exact:
         pairs.append((exact["cur"], exact["new"]))
+    if prefix:
+        # Bare spellings could name another product's tag in a shared repo.
+        return pairs
     raw = (str(cur_tag).split("@")[0], str(new_tag).split("@")[0])
     c, n = _numeric_tag(cur_tag), _numeric_tag(new_tag)
     for pair in (raw, (c, n), (f"v{c}", f"v{n}")):
@@ -1028,6 +1101,18 @@ def _structural_signal_uncached(checker, dep, new_tag, cur_tag):
     in_ctx = [f for f in cmp["files"] if _in_context(f.get("filename"), ctx)]
     signals = _scan_structural_files(in_ctx)
     span = f"{used[0]}...{used[1]}"
+    if _chart_source(dep):
+        # The chart's diff and notes say nothing about the APP it installs.
+        meta = [f for f in in_ctx if f.get("filename") == f"{ctx}Chart.yaml"]
+        if not meta or not meta[0].get("patch"):
+            return _dedupe(signals), False, (
+                f"diff {span}: {ctx}Chart.yaml not readable — cannot tell whether the "
+                f"app version moves"), False
+        m = re.search(r"^\+appVersion:\s*(\S+)", meta[0]["patch"], re.MULTILINE)
+        if m:
+            return _dedupe(signals), False, (
+                f"chart moves appVersion to {m.group(1)} — the app's own release notes "
+                f"and migrations were not read"), False
     if not cmp["truncated"]:
         return _dedupe(signals), True, (f"diff {span} read{scope}: {len(in_ctx)} of "
                                         f"{len(cmp['files'])} file(s), "
@@ -1499,6 +1584,14 @@ def _classify(pr, policy, checker):
     blocked = policy_block(policy, parsed["dep"], utype)
     if blocked:
         return {**r, **core, "verdict": "hold", "gate": "policy", "reason": blocked}
+    # 0.x: the MINOR is the breaking axis (same rule as coverage.py assign_lane).
+    # Hidden until 2026-12-28 because most such PRs also had unreadable notes.
+    vc, vn = _vt(parsed["cur"]), _vt(parsed["new"])
+    if (utype == "minor" and parsed.get("cur_known") and vc and vn and len(vc) > 1 and len(vn) > 1
+            and vc[0] == vn[0] == 0 and vc[1] != vn[1]):
+        return {**r, "verdict": "hold", "gate": "type", "lane": "PLAN",
+                "reason": (f"0.x release-line move (0.{vc[1]} -> 0.{vn[1]}) — at major 0 the "
+                           f"minor is the breaking axis; needs an assessed window plan")}
     # PRE-RELEASE ADMISSION (2026-11-25): a target that is a floating series
     # pointer or byte-identical to an -rc/-beta tag is not GA, whatever label
     # Renovate put on it. coverage.py has the same gate for the no-PR lane.

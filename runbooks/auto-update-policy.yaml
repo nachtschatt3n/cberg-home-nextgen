@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.12.24"
+version: "2026.12.28"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -595,6 +595,19 @@ deny:
     max: patch
   - match: "*openclaw*"
     reason: "held at 2026.6.11 pending the Memory Core→SQLite migration (2026.7.1 blocked)."
+  # 2026-12-28: every image in this file (the shared `node` base included) rolls
+  # the OpenClaw pod, and Renovate keys them on names the glob above cannot see.
+  - match: "*openclaw-pod-roll*"
+    paths:
+      - "kubernetes/apps/ai/openclaw/app/helmrelease.yaml"
+    reason: >-
+      this PR restarts the OpenClaw pod (6-7 min). Rolls are announced first and
+      kept clear of its cron jobs, which an unattended merge does neither of.
+  # Remove this rule when plan trmnl-ha-0.15.10 (target 0.16.2) is executed.
+  - match: "*trmnl-ha*"
+    reason: >-
+      covered by plan trmnl-ha-0.15.10, which goes straight to 0.16.2; an
+      unattended bump to either open PR would break that plan's premises.
   - match: "*@openclaw/*"
     reason: "openclaw plugins (discord/codex) move in lockstep with the held host."
   - match: "*coredns*"

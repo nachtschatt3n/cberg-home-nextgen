@@ -2563,7 +2563,48 @@ def risk_lane(item, lane, reason, policy):
     return "PLAN"
 
 
-def assign_lane(item, policy, prs, plans, ar_holds=None, heads=None):
+# auto-update.py gates whose PLAN verdict means "this PR will never merge by
+# itself and somebody has to assess it". Policy denials are left out on purpose:
+# many are an operator's dated hold, and the engine already reports them.
+_ENGINE_PLAN_GATES = {"breaking", "breaking-unverified", "structural", "structural-unverified"}
+
+
+def engine_pr_holds():
+    """callable(pr number) -> auto-update.py's hold record, or None.
+
+    WHY (2026-12-28). An open Renovate PR put its item in AUTO unconditionally,
+    although the engine that merges PRs may be holding that very PR for good.
+    Such an item was applied by nobody and planned by nobody: 7 PRs sat like
+    that behind "release notes could not be read". Lazy, so only PRs that
+    actually claim an item are classified. Any failure answers None, which
+    keeps the old routing — the engine still refuses to merge the PR.
+    """
+    state: dict = {}
+
+    def lookup(number):
+        try:
+            mod = _auto_update_module()
+            if "prs" not in state:
+                state["prs"] = {str(p["number"]): p for p in mod.list_renovate_prs()}
+                state["policy"] = mod.load_policy()
+            pr = state["prs"].get(str(number))
+            if pr is None:
+                return None
+            if number not in state:
+                state[number] = mod.classify(pr, state["policy"], _load_checker())
+            r = state[number]
+        except Exception:
+            state.setdefault("prs", {})
+            return None
+        if (r.get("verdict") == "hold" and r.get("gate") in _ENGINE_PLAN_GATES
+                and r.get("lane") != "WAIT"):
+            return r
+        return None
+
+    return lookup
+
+
+def assign_lane(item, policy, prs, plans, ar_holds=None, heads=None, pr_hold=None):
     """(lane, reason, drift) for one actionable update."""
     comp = item["component"].lower()
     utype = item["type"]
@@ -2609,6 +2650,14 @@ def assign_lane(item, policy, prs, plans, ar_holds=None, heads=None):
     # of Step 0 (the window agent skips AUTO items whose reason names a PR).
     pr_num, pr_note = renovate_pr_for(prs, item, {comp, key})
     if not item.get("max_rule_fallback") and pr_num:
+        hold = pr_hold(pr_num) if pr_hold else None
+        if hold:
+            mark = ""
+            if hold.get("lane") == "AUTO-BACKUP-GATED" and hold.get("backup_gate"):
+                item["backup_gate"] = hold["backup_gate"]
+                mark = "AUTO-BACKUP-GATED: "
+            return "PLAN", (f"Renovate PR #{pr_num} is held by the update engine "
+                            f"({hold.get('gate')}) — {mark}{str(hold.get('reason') or '')[:300]}"), None
         return "AUTO", f"Renovate PR #{pr_num}", None
     # POST-APPLY GATE rules (`post_apply_gate:` — Home Assistant): patches are
     # allowed ONLY on the PR path, where auto-update.py snapshots the
@@ -3413,9 +3462,10 @@ def reconcile():
     seen_app_template = False
     channel_current = up_to_date_components(fallbacks)
     channel_heads = channel_resolved_heads(fallbacks)
+    pr_hold = engine_pr_holds()
     for it in actionable:
         lane, reason, drift = assign_lane(it, policy, prs, plans, ar_holds,
-                                          channel_heads)
+                                          channel_heads, pr_hold)
         # dedupe the ~40 app-template rows into one PLAN item
         if it["kind"] == "chart" and it["target"].startswith("5."):
             if seen_app_template:

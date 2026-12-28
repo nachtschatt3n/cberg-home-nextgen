@@ -568,6 +568,34 @@ IMAGE_RELEASE_NOTES_PROJECTS: Dict[str, Tuple[str, str]] = {
     # IMAGE_TAG_FLAVOUR_SUFFIXES below. Before this every redis:*-alpine bump
     # (eight consumers) was "release notes unavailable" by construction.
     'redis': ('redis', 'redis'),
+    # verified 2026-12-28: each release body read for the tag Renovate proposed
+    # (v26.12.3, v0.16.2, v2.339.1, v26.15.1 / v24.24.0, 2026.5.1). The image
+    # name derives a project that does not exist, so every bump was held as
+    # "release notes could not be read".
+    'jlesage/makemkv': ('jlesage', 'docker-makemkv'),
+    'usetrmnl/trmnl-ha-amd64': ('usetrmnl', 'trmnl-home-assistant'),
+    'ghcr.io/usetrmnl/trmnl-ha-amd64': ('usetrmnl', 'trmnl-home-assistant'),
+    'ghcr.io/actions/actions-runner': ('actions', 'runner'),
+    'node': ('nodejs', 'node'),
+    'openvino/ubuntu24_runtime': ('openvinotoolkit', 'openvino'),
+}
+
+# Helm charts released from a charts MONOREPO under `<chart>-<version>` tags,
+# read by G3/G3s in auto-update.py: chart -> (owner, repo, tag prefix, chart
+# directory). Without the prefix neither the target release nor the releases in
+# between can be found. Verified 2026-12-28 against the live release lists.
+#
+# A chart's notes describe the CHART. auto-update.py therefore refuses to call
+# such a bump checked when the chart's `appVersion` moves: the new app's own
+# notes were not read (the Grafana sqlite-migration hazard in the policy file).
+CHART_NOTES_SOURCES: Dict[str, Tuple[str, str, str, str]] = {
+    'grafana': ('grafana-community', 'helm-charts', 'grafana-', 'charts/grafana/'),
+    'prometheus-blackbox-exporter': (
+        'prometheus-community', 'helm-charts', 'prometheus-blackbox-exporter-',
+        'charts/prometheus-blackbox-exporter/'),
+    # Its release body is only the chart description, which counts as unread.
+    # Listed so chart 4.x is never looked up among the APP's own 4.x releases.
+    'uptime-kuma': ('dirsigler', 'uptime-kuma-helm', 'uptime-kuma-', 'charts/uptime-kuma/'),
 }
 
 # Image repository -> build-FLAVOUR suffixes its image tags carry but its
@@ -3482,6 +3510,8 @@ class VersionChecker:
             'opentelemetry-operator': ('open-telemetry', 'opentelemetry-helm-charts'),
             'eck-operator': ('elastic', 'cloud-on-k8s'),
             'uptime-kuma': ('louislam', 'uptime-kuma'),
+            # chart and app share one release train and version (2026-12-28)
+            'spegel': ('spegel-org', 'spegel'),
             'adguard-home': ('AdguardTeam', 'AdGuardHome'),
             'paperless-ngx': ('paperless-ngx', 'paperless'),
             'nextcloud': ('nextcloud', 'helm'),
