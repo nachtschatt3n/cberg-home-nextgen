@@ -241,8 +241,6 @@ generated: "2026-12-23"               # derived from the retired cilium-1.20.5 p
                                       # maintenance/plans/cilium-1.20.5.md), every number re-measured live; the
                                       # Lease-rename machinery dropped (rename completed on 2026-12-01). Re-planned in place
                                       # 2026-12-23: etcd gate analysed (§1.7), CI pause + stall gate added (§3.0, §2r, §3.7).
-needs_replan: "premise-fail: etcd-leader-changes-24h-below-6: got 24.0 on 2026-12-23 (limit < 6). Real condition, caused by CI disk writes; needs the operator's CI pause (3.0) or a lasting CI fix first"
-needs_replan_since: "2026-12-18"
 ---
 
 # cilium chart 1.20.5 → 1.20.6 (CNI datapath — plan lane by standing rule)

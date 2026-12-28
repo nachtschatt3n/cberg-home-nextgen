@@ -60,6 +60,8 @@ premises:
     why: "The pod must re-attach this volume after the restart."
     run: kubectl get volume music-assistant-config -n storage -o jsonpath='{.status.state} {.status.robustness}'
     expect_exact: "attached healthy"
+needs_replan: "digest-pinned-target: plan pins a sha256 next to 2.11.2; the digest of 2.11.3 cannot be re-derived here"
+needs_replan_since: "2026-12-28"
 ---
 
 # music-assistant-server 2.11.1 -> 2.11.2
