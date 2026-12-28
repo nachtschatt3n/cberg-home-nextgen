@@ -11,7 +11,8 @@ splitfairy, the-ninth-banner and ninth-banner-5. bank-refresh runs on the Mac
 and calls Ollama directly, so it never appears.
 
 Home Assistant uses the host network: its requests carry its node's IP and are
-listed as "hostNetwork <node>".
+listed as "hostNetwork <node>" unless they send an X-Client header, which then
+names the row for any caller (Home Assistant: "home-assistant/<script>").
 
 Reads the running pods' logs, so history ends at their last restart or log
 rotation. Older lines are in Elasticsearch (logs-generic-default, 14 days).
@@ -56,8 +57,12 @@ for line in log.splitlines():
     if line.startswith("access "):
         f = dict(re.findall(r"(\w+)=(\S+)", line.split(' ua="')[0]))
         failed = int(f["status"]) >= 400 or " err=" in line
-        rows[pods.get(f["ip"], "unknown " + f["ip"])].append(
-            (int(f["ttfb_ms"]), failed))
+        caller = pods.get(f["ip"], "unknown " + f["ip"])
+        # a caller can name itself with the X-Client header
+        named = re.search(r' xclient="([^"]*)"', line)
+        if named:
+            caller = named[1]
+        rows[caller].append((int(f["ttfb_ms"]), failed))
 
 print(f"{'caller':40} {'requests':>8} {'median_ttfb_ms':>14} {'errors':>6}")
 for caller, items in sorted(rows.items(), key=lambda kv: -len(kv[1])):
