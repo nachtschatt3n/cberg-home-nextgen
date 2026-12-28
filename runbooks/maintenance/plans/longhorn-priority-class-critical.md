@@ -82,7 +82,6 @@ conflicts_with:
   - talos-power-tuning-ab              # (b)+(c) storage roll + scales iGPU consumers: A/B gate 4.3 invalid
   - trmnl-ha-0.15.10                   # (a)+(b) detaches trmnl-ha-data, scales deployment/trmnl-ha
   - immich-3.4.3                       # (a) edits the immich deployments this plan scales to 0
-  - n8n-2.50.20                        # (a) edits deployment/n8n, which this plan scales to 0
   - alerting-deadman-and-am-ha         # (a) edits the same prometheus/alertmanager CRs this plan pauses
   - cilium-1.20.6                      # (b) CNI roll under a cluster-wide detach/reattach
   - talos-hardware-watchdog            # (b) reboots nuc14-03
@@ -92,6 +91,7 @@ conflicts_with:
   # plan-refine 2026-12-25: dead ref(s) pgvector-fleet-1.0.0 pruned
   # plan-refine 2026-12-26: dead ref(s) absenty-drop-npm-runtime pruned
   # plan-refine 2026-12-26: dead ref(s) kube-prometheus-stack-94.7.1 pruned
+  # plan-refine 2026-12-28: dead ref(s) n8n-2.50.20 pruned
 exclusive: true                       # nothing else may be in flight while every volume is detached
 security_ref: null
 capability_change: false              # no feature, route, permission, API or exposure changes. Pods keep the same
