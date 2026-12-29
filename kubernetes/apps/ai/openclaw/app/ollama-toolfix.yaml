@@ -17,8 +17,8 @@
 #
 # It also keeps OpenClaw's system prompt identical across agents, so Ollama's
 # prompt cache survives a switch from one agent to another (_share_prefix). The
-# few per-agent blocks move, text unchanged, to the start of the first user
-# message. Only requests whose system prompt opens with OpenClaw's own first
+# few per-agent blocks (workspace, deferred-tool list, skills, memory path,
+# runtime) move, text unchanged, to the start of the first user message. Only requests whose system prompt opens with OpenClaw's own first
 # line are touched; other clients and anything unexpected pass as sent.
 # This is the in-cluster front door to Ollama for every cluster app, Home
 # Assistant's camera alarm included, hence two replicas and a graceful drain.
@@ -43,7 +43,7 @@ metadata:
 data:
   proxy.py: |
     """Minimal streaming proxy: fix tool_call argument encoding for Ollama."""
-    import hashlib, json, os, signal, socket, sys, threading, time
+    import hashlib, json, os, re, signal, socket, sys, threading, time
     from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import http.client, urllib.request, urllib.error
@@ -94,6 +94,14 @@ data:
     MOVED_CLOSE = "</agent-context>"
     MEMORY_LINE = ("For every repository-specific memory entry you write, "
                    "add <!-- project: path:")
+    # OpenClaw's deferred-tool directory: the list depends on the tool policy
+    DEFERRED_HEADING = "### Deferred Tool Schemas"
+    DEFERRED_LIST = "Available deferred-schema tools:"
+    DEFERRED_NOTICE = ("Policy-approved MCP and client tools may also be "
+                       "discoverable through search.")
+    DEFERRED_FOOTER = re.compile(
+        r"(\d+ additional tools omitted\. )?Use tool_search ")
+    AFTER_DEFERRED = "The AGENTS.md Tools section "
 
     MARKERS = ("<!-- openclaw:", "<!-- /openclaw:",
                "<!-- OPENCLAW", "<!-- /OPENCLAW")
@@ -116,6 +124,33 @@ data:
                 return i
         return len(lines)
 
+    def _deferred_block(lines):
+        """(start, end) of the deferred-tool directory, only in its exact shape."""
+        hits = [i for i, line in enumerate(lines) if line == DEFERRED_HEADING]
+        if len(hits) != 1:
+            return None
+        start = hits[0]
+        above = [l for l in lines[:start] if l.startswith("## ")]
+        if not above or above[-1] != "## Tooling":
+            return None
+        end = start + 1
+        if lines[end:end + 1] == [DEFERRED_LIST + " none."]:
+            end += 1
+        elif lines[end:end + 1] == [DEFERRED_LIST]:
+            end += 1
+            while end < len(lines) and lines[end].startswith("- "):
+                end += 1
+            if (lines[end:end + 2] != ["", DEFERRED_NOTICE]
+                    or end + 2 >= len(lines)
+                    or not DEFERRED_FOOTER.match(lines[end + 2])):
+                return None
+            end += 3                      # the footer is a single line
+        else:
+            return None
+        if end >= len(lines) or not lines[end].startswith(AFTER_DEFERRED):
+            return None
+        return start, end
+
     def _agent_blocks(lines):
         """(name, start, end) of each per-agent block that is unambiguous."""
         found = []
@@ -127,6 +162,9 @@ data:
             if hits and files and lines[hits[0]] == head and hits[0] < files[0]:
                 found.append(("workspace", hits[0], _section_end(lines, hits[0])))
                 break
+        deferred = _deferred_block(lines)
+        if deferred:
+            found.append(("tools",) + deferred)
         hits = sorted(
             _find(lines, "## Skills", "Scan <available_skills> ")
             + _find(lines, "## Skills", "No skill entries are listed"))
@@ -581,7 +619,7 @@ spec:
       annotations:
         # The script is read once at start; bump this to force a rollout
         # (reloader also restarts it on a ConfigMap change).
-        ollama-toolfix/script-revision: "6"
+        ollama-toolfix/script-revision: "7"
     spec:
       automountServiceAccountToken: false
       # linger 5 s + drain 600 s for requests already running
