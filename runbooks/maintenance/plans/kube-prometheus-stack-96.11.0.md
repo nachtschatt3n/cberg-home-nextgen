@@ -102,6 +102,8 @@ sops_refs:
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-27"
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 96.11.1 is the stable-channel head"
+needs_replan_since: "2026-12-29"
 ---
 
 # kube-prometheus-stack chart 94.7.1 -> 96.11.0 (stage 2 of 2)

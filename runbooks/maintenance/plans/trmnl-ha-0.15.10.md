@@ -62,6 +62,8 @@ sops_refs:
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-26"
+needs_replan: "digest-pinned-target: plan pins a sha256 next to 0.16.2; the digest of 0.16.4 cannot be re-derived here"
+needs_replan_since: "2026-12-29"
 ---
 
 # trmnl-ha: 0.15.9 -> 0.16.2 (0.x minor; re-planned from 0.16.1)
