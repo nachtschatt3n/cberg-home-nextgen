@@ -18,7 +18,7 @@
 #
 # Edit → commit → push (git-tracked on purpose: an unattended-merge allowlist
 # must be code-reviewed, not a mutable DB row). Bump `version` on every change.
-version: "2026.12.28"
+version: "2026.12.29"
 
 # ── Settle budgets (added 2026-11-28, F-08d5bc72) ───────────────────────────
 # Per-component post-apply health-gate window, seconds, keyed "<namespace>/<app>"
@@ -638,6 +638,18 @@ deny:
   - match: "siderolabs/*"
     lane: weekend-attended
     reason: "Talos node image — needs a rolling node-reboot maintenance window, not a git merge."
+  # Added 2026-12-29 (nightly). PRs #755, #656 and #657 merged green and then broke every
+  # runbook that self-activates mise on the ops Mac (coverage.py, auto-update.py, rc=1):
+  # `mise exec` installs missing pins first and these three could not install. CI cannot see
+  # this. Reverted the same night. LIFT the first two after the host mise is upgraded
+  # (2026.7.0 -> current) and `mise install` succeeds WITH signature verification on; lift
+  # go-task after the root-owned files under ~/.local/share/mise/installs are chowned.
+  - match: "aqua:mikefarah/yq"
+    reason: "Local mise 2026.7.0 cannot verify the cosign bundle (Sigstore TUF root fetch fails): install fails and breaks the runbooks. Upgrade mise first."
+  - match: "aqua:filosottile/age"
+    reason: "Local mise 2026.7.0 cannot verify the GitHub attestation (Sigstore TUF root fetch fails): install fails and breaks the runbooks. Upgrade mise first."
+  - match: "aqua:go-task/task"
+    reason: "Root-owned mise metadata on the ops Mac blocks the install (Permission denied) and breaks the runbooks. chown the mise installs directory first."
   # Added 2026-11-02 (F-39ab2c30). The flux CLI pin in .mise.toml is a LOCAL binary that
   # must match the cluster's Flux distribution (docs/sops/flux-upgrade.md), exactly like
   # the talosctl pin above. Renovate #448 merged 2.10.0 against a cluster on v2.9.6; the CLI
