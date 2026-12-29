@@ -1,10 +1,10 @@
 ---
 plan_id: kube-prometheus-stack-96.11.0
 component: kube-prometheus-stack
-pr: 735                           # "feat(container)!: Update kube-prometheus-stack ( 94.7.1 → 96.11.0 )", OPEN, MERGEABLE, 3/3 checks green 2026-12-27
+pr: 735                           # "feat(container)!: Update kube-prometheus-stack ( 94.7.1 → 96.11.1 )", OPEN, MERGEABLE, 3/3 checks green 2026-12-29
 kind: chart
-current: "94.7.1"                 # MEASURED 2026-12-27: history[0] 94.7.1 deployed, Ready=True (commit ef3227157, 2026-12-26)
-target: "96.11.0"                 # appVersion v0.96.0
+current: "94.7.1"                 # MEASURED 2026-12-29: history[0] 94.7.1 deployed, Ready=True (commit ef3227157, 2026-12-26)
+target: "96.11.1"                 # appVersion v0.96.0. RE-TARGETED 2026-12-29 from 96.11.0; plan_id and filename kept (section 1.0)
 update_type: major
 risk: medium                      # restarts the monitoring instrument itself (Prometheus, Alertmanager, operator); no data-format change (section 1.4)
 est_duration_min: 55              # 10 pre-checks + 3 commit/push + 12 upgrade and restarts + 20 settle + 10 verification
@@ -101,17 +101,25 @@ sops_refs:
   - docs/sops/monitoring.md
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-27"
-needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 96.11.1 is the stable-channel head"
-needs_replan_since: "2026-12-29"
+generated: "2026-12-29"
 ---
 
-# kube-prometheus-stack chart 94.7.1 -> 96.11.0 (stage 2 of 2)
+# kube-prometheus-stack chart 94.7.1 -> 96.11.1 (stage 2 of 2)
 
 Stage 1 (94.4.0 -> 94.7.1) ran green on 2026-12-26 (`ef3227157`, retired in `27aa33bad`). It replaced only
 kube-state-metrics. This stage restarts Prometheus, Alertmanager and the operator.
 
 ## 1) Summary & why held
+
+### 1.0 Re-targeted from 96.11.0 to 96.11.1 (2026-12-29)
+
+- **96.11.1 is the newest stable chart.** It is the highest version in the upstream `index.yaml` (read 2026-12-29; the index
+  lists no prerelease of this chart), its GitHub release (2026-12-28) has `prerelease: false`, and it resolves from the OCI
+  repository Flux uses. The downloaded package matches the index digest.
+- **96.11.0 -> 96.11.1 changes only the bundled `prometheus-windows-exporter` subchart**, 0.14.1 -> 0.14.2 (an explicit
+  `false` is now honoured for two PodMonitor settings; upstream PR 7800). `appVersion`, images, CRDs, rules and our upgrade notes are the same.
+- **Inert here:** rendered with our values, the two charts differ only in the chart and version labels. All evidence below
+  that was gathered for 96.11.0 therefore holds for 96.11.1.
 
 ### 1.1 Why it is held
 
@@ -129,7 +137,7 @@ Upstream breaking notes (chart `UPGRADE.md`), checked against our values:
   image has no shell; no script, probe or SOP here execs into Alertmanager (repo grep). The pod keeps runAsUser 1000 /
   fsGroup 2000 from the CR, so file ownership on its volume does not change.
 
-### 1.2 Render evidence (2026-12-27, helm v4.3.2)
+### 1.2 Render evidence (re-run for 96.11.1 on 2026-12-29, helm v4.3.2)
 
 Both charts rendered with the `values.yaml` key of `helmvalues.yaml` @ `ac1df5ab1`, `-n monitoring --kube-version v1.36.0
 --include-crds`. Both exit 0 with the same 123 objects (nothing added or removed). No values key we set was renamed or
@@ -206,11 +214,11 @@ export SCR=${TMPDIR:-/tmp}/kps9611-window-$(date +%Y%m%d); mkdir -p "$SCR"
 
 1. **Target:**
    ```bash
-   gh pr view 735 --json state,title -q '.state+" "+.title'      # OPEN ... ( 94.7.1 → 96.11.0 )
-   helm show chart oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.0 | grep -E '^(version|appVersion):'
-   # appVersion: v0.96.0 / version: 96.11.0
+   gh pr view 735 --json state,title -q '.state+" "+.title'      # OPEN ... ( 94.7.1 → 96.11.1 )
+   helm show chart oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 | grep -E '^(version|appVersion):'
+   # appVersion: v0.96.0 / version: 96.11.1
    ```
-   A newer 96.x on the PR does not block: this plan pins 96.11.0. A new major (97.x) is out of scope.
+   A newer 96.x on the PR does not block: this plan pins 96.11.1. A new major (97.x) is out of scope.
 2. **Talos distance:** `grep -E '^(status|window):' runbooks/maintenance/plans/talos-linux-1.14.6.md`. Stop if its window
    starts within 24 h.
 3. **Nothing in flight, helm-controller stable:**
@@ -219,16 +227,16 @@ export SCR=${TMPDIR:-/tmp}/kps9611-window-$(date +%Y%m%d); mkdir -p "$SCR"
    flux get helmreleases -A   | awk 'NR==1 || $5 != "True"'
    kubectl get pods -n flux-system -l app=helm-controller -o 'custom-columns=N:.metadata.name,R:.status.containerStatuses[0].restartCount,LAST:.status.containerStatuses[0].lastState.terminated.finishedAt' --no-headers
    ```
-   Only header lines from the first two. Stop if `LAST` is within the last 60 minutes (measured 2026-12-27: 0 restarts,
+   Only header lines from the first two. Stop if `LAST` is within the last 60 minutes (measured 2026-12-29: 0 restarts,
    `<none>`): a controller that loses its leader lease can strand the release in `pending-upgrade`.
 4. **Last volume backup** (a safety net, not needed by the rollback):
    ```bash
    kubectl get volumes.longhorn.io -n storage prometheus-tsdb alertmanager-kube-prometheus-stack -o custom-columns=N:.metadata.name,B:.status.lastBackupAt --no-headers
    ```
-   Both within 26 hours (measured: 2026-12-26T23:08Z and 23:00Z).
+   Both within 26 hours (measured: 2026-12-28T23:09Z and 23:03Z).
 5. **Write the helper scripts.** Tested live on 2026-12-27: `snap.py` printed `SNAPSHOT_OK`; comparing the baseline with
    itself in `forward` mode printed `COMPARE_FAIL` with 7 lines (G2, G3 x3, G6, G7, G9), so those gates can fail; two live
-   snapshots in `rollback` mode printed `COMPARE_PASS`. Doctored snapshots: a clean 96.11.0 result printed
+   snapshots in `rollback` mode printed `COMPARE_PASS`. Doctored snapshots: a clean target-version result printed
    `COMPARE_PASS`; lost history, lost silences with a changed config, a rejected Probe, missing new rules, a pod that is not
    Ready and a new firing alert each printed their own failure line.
 
@@ -299,7 +307,7 @@ cat > "$SCR/cmp.py" <<'PY'
 import json, sys
 b, a, mode = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]   # forward | rollback
 F = mode == "forward"
-W = {"chart": "96.11.0", "prom": "3.17.0", "op": "0.96.0", "am_tag": "v0.35.1-distroless"} if F else \
+W = {"chart": "96.11.1", "prom": "3.17.0", "op": "0.96.0", "am_tag": "v0.35.1-distroless"} if F else \
     {"chart": "94.7.1", "prom": "3.16.0", "op": "0.95.2", "am_tag": "v0.35.1"}
 bad = []
 def chk(ok, msg):
@@ -372,7 +380,7 @@ kubectl create --dry-run=server -f "$SCR/good-rule.yaml" 2>&1 | grep -c 'created
 ```
 
 6. **Baseline, directly before section 3:** `python3 "$SCR/snap.py" "$SCR/before.json"` must print `SNAPSHOT_OK`.
-   Reference 2026-12-27: targets 123/123, 157 groups, 659 rules, 105 files = 105 objects, 58 ServiceMonitors with 0
+   Reference 2026-12-29: targets 123/123, 157 groups, 659 rules, 105 files = 105 objects, 58 ServiceMonitors with 0
    bindings, 2 active silences, `kqe_rules 1`, `opres_rules 0`, 36 dashboards, 14 Grafana datasource plugins, all four CR
    conditions True. Stop if `sm_bound` is not 0 or `opres_rules` is not 0 (G6/G7 could then not fail).
 
@@ -380,16 +388,16 @@ kubectl create --dry-run=server -f "$SCR/good-rule.yaml" 2>&1 | grep -c 'created
 
 Re-export `SCR` in every new shell. GitOps only: no `flux reconcile`, no `helm upgrade`.
 
-1. **Edit the pin** (BSD sed, dry-tested on a scratch copy: exactly `12c12`, 94.7.1 -> 96.11.0):
+1. **Edit the pin** (BSD sed, dry-tested on a scratch copy: exactly `12c12`, 94.7.1 -> 96.11.1):
    ```bash
    cd /Volumes/MacOffload/code/cberg-home-nextgen
    F=kubernetes/apps/monitoring/kube-prometheus-stack/app/helmrelease.yaml
-   sed -i '' 's/^\(      version: \)94\.7\.1$/\196.11.0/' "$F"
-   git diff -U0 -- "$F" | grep '^[-+] '      # exactly one - line (94.7.1) and one + line (96.11.0)
+   sed -i '' 's/^\(      version: \)94\.7\.1$/\196.11.1/' "$F"
+   git diff -U0 -- "$F" | grep '^[-+] '      # exactly one - line (94.7.1) and one + line (96.11.1)
    ```
 2. **Commit only that file** (in a shell that has not sourced the sweep DSN) and check the subject:
    ```bash
-   printf 'chore(monitoring): kube-prometheus-stack 94.7.1 -> 96.11.0 (plan kube-prometheus-stack-96.11.0)\n' > "$SCR/msg.txt"
+   printf 'chore(monitoring): kube-prometheus-stack 94.7.1 -> 96.11.1 (plan kube-prometheus-stack-96.11.0)\n' > "$SCR/msg.txt"
    git commit --only "$F" -F "$SCR/msg.txt"
    git log -1 --format=%s; git show --stat HEAD | tail -3
    date -u +%Y-%m-%dT%H:%M:%SZ > "$SCR/commit-time.txt"
@@ -415,8 +423,8 @@ python3 "$SCR/cmp.py" "$SCR/before.json" "$SCR/after.json" forward
 
 PASS = G1 and G11, and `COMPARE_PASS`; a lone G9 "NEW firing alerts" line is acceptable only through the G9 triage.
 
-- **G1 Helm release (floor):** the HelmRelease line of step 3.4 prints `96.11.0 deployed True`.
-- **G2** chart label on the Prometheus CR is 96.11.0.
+- **G1 Helm release (floor):** the HelmRelease line of step 3.4 prints `96.11.1 deployed True`.
+- **G2** chart label on the Prometheus CR is 96.11.1.
 - **G3 CONTENTS ASSERTION: the new binaries are the ones running.** Prometheus's own `/api/v1/status/buildinfo` says 3.17.0; the
   scraped `prometheus_operator_build_info` says only 0.96.0; the four expected images are on the pods; replaced pods are
   Ready with 0 restarts. A stuck or paused operator prints `G3 running Prometheus 3.16.0` although Helm is green.
@@ -424,9 +432,9 @@ PASS = G1 and G11, and `COMPARE_PASS`; a lone G9 "NEW firing alerts" line is acc
 - **G4 CONTENTS ASSERTION: the metric history survived.** The sample count of `up` over 30 minutes, read at three fixed
   timestamps (3 days, 6 hours and 40 minutes before the baseline), is identical before and after. The first two read
   blocks, the last one the replayed WAL. A new empty TSDB prints -1; a lost WAL changes the last number. WAL corruptions are 0.
-  CONTROL: metric up — 7470 / 7470 / 7469 samples at baseline
+  CONTROL: metric up — 7470 / 7470 / 7470 samples at baseline
 - **G5 Scraping:** targets not below baseline, no scrape pool lost or newly down, `kube_pod_info` at least 90%.
-  CONTROL: metric kube_pod_info — 381 at baseline
+  CONTROL: metric kube_pod_info — 378 at baseline
 - **G6 Rules:** exactly +4 rules, all `PrometheusOperatorResourceError`; groups, files and objects unchanged; no unhealthy rule;
   `KubeQuotaExceeded` still loaded once (the ci-runner override).
   CONTROL: metric prometheus_rule_group_rules — 659 at baseline
@@ -471,7 +479,7 @@ minutes after the push; or Prometheus or Alertmanager in `CrashLoopBackOff` (do 
    git log -1 --format=%s
    git push origin main
    ```
-   The revert is required even if helm-controller already rolled back by itself; otherwise it retries 96.11.0.
+   The revert is required even if helm-controller already rolled back by itself; otherwise it retries 96.11.1.
 2. Prometheus, Alertmanager and the operator restart again (once or twice). v3.16.0 opens the same TSDB (section 1.4). The
    CRDs go back to the v0.95.2 schema. `status.bindings` written by v0.96.0 may stay on the objects; this is harmless.
 3. After 20 minutes of settling:
@@ -490,13 +498,13 @@ minutes after the push; or Prometheus or Alertmanager in `CrashLoopBackOff` (do 
 - **Monitoring is blind for some minutes.** No alert is evaluated while Prometheus restarts. Nothing else may be in flight.
 - **alerting-deadman-and-am-ha (draft)** changes the same Alertmanager. Whichever runs second needs a re-plan: its premise
   `hr-version` accepts only 94.4.0 or 94.7.1, and its values commit breaks `values-unchanged-since-render` here.
-- **longhorn-priority-class-critical** (sun-attended:2026-12-27) pauses both CRs and restores them. Premise
+- **longhorn-priority-class-critical** (awaiting-go, sun-attended:2027-01-24) pauses both CRs and restores them. Premise
   `operator-crs-not-paused` catches a missed restore.
 - **helm-drift-detection** (sun-attended:2027-01-10) inventories this release. Landing before it is cleaner; do not
   share the slot.
 - **Talos:** section 1.5. At least 24 h apart.
-- **Slot.** `exclusive: true` needs an empty slot. By the plan stamps of 2026-12-27, every attended slot from 2027-01-02 to
-  2027-01-17 already holds a plan, and the nightlies of 12-28 and 12-29 are taken. The estimate (55 min) fits a nightly
+- **Slot.** `exclusive: true` needs an empty slot. By the plan stamps of 2026-12-29, every attended slot from 2027-01-02 to
+  2027-01-17 and sun-attended:2027-01-24 already hold a plan; sat-attended:2027-01-23 is free. The estimate (55 min) fits a nightly
   slot (70 min schedulable). Whether it may run there is decided by the derived execution class and the review, not here.
 - **Step 0:** the deny rule keeps the bump out of Step 0. Do not merge PR #735 by hand; that breaks the premises.
 - **No reboot, no Home Assistant restart, no storage or Secret change.** No `ha-voice-link` gate is required.
