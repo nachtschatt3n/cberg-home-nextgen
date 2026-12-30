@@ -88,6 +88,8 @@ sops_refs:
   - docs/sops/backup.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-29"
+needs_replan: "minor-or-major-drift: upstream moved 1.17.0 -> 1.18.0 (minor); a re-assessment is needed"
+needs_replan_since: "2026-12-30"
 ---
 
 # penpot chart 1.16.0 -> 1.17.0 (app 2.19.3 -> 2.20.0)

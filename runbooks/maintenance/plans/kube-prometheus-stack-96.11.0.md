@@ -102,6 +102,8 @@ sops_refs:
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
 generated: "2026-12-29"
+needs_replan: "minor-or-major-drift: upstream moved 96.11.1 -> 96.13.1 (minor); a re-assessment is needed"
+needs_replan_since: "2026-12-30"
 ---
 
 # kube-prometheus-stack chart 94.7.1 -> 96.11.1 (stage 2 of 2)
