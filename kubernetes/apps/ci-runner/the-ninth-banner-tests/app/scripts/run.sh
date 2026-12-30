@@ -53,6 +53,29 @@ if [ "$gpu" = 1 ]; then
     export PW_CHROMIUM_ARGS="$CHROMIUM_EXTRA_ARGS"
 fi
 
+# Update tests (the game's pwa-update.spec.ts): released old builds, read-only on
+# the NAS share. The spec SKIPS its old-build cases when these are unset, so a
+# shard that selects it (SPECS), or a whole release run (no SPECS), fails here
+# before any test: a missing build never ends green.
+if [ "$SUITE" != unit ] && [ "$SUITE" != sims ] && [ "$SUITE" != clipgate ]; then
+    old_missing=0
+    for pair in PWA_OLD_DIST=0.6.30 PWA_OLD_DIST_0636=0.6.36; do
+        name="${pair%%=*}"; d="/nas/shared/old-builds/${pair#*=}"
+        if [ -s "$d/index.html" ] && [ -s "$d/sw.js" ] && [ -s "$d/precache-manifest.json" ]; then
+            export "$name=$d"; log "old build $name=$d"
+        else
+            unset "$name"; old_missing=1; log "old build $name: $d missing or incomplete"
+        fi
+    done
+    need_old=0
+    case "${SPECS:-}" in *pwa-update*) need_old=1 ;; esac
+    if [ "$SUITE" = release ] && [ -z "${SPECS//[[:space:]]/}" ]; then need_old=1; fi
+    if [ "$old_missing" = 1 ] && [ "$need_old" = 1 ]; then
+        log "OLD-BUILD-MISSING: this run includes pwa-update; failing before the tests, no skip"
+        [ "$rc" -ne 0 ] || rc=96
+    fi
+fi
+
 # proof of the renderer, logged for every browser suite
 if [ "$rc" -eq 0 ] && [ "$SUITE" != unit ] && [ "$SUITE" != sims ] && [ "$SUITE" != clipgate ] && [ -d node_modules/playwright ]; then
     renderer=$(timeout 60 node -e '
