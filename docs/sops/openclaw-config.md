@@ -4,8 +4,8 @@
 > working on a login-only (ChatGPT/Codex OAuth) setup, why each exists, how to
 > prove each one is live, and how to restore it. Also records the provider-disable
 > block and the harmless `plugins.entries.*` "not installed" warnings.
-> Version: `2026.12.16`
-> Last Updated: `2026-12-16`
+> Version: `2026.12.30`
+> Last Updated: `2026-12-30`
 > Owner: `operator + openclaw-agent`
 
 ---
@@ -96,8 +96,9 @@ Telegram poller mid-handshake). Do not remove it wholesale.
   `kube-prometheus-stack/app/searxng-alerts.yaml` (`SearXNGNoResults` 45 min,
   `SearXNGNoResultsLong` 3 h, `SearXNGEngineSilent` per engine 6 h, stale/absent
   canary).
-- **Engines** (ConfigMap `searxng-settings`): bing, brave, yahoo, wikipedia,
-  wikidata. Measured through SearXNG from our egress on 2026-12-16. Not usable:
+- **Engines** (ConfigMap `searxng-settings`): bing, google cse, yahoo,
+  wikipedia, wikidata. Measured through SearXNG from our egress on 2026-12-16;
+  brave (429 on every query) replaced by google cse on 2026-12-30. Not usable:
   startpage (inactive upstream, Proof-of-Work captcha), google, qwant, dogpile
   (access denied), privacywall (429), yep, tusksearch (HTTP error), duckduckgo
   (bot challenge). `search.formats` must include `json` or the plugin gets 403.
@@ -107,7 +108,7 @@ Telegram poller mid-handshake). Do not remove it wholesale.
 
   ```bash
   kubectl -n ai exec "$OC" -c app -- curl -s -m 25 \
-    'http://searxng.ai.svc.cluster.local:8080/search?q=Berlin&format=json&engines=brave' \
+    'http://searxng.ai.svc.cluster.local:8080/search?q=Berlin&format=json&engines=bing' \
     | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['results']), d['unresponsive_engines'])"
   ```
 

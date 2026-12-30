@@ -4,9 +4,12 @@
 # non-root user it skips the chown and just prints an ownership WARNING, so a
 # ConfigMap mount is safe (container/entrypoint.sh, upstream 2026-12).
 # Engines were chosen by testing THROUGH SearXNG from our egress IP
-# (2026-12-16, per-engine `engines=<name>` queries): Bing, Brave and Yahoo
-# return results; Wikipedia/Wikidata answer entity queries (they REQUIRE
-# general.contact_url, else they fail to load). Not usable: Startpage (marked
+# (2026-12-16, per-engine `engines=<name>` queries): Bing and Yahoo return
+# results; Wikipedia/Wikidata answer entity queries (they REQUIRE
+# general.contact_url, else they fail to load). 2026-12-30: Brave removed (429
+# on every query), "google cse" added (Google results via the Programmable
+# Search element, 20 results on 3/3 test queries; no API key). Plain `google`
+# still answers 403. Not usable: Startpage (marked
 # inactive upstream, Proof-of-Work captcha; parsing error here), Google /
 # Qwant / Dogpile (access denied), PrivacyWall (429), Yep / TuskSearch (HTTP
 # error), DuckDuckGo (bot challenge). A blocked engine is suspended and simply
@@ -22,7 +25,7 @@ data:
       engines:
         keep_only:
           - bing
-          - brave
+          - google cse
           - yahoo
           - wikipedia
           - wikidata
@@ -50,7 +53,7 @@ data:
     engines:
       - name: bing
         disabled: false
-      - name: brave
+      - name: google cse
         disabled: false
       - name: yahoo
         disabled: false
