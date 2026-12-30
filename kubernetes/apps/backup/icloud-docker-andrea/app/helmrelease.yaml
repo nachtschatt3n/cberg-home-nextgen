@@ -48,7 +48,7 @@ spec:
               # Web UI stays OFF (app.web_ui unset => disabled, loopback-only).
               # KEEP IN SYNC with the other icloud-docker-* instance.
               # See docs/sops/icloud-docker-reauth.md.
-              tag: "2.5.0@sha256:df84d9654292dc6561b917b98ff6241ba86de49e92f31d3a1f483597b9b2f8b9"
+              tag: "2.6.0@sha256:1db4d6a0f3b852de6f41516b0a550784e88773909e09294d45d4c9c28ebc1193"
               pullPolicy: IfNotPresent
             env:
               TZ: ${TIMEZONE}
