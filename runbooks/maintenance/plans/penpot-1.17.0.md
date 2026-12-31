@@ -1,22 +1,23 @@
 ---
 plan_id: penpot-1.17.0
 component: penpot
-pr: 723                               # Renovate, OPEN, one line only (chart version). NOT sufficient alone, see section 1.1.
+pr: 723                               # Renovate, OPEN, retargeted to 1.18.0, one line only (chart version). NOT sufficient alone, see section 1.1.
                                       # The plan lands a direct commit on main and closes #723 as superseded.
 kind: chart
-current: "1.16.0"                     # live 2026-12-29: chart 1.16.0; backend/frontend/exporter pinned to app 2.19.3, admin-console 2.19.5
-target: "1.17.0"                      # chart default images: app 2.20.0 for all four components
+current: "1.16.0"                     # live 2026-12-31: chart 1.16.0; backend/frontend/exporter pinned to app 2.19.3, admin-console 2.19.5
+target: "1.18.0"                      # RE-PLANNED IN PLACE 2026-12-31 from 1.17.0 (plan_id kept). Chart default app is 2.20.1;
+                                      # this plan pins all four images to 2.20.2 (section 1.4)
 update_type: minor
 risk: medium                          # forward-only DB migration and a rollback that needs a DB restore; but a dedicated 14 MB
-                                      # database with one profile and one file, and the DDL was rehearsed on a copy of the live schema.
+                                      # database with one profile and one file, and all 7 migrations were rehearsed on a copy of the live schema.
 est_duration_min: 45                  # pre-checks 8, dump + restore proof 7, edit/push 3, Flux + roll 8, verification 14, close-out 5.
                                       # Rollback, if needed, adds about 15.
 needs_reboot: false
 touches:
   namespaces: [office]
   resources:
-    - helmrelease/penpot              # chart 1.17.0, three image pins removed, fileDataBackend db, upgrade retries 0 then back to 3
-    - deployment/penpot-backend       # rolls; its boot runs the 4 migrations
+    - helmrelease/penpot              # chart 1.18.0, image pins 2.19.3 -> 2.20.2 plus one for admin-console, fileDataBackend db, upgrade retries 0 then back to 3
+    - deployment/penpot-backend       # rolls; its boot runs the 7 migrations
     - deployment/penpot-frontend      # rolls
     - deployment/penpot-exporter      # rolls
     - deployment/penpot-admin-console # rolls
@@ -34,16 +35,16 @@ conflicts_with:
   - talos-linux-1.14.6                # rolls all nodes: evicts penpot-db and the backend mid-migration
   - etcd-timeouts-5000-500            # restarts etcd under our Flux apply and kubectl-exec dump/restore stream
   - envoy-gateway-1.10.1              # swaps the gateway layer: the browser gate 4.6 cannot be attributed
-  - flux-oci-chart-sources            # rolls cilium and longhorn-manager under our dump/restore
+  - cilium-1.20.6                     # rolls the CNI under the kubectl-exec dump/restore stream and the migrating backend
+  - flux-reconciler-impersonation     # swaps the identity that applies namespace office: our delivery and rollback path
 exclusive: false
 security_ref: F-07a862c6              # partial driver; detail in sweep_findings only
 capability_change: true               # app 2.19 -> 2.20: new Plugin API, RPC methods and import/export jobs, WebGL default for new
                                       # accounts, four snapshot RPC methods now require file-id. => operator GO, never unattended.
 rollback_class: backup-restore        # upstream: "a failed upgrade is recovered from the backup" (section 1.3)
-backup_gate: "Step 3.1: pg_dump -Fc of database penpot streamed from pod penpot-db-0 to the Mac before the push. PASS needs all of: pg_dump exit 0, file over 1000000 bytes, exact per-table counts identical before and after the dump, and the sha256 of the copy sent back into the pod equal to the Mac file. Any miss is NO-GO."
-restore_proof: "Step 3.2: that same Mac file is restored with pg_restore --exit-on-error into scratch database penpot_restoretest on the same PostgreSQL 19 server, then exact count(*) of all public tables and the md5 of every file_data blob are diffed against the live database. PASS only prints RESTORE_PROOF_OK on two empty diffs over at least 40 tables; an empty, truncated or partial restore exits non-zero or shows a diff. NO-GO otherwise."
-finding_refs: [F-922ffce7]            # sweep version row "penpot: chart 1.16.0 -> 1.17.0"
-review: null
+backup_gate: "RUNTIME GATE, not run yet. Step 3.1: pg_dump -Fc of database penpot streamed from pod penpot-db-0 to the Mac before the push. PASS needs all of: pg_dump exit 0, file over 1000000 bytes, exact per-table counts identical before and after the dump, and the sha256 of the copy sent back into the pod equal to the Mac file. Any miss is NO-GO."
+restore_proof: "RUNTIME GATE, not run yet: no verified restore of this database exists as of 2026-12-31 (section 1.6). Step 3.2: that same Mac file is restored with pg_restore --exit-on-error into scratch database penpot_restoretest on the same PostgreSQL 19 server, then exact count(*) of all public tables and the md5 of every file_data blob are diffed against the live database. PASS only prints RESTORE_PROOF_OK on two empty diffs over at least 40 tables; an empty, truncated or partial restore exits non-zero or shows a diff. NO-GO otherwise."
+finding_refs: [F-922ffce7]            # sweep version row "penpot: chart 1.16.0 -> 1.18.0"
 status: draft
 window: null
 premises:
@@ -56,11 +57,11 @@ premises:
     run: kubectl get helmrelease penpot -n office -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
     expect_exact: "True"
   - id: backend-runs-2.19.3
-    why: The migration delta in section 1.2 was read for 2.19.3 to 2.20.0.
+    why: The migration delta in section 1.2 was read for 2.19.3 to 2.20.2.
     run: kubectl get deploy penpot-backend -n office -o jsonpath='{.spec.template.spec.containers[0].image}'
     expect_exact: penpotapp/backend:2.19.3
   - id: three-image-pins-in-git
-    why: Section 1.1. Step 3.3 removes exactly three pins; without that the app does not move.
+    why: Section 1.1. Step 3.3 rewrites exactly three pins; without that the app does not move.
     run: "git show HEAD:kubernetes/apps/office/penpot/app/helmrelease.yaml | grep -c 'tag: 2.19.3'"
     expect_exact: "3"
   - id: db-is-dedicated-pg19
@@ -87,36 +88,39 @@ sops_refs:
   - docs/sops/application-update.md
   - docs/sops/backup.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-29"
-needs_replan: "minor-or-major-drift: upstream moved 1.17.0 -> 1.18.0 (minor); a re-assessment is needed"
-needs_replan_since: "2026-12-30"
+generated: "2026-12-31"
 ---
 
-# penpot chart 1.16.0 -> 1.17.0 (app 2.19.3 -> 2.20.0)
+# penpot chart 1.16.0 -> 1.18.0 (app 2.19.3 -> 2.20.2)
 
 ## 1. Summary and why held
 
-The engine held PR #723 as "structural": database migrations in the diff. The verdict is right,
-the evidence is not. Everything below was measured on 2026-12-29.
+The engine held PR #723 as "structural": database migrations in the diff. The verdict is right, the
+evidence is not. Re-planned on 2026-12-31 because the chart moved from 1.17.0 to 1.18.0; everything
+below was measured again on that day unless it carries another date.
 
-**The cited files are not the new ones.** `0080-mod-index-names` and
-`0081-add-deleted-at-index-to-file-table` have been registered in our live database since
-2026-06-27. The engine looked up the chart version as an app tag: `penpot/penpot` also has an app
-tag `1.17.0`, from January 2023. The chart lives in `penpot/penpot-helm`; chart 1.17.0 carries app
-2.20.0.
+**The two migrations the engine names are not new.** `0080-mod-index-names` and
+`0081-add-deleted-at-index-to-file-table` have been registered in our live database since 2026-06-27.
+The engine looks up the chart version as an app tag, and `penpot/penpot` also has old app tags `1.17.0`
+and `1.18.0`. The chart lives in `penpot/penpot-helm`; chart 1.18.0 carries app 2.20.1. The hop does
+run migrations, but seven other ones (1.2).
 
 ### 1.1 Merging #723 alone does not upgrade Penpot
 
-`helmrelease.yaml` pins backend, frontend and exporter to 2.19.3. Rendering chart 1.17.0 with
-today's values gives backend, frontend and exporter 2.19.3 and only `admin-console` 2.20.0. The
-HelmRelease would go Ready, no migration would run, and the versions would be further apart. The
-pins say "drop this override once a chart bump carries 2.19.3 or later", so this plan removes them
-in the same commit. Apart from the four image tags and the version labels, the chart templates
-render identically.
+`helmrelease.yaml` pins backend, frontend and exporter to 2.19.3. Rendering chart 1.18.0 with today's
+values gives those three 2.19.3 and only `admin-console` 2.20.1. The HelmRelease would go Ready, no
+migration would run, and the versions would be further apart. This plan moves the pins in the same
+commit.
+
+What else changes between the rendered charts 1.16.0 and 1.18.0 with the edit from 3.3: the four image
+tags, the version labels, `PENPOT_FILE_DATA_BACKEND` (`legacy-db` to `db`, our own edit), and one new
+variable: the exporter now also gets `PENPOT_FLAGS`, with the same value as the backend. The exporter
+parses it with the shared flag parser, which ignores unknown words. Nothing else.
 
 ### 1.2 The migrations that will run
 
-`backend/src/app/migrations.clj`, tag 2.19.3 against 2.20.0 (2.19.4 and 2.19.5 add none):
+`backend/src/app/migrations.clj`, tag 2.19.3 against 2.20.2. 2.20.2 has the same list and the same SQL
+files as 2.20.1. The first four files differ from 2.20.0 only in comments and one error text.
 
 | Step | What it does | Effect here |
 |---|---|---|
@@ -124,16 +128,23 @@ render identically.
 | `0158-partition-file-change` | Renames `file_change`, creates it again with 16 hash partitions, copies the rows, new primary key `(file_id, id)`, drops `data_backend` and `data_ref_id`, drops the old table if it was empty. Refuses above 10 GB or 2 million rows | **not reversible**; 0 rows here, so the old table is dropped at once |
 | `0159-add-file-data-storage-object-id` | Moves the pointer from `metadata` into a new column with a foreign key | **not reversible** where rows exist; 0 of our rows use the `storage` backend |
 | `0159-consumer-generalization` | `audit_log` gets `seq`, `xid` and NOT NULL `source`; adds a cursor table and indexes; drops `audit_log_pending` | 2 rows |
+| `0160-add-profile-delete-indexes` | Five indexes | additive |
+| `0161-mod-file-table-cleanup` | Drops `file.data_backend`, `file.data_ref_id` and their indexes; fillfactor back to 100 | **not reversible**; our one `file` row has neither `data` nor `data_ref_id` set |
+| `0162-mod-storage-object-fillfactor` | Fillfactor back to 100 | setting only |
 
 All steps run in one transaction at backend boot (`app.util.migrations/impl-migrate`), so a failing
 step rolls back all of them. The backend startup probe allows 300 s.
 
-**Rehearsed:** the live schema plus the live `migrations` rows were loaded into a throwaway local
-PostgreSQL 16 and the four upstream files ran in order in one transaction: exit 0, steps 173 to 177,
-16 partitions, no `file_change_legacy`, new tables `job`, `job_event`, `audit_log_consumer_cursor`.
-Limits: the server was 16, not 19, and it held no user rows.
+**Rehearsed 2026-12-31:** the live schema plus the live rows of `migrations`, `file`, `file_data`,
+`audit_log` and `storage_object` were loaded into a throwaway local PostgreSQL 16. The seven upstream
+files ran in order in one transaction: exit 0, steps 173 to 180, 16 partitions, no `file_change_legacy`,
+the two `file` columns gone, row counts unchanged, md5 of the stored file unchanged and equal to live.
+Limits: the server was 16, not 19; the other tables were empty; this was the SQL, not the backend.
+**It is not a restore proof** (1.6).
 
-### 1.3 Release notes 2.20.0, breaking changes
+### 1.3 Release notes 2.20.0 to 2.20.2, breaking changes
+
+All of them are in 2.20.0; 2.20.1 and 2.20.2 list none.
 
 - "The storage pointer has no schema rollback [...] a failed upgrade is recovered from the backup."
   Hence `rollback_class: backup-restore`.
@@ -142,18 +153,42 @@ Limits: the server was 16, not 19, and it held no user rows.
   our flags or in the 2.19.3 defaults, and 0 `audit_log` rows are archived.
 - `PENPOT_FILE_DATA_BACKEND=legacy-db` becomes read-only and is treated as `db`. **The chart default
   still sets `legacy-db`, and our pod has it.** Upstream says to set `db`; step 3.3 does.
+- API clients: four snapshot methods need `file-id`, and import errors have new codes. The web app
+  needs no change.
 
-### 1.4 App 2.20.1 already exists
+### 1.4 Why app 2.20.2 and not the chart default
 
-Published 2026-12-28. It fixes, among others, "dashboard and workspace showing the error page after
-the 2.20 update" (#13552) and failing file exports (#12272). It adds three migrations (0160 to 0162),
-and no chart carried it on 2026-12-29. **Recommendation: run this plan once a chart with 2.20.1 or
-later is out, after a re-plan.** Pre-check 2.2 enforces the look.
+Chart 1.18.0 (2026-12-29) ships app 2.20.1. Upstream released 2.20.2 a few hours later, with no chart
+yet. It adds no migration and no configuration, and all four images exist for amd64. So this plan pins
+all four components to 2.20.2, the same way 2.19.3 was pinned before. `admin-console` gets a pin too,
+otherwise it would stay on 2.20.1. See `security_ref`.
+
+This removes the reason the 1.17.0 plan gave for waiting: 2.20.1 fixed the error page after the 2.20
+update (#13552) and the failing file export (#12272). Pre-check 2.2 looks for anything newer.
 
 ### 1.5 Database hosting
 
 Penpot does not share a database server. `statefulset/penpot-db` (`postgres:19.0`, namespace office)
 holds only `penpot`, 14 MB, 43 tables, one profile, one file. No other app is in the blast radius.
+
+### 1.6 Dump and restore proof: what exists and what is missing
+
+| Item | State on 2026-12-31 |
+|---|---|
+| Nightly logical dump | **Exists.** CronJob `office/db-dump-penpot-db`; the run of 2026-12-30 21:45 UTC logged `OK penpot: 2892890B`. The job checks the size and that `pg_restore --list` can read the file, not a restore |
+| Longhorn backup of the volume | **Exists.** `longhorn-backup-age.py` says FRESH, 2026-12-30 23:07 UTC |
+| A restore of either one, with contents compared | **Missing.** No record in `docs/sops/backup.md`, no `$HOME/backups/penpot`, no other trace found |
+| Entry in `data_protection` (`runbooks/auto-update-policy.yaml`) | **Missing.** This is what the engine means by "no verified dump + restore proof declared" |
+
+**How this plan closes the gap:** 3.1 and 3.2 take a fresh dump and restore it into a scratch database
+in the same window, before the push. They write to the database server, so they were not run while
+planning. Until 3.2 prints `RESTORE_PROOF_OK`, there is no proof and no push.
+
+The `data_protection` entry is not needed for this plan, because `capability_change: true` keeps it
+human-gated anyway. To add it later, first run the proof tool once and see it pass (never run for this
+volume; it creates scratch objects in the cluster). The defaults for data directory and role do not
+fit this database:
+`runbooks/backup-restore-proof.py --volume pvc-280be202-dcc0-4eb6-b959-58ab70711d78 --image postgres:19.0 --pgdata /var/lib/postgresql/data/pgdata19 --superuser penpot --smoke-table penpot.file`
 
 ## 2. Pre-checks
 
@@ -181,13 +216,18 @@ BLOB="select file_id,id,type,length(data),md5(data) from file_data order by 1,2"
    ```bash
    curl -fsS https://helm.penpot.app/index.yaml | grep -E '^ +(version|appVersion):' | head -2
    ```
-   Expect `2.20.0` and `1.17.0`. Anything newer: STOP and re-plan, because a newer app brings more
-   migrations and changes the counts in 4.2.
+   Expect `2.20.1` and `1.18.0`. Then the newest app release:
+   ```bash
+   gh release list -R penpot/penpot -L 8 | grep -E '^2\.(2[0-9]|[3-9][0-9])\.'      # first line expected: 2.20.2
+   ```
+   A newer chart or app: STOP and re-plan, because it can bring more migrations and changes the counts
+   in 4.2.
 3. **Migration baseline.**
    ```bash
    q penpot "select count(*) from migrations"                                       # expect 173
    q penpot "select count(*) from file_data where backend='storage'"                # expect 0
    q penpot "select pg_total_relation_size('file_change') < 10::bigint*1024^3"      # expect t
+   q penpot "select count(*) from file where data is not null or data_ref_id is not null"   # expect 0
    q postgres "select datname from pg_database where datname like 'penpot_%'"       # expect no output
    ```
 4. **Second restore points are fresh.**
@@ -246,23 +286,26 @@ cat > "$W/edit.py" <<'PY'
 import re,sys
 p=sys.argv[1]; s=open(p).read()
 pin=re.compile(r"      # Pinned past the chart's appVersion \(2\.19\.1\): 2\.19\.3 is the upstream patch\n      # release\. Drop this override once a chart bump carries 2\.19\.3 or later\.\n      image:\n        tag: 2\.19\.3\n")
-s,n=pin.subn("",s); assert n==3,n
-s,n=re.subn(r"(?m)^      version: 1\.16\.0$","      version: 1.17.0",s); assert n==1,n
+new="      # Pinned past the chart's appVersion (2.20.1): 2.20.2 is the upstream patch\n      # release. Drop this override once a chart bump carries 2.20.2 or later.\n      image:\n        tag: 2.20.2\n"
+s,n=pin.subn(new,s); assert n==3,n
+s,n=re.subn(r"(?m)^      version: 1\.16\.0$","      version: 1.18.0",s); assert n==1,n
 s,n=re.subn(r"(  upgrade:\n    cleanupOnFail: true\n    remediation:\n      retries: )3\n",r"\g<1>0\n",s); assert n==1,n
 s,n=re.subn(r"(?m)^      objectsStorage:\n","      # 2.20 treats the chart default legacy-db as db and warns; say what is used.\n      fileDataBackend: \"db\"\n      objectsStorage:\n",s); assert n==1,n
+s,n=re.subn(r"(?m)^    # Persistence for assets",lambda m:"    # Admin console\n    adminConsole:\n"+new+"\n"+m.group(0),s); assert n==1,n
 open(p,"w").write(s); print("EDIT_OK")
 PY
 python3 "$W/edit.py" "$HR" && git diff -- "$HR"
 ```
 
-Expect `EDIT_OK` and this diff only (dry-tested 2026-12-29): chart `1.16.0` to `1.17.0`, `retries` 3 to
-0, two added lines for `fileDataBackend`, and three removed four-line pin blocks.
+Expect `EDIT_OK` and this diff only (dry-tested 2026-12-31): chart `1.16.0` to `1.18.0`, `retries` 3 to
+0, two added lines for `fileDataBackend`, three pins `2.19.3` to `2.20.2` with their comments, and a new
+`adminConsole` block with the same pin. The result renders with chart 1.18.0: four images at 2.20.2.
 
 ### 3.4 Commit and push
 
 ```bash
 task kubeconform
-git commit --only "$HR" -m "feat(penpot): chart 1.16.0 -> 1.17.0, app 2.20.0, drop image pins (plan penpot-1.17.0)"
+git commit --only "$HR" -m "feat(penpot): chart 1.16.0 -> 1.18.0, app 2.20.2 (plan penpot-1.17.0)"
 git show --stat HEAD && git log -1 --format=%s      # only this file, and your subject
 git push
 ```
@@ -271,7 +314,7 @@ Flux applies through the webhook. Wait for the backend; the first command must p
 before the second one means anything:
 
 ```bash
-kubectl get deploy penpot-backend -n office -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'   # penpotapp/backend:2.20.0
+kubectl get deploy penpot-backend -n office -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'   # penpotapp/backend:2.20.2
 kubectl rollout status deploy/penpot-backend -n office --timeout=8m
 ```
 
@@ -288,17 +331,18 @@ If the new backend pod does not become Ready within 8 minutes, go to section 5.
 
 Run 4.1 to 4.5 before anyone opens a file in the browser.
 
-1. **Versions.** All four lines must end in `2.20.0`. A leftover `2.19.3` is the failure from 1.1.
+1. **Versions.** All four lines must end in `2.20.2`. A leftover `2.19.3` is the failure from 1.1.
    ```bash
    for d in backend frontend exporter admin-console; do kubectl rollout status deploy/penpot-$d -n office --timeout=3m; kubectl get deploy penpot-$d -n office -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'; done
-   kubectl get helmrelease penpot -n office     # Ready True, chart penpot@1.17.0
+   kubectl get helmrelease penpot -n office     # Ready True, chart penpot@1.18.0
    ```
-2. **Migrations ran.** A backend still on 2.19.3 prints 0, 173, 0 and t.
+2. **Migrations ran.** A backend still on 2.19.3 prints 0, 173, 0, t and 2.
    ```bash
-   q penpot "select count(*) from migrations where step in ('0154-add-job-table','0158-partition-file-change','0159-add-file-data-storage-object-id','0159-consumer-generalization')"   # 4
-   q penpot "select count(*) from migrations"                                              # 177
+   q penpot "select count(*) from migrations where step in ('0154-add-job-table','0158-partition-file-change','0159-add-file-data-storage-object-id','0159-consumer-generalization','0160-add-profile-delete-indexes','0161-mod-file-table-cleanup','0162-mod-storage-object-fillfactor')"   # 7
+   q penpot "select count(*) from migrations"                                              # 180
    q penpot "select count(*) from pg_inherits where inhparent='file_change'::regclass"     # 16
    q penpot "select to_regclass('job') is null"                                            # f
+   q penpot "select count(*) from information_schema.columns where table_schema='public' and table_name='file' and column_name in ('data_ref_id','data_backend')"   # 0
    ```
 3. **The data survived.**
    CONTENTS ASSERTION: every design file, project, team and profile row, and the bytes of every stored
@@ -330,7 +374,7 @@ Run 4.1 to 4.5 before anyone opens a file in the browser.
 6. **Real use, in the browser with a signed-in account.** The operator, or Chrome with the operator's
    session.
    - Log in, open the dashboard and the existing file: the canvas shows its content, no error page.
-     The error page is the known 2.20.0 regression from 1.4.
+     An error page here was a 2.20.0 bug, fixed in 2.20.1 (1.4).
    - Create a draft file, draw a rectangle, wait for "saved", reload: the rectangle is still there.
    - Export the board as PNG and as PDF: both open. This is the exporter gate.
    - Then `q penpot "select count(*) from file_change"` prints at least 1. This proves a write into the
@@ -352,8 +396,8 @@ q penpot "select count(*) from migrations"
 **Prints 173** (the backend never migrated, or the transaction rolled back): the database is
 untouched. Run 5.1 without its `rb.py` line, then check 5.4. Skip 5.2 and 5.3.
 
-**Prints 177:** a plain `git revert` is NOT enough. 2.19.3 would start, because it ignores unknown
-steps, but it would run on a `file_change` table without two of its columns. Upstream supports only a
+**Prints 180:** a plain `git revert` is NOT enough. 2.19.3 would start, because it ignores unknown
+steps, but it would run on `file` and `file_change` tables without two of their columns. Upstream supports only a
 restore. Everything changed in Penpot since 3.1 is lost: tell the operator first if someone has worked
 in it.
 
@@ -368,8 +412,8 @@ s,n=re.subn(r"(  upgrade:\n    cleanupOnFail: true\n    remediation:\n      retr
 open(p,"w").write(s); print("RB_OK")
 PY
 git show "$(cat "$W/pre.sha"):$HR" > "$HR"
-python3 "$W/rb.py" "$HR"            # RB_OK (dry-tested 2026-12-29); chart 1.16.0 renders replicas 0
-git commit --only "$HR" -m "revert(penpot): chart 1.17.0 -> 1.16.0, backend at 0 for DB restore (plan penpot-1.17.0)" && git push
+python3 "$W/rb.py" "$HR"            # RB_OK (dry-tested 2026-12-31); chart 1.16.0 renders replicas 0
+git commit --only "$HR" -m "revert(penpot): chart 1.18.0 -> 1.16.0, backend at 0 for DB restore (plan penpot-1.17.0)" && git push
 kubectl get pods -n office | grep penpot-backend      # wait until there is no output
 ```
 
@@ -414,6 +458,8 @@ images in the file still display.
 - **HUMAN-GATED** (`capability_change: true`): needs an operator GO and an attended window, because 4.6
   needs a signed-in browser.
 - **Do not let Step 0 or anyone merge #723 on its own**, see 1.1.
+- If someone moves the 2.19.3 pins to another 2.19.x release first, two premises and `edit.py` fail on
+  purpose. Update both to that tag and compare its migration list with 2.19.3 before running.
 - Penpot is down for one to two minutes while the backend starts. No other app uses this database.
 - `penpot-db` and `penpot-cache` are separate app-template releases. `app-template-5.4.0` changes only
   their labels; if both share a window, run that plan completely before or after this one.

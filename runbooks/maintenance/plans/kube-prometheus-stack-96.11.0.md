@@ -1,10 +1,10 @@
 ---
 plan_id: kube-prometheus-stack-96.11.0
 component: kube-prometheus-stack
-pr: 735                           # "feat(container)!: Update kube-prometheus-stack ( 94.7.1 → 96.11.1 )", OPEN, MERGEABLE, 3/3 checks green 2026-12-29
+pr: 735                           # "feat(container)!: Update kube-prometheus-stack ( 94.7.1 → 96.14.0 )", OPEN, MERGEABLE, 3/3 checks green 2026-12-31
 kind: chart
-current: "94.7.1"                 # MEASURED 2026-12-29: history[0] 94.7.1 deployed, Ready=True (commit ef3227157, 2026-12-26)
-target: "96.11.1"                 # appVersion v0.96.0. RE-TARGETED 2026-12-29 from 96.11.0; plan_id and filename kept (section 1.0)
+current: "94.7.1"                 # MEASURED 2026-12-31: history[0] 94.7.1 deployed, Ready=True (commit ef3227157, 2026-12-26)
+target: "96.14.0"                 # appVersion v0.96.0. RE-TARGETED 2026-12-31 from 96.11.1 (before: 96.11.0); plan_id and filename kept (section 1.0)
 update_type: major
 risk: medium                      # restarts the monitoring instrument itself (Prometheus, Alertmanager, operator); no data-format change (section 1.4)
 est_duration_min: 55              # 10 pre-checks + 3 commit/push + 12 upgrade and restarts + 20 settle + 10 verification
@@ -22,7 +22,9 @@ touches:
     - job/kube-prometheus-stack-admission-create          # hook, certgen 1.11.2 -> 1.11.4
     - job/kube-prometheus-stack-admission-patch
     - "10 CRDs monitoring.coreos.com (5 with schema changes)"
-    - "4 chart PrometheusRules, 19 dashboard ConfigMaps"
+    - "4 chart PrometheusRules changed, 19 dashboard ConfigMaps"
+    - "PrometheusRule kube-prometheus-stack-k8s.rules.container-resource REPLACED by 4 (container-{cpu,memory}-{limits,requests})"
+    - clusterrole/kube-prometheus-stack-operator          # loses its unused write access to endpointslices (section 1.2)
     - "status subresource of the ServiceMonitor/PodMonitor/Probe/ScrapeConfig/PrometheusRule/AlertmanagerConfig objects, all namespaces (new operator default)"
   shared:
     - monitoring                  # Prometheus and Alertmanager are DOWN for some minutes
@@ -42,10 +44,10 @@ conflicts_with:
   - mealie-3.32.0                     # (c) its pre-check 2.1 refuses a kps roll younger than one hour
 exclusive: true                   # the deny rule's wording: "in its own slot, when no plan is mid-flight"
 security_ref: F-e2a9baf8          # Prometheus image finding; F-1ed2b324 is the operator image. Detail in the DB only.
-capability_change: false          # same rules plus one stock warning alert, same routes, RBAC, scrape config and exposure (section 1.2);
-                                  # no feature is lost. The operator's status writes use RBAC that 94.7.1 already grants.
+capability_change: false          # same rules plus one stock warning alert, same routes, scrape config and exposure (section 1.2);
+                                  # no feature is lost. RBAC only shrinks; the operator's status writes use rights that 94.7.1 already grants.
 rollback_class: git-revert        # no TSDB/WAL/index format change between v3.16.0 and v3.17.0 (section 1.4)
-finding_refs: [F-ec382720, F-e2a9baf8, F-1ed2b324]   # F-ec382720: version finding of this component (still titled with the 94.7.1 hop on 2026-12-26)
+finding_refs: [F-f1e564f2, F-e2a9baf8, F-1ed2b324]   # F-f1e564f2: version finding of this hop, since 2026-12-30 (F-ec382720, the 94.7.1 hop, is resolved)
 status: draft
 window: null
 premises:
@@ -101,27 +103,33 @@ sops_refs:
   - docs/sops/monitoring.md
   - docs/sops/maintenance-windows.md
   - docs/sops/verification-contents-not-shape.md
-generated: "2026-12-29"
-needs_replan: "minor-or-major-drift: upstream moved 96.11.1 -> 96.13.1 (minor); a re-assessment is needed"
-needs_replan_since: "2026-12-30"
+generated: "2026-12-31"
 ---
 
-# kube-prometheus-stack chart 94.7.1 -> 96.11.1 (stage 2 of 2)
+# kube-prometheus-stack chart 94.7.1 -> 96.14.0 (stage 2 of 2)
 
 Stage 1 (94.4.0 -> 94.7.1) ran green on 2026-12-26 (`ef3227157`, retired in `27aa33bad`). It replaced only
 kube-state-metrics. This stage restarts Prometheus, Alertmanager and the operator.
 
 ## 1) Summary & why held
 
-### 1.0 Re-targeted from 96.11.0 to 96.11.1 (2026-12-29)
+### 1.0 Re-targeted from 96.11.1 to 96.14.0 (2026-12-31)
 
-- **96.11.1 is the newest stable chart.** It is the highest version in the upstream `index.yaml` (read 2026-12-29; the index
-  lists no prerelease of this chart), its GitHub release (2026-12-28) has `prerelease: false`, and it resolves from the OCI
-  repository Flux uses. The downloaded package matches the index digest.
-- **96.11.0 -> 96.11.1 changes only the bundled `prometheus-windows-exporter` subchart**, 0.14.1 -> 0.14.2 (an explicit
-  `false` is now honoured for two PodMonitor settings; upstream PR 7800). `appVersion`, images, CRDs, rules and our upgrade notes are the same.
-- **Inert here:** rendered with our values, the two charts differ only in the chart and version labels. All evidence below
-  that was gathered for 96.11.0 therefore holds for 96.11.1.
+- **96.14.0 is the newest stable chart.** It is the highest version in the upstream `index.yaml` (read 2026-12-31), its GitHub
+  release (2026-12-30) has `prerelease: false`, and it resolves from the OCI registry.
+- **The core of the job is unchanged:** same `appVersion` v0.96.0, same images, CRDs, dashboards and `UPGRADE.md` as 96.11.1
+  (the CRD and dashboard equality is measured on the render, the `UPGRADE.md` equality by diff of the two tags).
+
+| Release | Upstream change | Effect here |
+|---|---|---|
+| 96.11.2 | Grafana subchart 15.7.1 (PR 7812) | none, `grafana.enabled: false` |
+| 96.12.0 | operator kubelet permissions follow the kubelet settings (PR 7811) | the operator ClusterRole **loses all `endpointslices` rights**. Not needed: section 1.2 |
+| 96.13.0 | kubernetes-mixin digest (PR 7813) | none, no rendered object changes |
+| 96.13.1 | DaemonSet rights behind the `PrometheusAgentDaemonSet` gate (PR 7810) | none, the gate is not set |
+| 96.14.0 | `k8s.rules.container-resource` is split into four PrometheusRules (PR 7763) | **1 object deleted, 4 created**; the same 8 recording rules, PromQL equal apart from whitespace |
+
+- **The previous version of this plan would have failed on 96.14.0:** its gate G6 required an unchanged number of rule groups,
+  files and objects, so a healthy upgrade would have been rolled back. G6 now expects +3 of each (section 2, step 5).
 
 ### 1.1 Why it is held
 
@@ -139,11 +147,11 @@ Upstream breaking notes (chart `UPGRADE.md`), checked against our values:
   image has no shell; no script, probe or SOP here execs into Alertmanager (repo grep). The pod keeps runAsUser 1000 /
   fsGroup 2000 from the CR, so file ownership on its volume does not change.
 
-### 1.2 Render evidence (re-run for 96.11.1 on 2026-12-29, helm v4.3.2)
+### 1.2 Render evidence (re-run for 96.14.0 on 2026-12-31, helm v4.3.2)
 
-Both charts rendered with the `values.yaml` key of `helmvalues.yaml` @ `ac1df5ab1`, `-n monitoring --kube-version v1.36.0
---include-crds`. Both exit 0 with the same 123 objects (nothing added or removed). No values key we set was renamed or
-removed. Differences, ignoring chart/version labels:
+Charts 94.7.1, 96.11.1 and 96.14.0 rendered with the `values.yaml` key of `helmvalues.yaml` @ `ac1df5ab1`, `-n monitoring
+--kube-version v1.36.0 --include-crds`. All exit 0. 94.7.1 renders 123 objects, 96.14.0 renders 126 (4 added, 1 removed).
+We set none of the values keys these releases touch. Differences 94.7.1 -> 96.14.0, ignoring chart/version labels:
 
 | Object | Change |
 |---|---|
@@ -153,11 +161,19 @@ removed. Differences, ignoring chart/version labels:
 | admission Jobs | certgen 1.11.2 -> 1.11.4 |
 | CRDs | schema changes in alertmanagerconfigs, alertmanagers, prometheuses, prometheusagents, thanosrulers: new optional fields and validation for new remote-write fields. The other 5 change only the version annotation |
 | `PrometheusRule` x4 | kubernetes-apps (HPA expression), kubelet (summary text), prometheus (remote-write expression; unused here), prometheus-operator (**+4 rules**, all named `PrometheusOperatorResourceError`, warning, `for: 5m`) |
+| `PrometheusRule` container-resource | **removed**; its 8 recording rules move to four new objects: container-cpu-limits, container-cpu-requests, container-memory-limits, container-memory-requests (2 each) |
+| `ClusterRole` operator | the `endpointslices` rule (get, create, list, watch, update, delete) is **removed**; nothing is added |
 | Dashboard ConfigMaps x19 | content only |
 
 **Unchanged:** selectors (`serviceMonitorSelector`, `ruleSelector`, all namespace selectors), storage templates, retention
-(7d / 20GB), RBAC, ServiceMonitors. The kube-state-metrics and node-exporter pod templates are identical, so those pods do
-not restart. Rule groups stay 30 in the chart; rules go 214 -> 218.
+(7d / 20GB), Prometheus's own RBAC, ServiceMonitors. The kube-state-metrics and node-exporter pod templates are identical, so
+those pods do not restart. In the chart, rule objects and groups go 30 -> 33 and rules 214 -> 218.
+
+**Why the lost `endpointslices` rights are harmless.** The operator runs with `--kubelet-endpoints=true
+--kubelet-endpointslice=false` before and after. In the v0.95.2 and v0.96.0 sources the permission check and the write path for
+EndpointSlices run only when that flag is true. The live kubelet EndpointSlice is owned by Kubernetes'
+`endpointslicemirroring-controller`, not by the operator. Helm changes the ClusterRole before the Deployment; the old
+operator has the same flags, so the order does not matter. Gate G5 checks the kubelet sync afterwards.
 
 ### 1.3 What happens at runtime
 
@@ -171,6 +187,8 @@ not restart. Rule groups stay 30 in the chart; rules go 214 -> 218.
 4. Operator v0.96.0 enables `StatusForConfigurationResources` by default: it writes `status.bindings` on every selected
    monitoring object. RBAC and the CRD status schema already exist in 94.7.1. This is a one-time burst of under 200 small
    writes to the apiserver, and it gives gate G7 a new, direct proof of what the operator accepts.
+5. Helm creates the four new container rule objects before it deletes the old one, so for a moment both may record the same
+   series. This can log a few out-of-order or duplicate warnings from rule evaluation. It ends with the next config reload.
 
 ### 1.4 Release notes read: operator v0.96.0, Prometheus v3.17.0
 
@@ -204,23 +222,79 @@ fixes several sample-loss cases during WAL replay.
 - The date in the rule is text only; nothing releases the hold on 2026-12-31. **Operator decision, not part of this plan:**
   after this lands, remove the rule, narrow it, or extend its date.
 
+### 1.6 If another 96.x lands before the window
+
+The chart publishes almost daily (nine releases from 2026-12-25 to 12-30), so expect it. **Never swap the version by hand,
+also not for a patch.**
+
+| Situation at the window, after Step 0a (`plan-refine.py`) | What the executor does |
+|---|---|
+| No `needs_replan` in the frontmatter, but PR #735 or the registry shows a newer 96.x | **Run this plan as written, with 96.14.0.** The pin is exact, and a published chart version stays available. The leftover delta is the next version finding |
+| `needs_replan` is set, for a minor **or a patch** | **Do not run it.** Do not delete the flag and do not edit `target:`. Leave the plan to a planner (section 1.7) and then a reviewer; run it in a later slot |
+| 97.x or higher | Out of scope: a planner decides about the target |
+
+A patch does not repair itself here. `plan-refine.py` retargets a patch only when coverage confirmed the stable channel, which it
+never does for a chart, and it reads release notes only for `kind: image`. For this plan, a detected patch ends as
+`channel-unresolved`, a minor as `minor-or-major-drift`.
+
+### 1.7 Short path for that re-plan (planner only)
+
+Render the old and the new target with our values and compare them:
+
+```bash
+cd /Volumes/MacOffload/code/cberg-home-nextgen
+export OLD=96.14.0 NEW=96.x.y D=$(mktemp -d)      # set NEW
+yq '.data."values.yaml"' kubernetes/apps/monitoring/kube-prometheus-stack/app/helmvalues.yaml > "$D/values.yaml"
+for v in "$OLD" "$NEW"; do
+  helm template kube-prometheus-stack oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version "$v" \
+    -n monitoring --kube-version v1.36.0 --include-crds -f "$D/values.yaml" > "$D/$v.yaml" || echo "RENDER_FAIL $v"
+  curl -sfL "https://raw.githubusercontent.com/prometheus-community/helm-charts/kube-prometheus-stack-$v/charts/kube-prometheus-stack/UPGRADE.md" > "$D/$v.md" || echo "NOTES_FAIL $v"
+done
+.venv/bin/python3 - <<'PY'
+import os, yaml
+L = yaml.SafeLoader; L.add_constructor("tag:yaml.org,2002:value", lambda l, n: n.value)
+D, V = os.environ["D"], (os.environ["OLD"], os.environ["NEW"])
+def load(v):
+    o = {}
+    for d in yaml.load_all(open(f"{D}/{v}.yaml").read().replace(v, "CHART"), L):
+        for x in ((d.get("items") or []) if d["kind"].endswith("List") else [d]) if d else []:
+            o[x["kind"], x["metadata"]["name"]] = x
+    return o
+a, b = map(load, V)
+R = lambda o: [len(g["rules"]) for k, x in o.items() if k[0] == "PrometheusRule" for g in x["spec"]["groups"]]
+print("OBJECTS", len(a), len(b), "| RULE_GROUPS", len(R(a)), len(R(b)), "| RULES", sum(R(a)), sum(R(b)))
+for t, ks in (("ADDED", b.keys() - a.keys()), ("REMOVED", a.keys() - b.keys()), ("CHANGED", {k for k in a.keys() & b.keys() if a[k] != b[k]})):
+    print(t, sorted(ks) or "none")
+print("UPGRADE_MD", "same" if open(f"{D}/{V[0]}.md").read() == open(f"{D}/{V[1]}.md").read() else "CHANGED")
+PY
+```
+
+- **Inert** (`ADDED`, `REMOVED`, `CHANGED` all `none`, `UPGRADE_MD same`, and the release has `prerelease: false`): replace 96.14.0 in
+  the frontmatter, the commands and `cmp.py`, date section 1.0, re-run the premises.
+- **Only rule or dashboard objects changed:** as above, and also correct `rules`, `groups` and the list of record names in the G6 lines
+  of `cmp.py` from the counts, relative to 94.7.1.
+- **Anything else** (images, `appVersion`, CRDs, the two CRs, RBAC, the operator Deployment, `UPGRADE.md`): a full re-assessment.
+
+In all three cases the plan stays `status: draft` without `review:`, and a reviewer reads it again.
+
 ## 2) Pre-checks
 
 After Step 0 of the window has passed its health gate. From the repo root, read-only.
 
 ```bash
 cd /Volumes/MacOffload/code/cberg-home-nextgen
-export SCR=${TMPDIR:-/tmp}/kps9611-window-$(date +%Y%m%d); mkdir -p "$SCR"
+export SCR=${TMPDIR:-/tmp}/kps96-window-$(date +%Y%m%d); mkdir -p "$SCR"
 .venv/bin/python3 runbooks/plan-premises.py kube-prometheus-stack-96.11.0 --require-premises   # every premise PASS
 ```
 
 1. **Target:**
    ```bash
-   gh pr view 735 --json state,title -q '.state+" "+.title'      # OPEN ... ( 94.7.1 → 96.11.1 )
-   helm show chart oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 | grep -E '^(version|appVersion):'
-   # appVersion: v0.96.0 / version: 96.11.1
+   gh pr view 735 --json state,title -q '.state+" "+.title'      # OPEN ... ( 94.7.1 → 96.x )
+   helm show chart oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.14.0 | grep -E '^(version|appVersion):'
+   # appVersion: v0.96.0 / version: 96.14.0
    ```
-   A newer 96.x on the PR does not block: this plan pins 96.11.1. A new major (97.x) is out of scope.
+   A newer 96.x on the PR alone does not block: this plan pins 96.14.0. `grep -c '^needs_replan:'` on this plan file must
+   print `0`; if it does not, stop. Section 1.6 has the full table.
 2. **Talos distance:** `grep -E '^(status|window):' runbooks/maintenance/plans/talos-linux-1.14.6.md`. Stop if its window
    starts within 24 h.
 3. **Nothing in flight, helm-controller stable:**
@@ -229,18 +303,19 @@ export SCR=${TMPDIR:-/tmp}/kps9611-window-$(date +%Y%m%d); mkdir -p "$SCR"
    flux get helmreleases -A   | awk 'NR==1 || $5 != "True"'
    kubectl get pods -n flux-system -l app=helm-controller -o 'custom-columns=N:.metadata.name,R:.status.containerStatuses[0].restartCount,LAST:.status.containerStatuses[0].lastState.terminated.finishedAt' --no-headers
    ```
-   Only header lines from the first two. Stop if `LAST` is within the last 60 minutes (measured 2026-12-29: 0 restarts,
+   Only header lines from the first two. Stop if `LAST` is within the last 60 minutes (measured 2026-12-31: 0 restarts,
    `<none>`): a controller that loses its leader lease can strand the release in `pending-upgrade`.
 4. **Last volume backup** (a safety net, not needed by the rollback):
    ```bash
    kubectl get volumes.longhorn.io -n storage prometheus-tsdb alertmanager-kube-prometheus-stack -o custom-columns=N:.metadata.name,B:.status.lastBackupAt --no-headers
    ```
-   Both within 26 hours (measured: 2026-12-28T23:09Z and 23:03Z).
-5. **Write the helper scripts.** Tested live on 2026-12-27: `snap.py` printed `SNAPSHOT_OK`; comparing the baseline with
-   itself in `forward` mode printed `COMPARE_FAIL` with 7 lines (G2, G3 x3, G6, G7, G9), so those gates can fail; two live
-   snapshots in `rollback` mode printed `COMPARE_PASS`. Doctored snapshots: a clean target-version result printed
-   `COMPARE_PASS`; lost history, lost silences with a changed config, a rejected Probe, missing new rules, a pod that is not
-   Ready and a new firing alert each printed their own failure line.
+   Both within 26 hours (measured: 2026-12-30T23:07Z and 23:03Z).
+5. **Write the helper scripts.** Tested again on 2026-12-31 after the G5/G6 changes. `snap.py` printed `SNAPSHOT_OK`; two live
+   snapshots in `rollback` mode printed `COMPARE_PASS`; the baseline compared with itself in `forward` mode printed
+   `COMPARE_FAIL` with G2, G3, G6, G7 and G9 lines, so those gates can fail. Doctored snapshots: a clean target result printed
+   `COMPARE_PASS`; an old rule object left behind, a record without output, failed kubelet syncs, and an unsplit rule group
+   each printed their own failure line. Take the two snapshots a few minutes apart: Alertmanager refreshes the
+   Watchdog only every one to two minutes, and a quicker second snapshot prints a false G9 line.
 
 ```bash
 cat > "$SCR/snap.py" <<'PY'
@@ -269,6 +344,8 @@ bound = [x for x in mon if (x.get("status") or {}).get("bindings")]
 rej = sorted({f'{x["kind"]}/{x["metadata"]["namespace"]}/{x["metadata"]["name"]}' for x in bound for b in x["status"]["bindings"]
               for c in b.get("conditions", []) if c.get("status") != "True"})
 crs = {k: kj(k, "-n", "monitoring", "kube-prometheus-stack") for k in ("prometheus", "alertmanager")}
+RES = [f"{p}:kube_pod_container_resource_{k}{x}" for c in ("cpu", "memory") for k in ("limits", "requests")
+       for p, x in ((f"cluster:namespace:pod_{c}:active", ""), (f"namespace_{c}", ":sum"))]
 s = {
   "taken_at": now, "hist_at": at,
   "hist": {k: q("sum(count_over_time(up[30m]))", v) for k, v in at.items()},
@@ -278,6 +355,11 @@ s = {
   "rules_not_ok": sorted(x["name"] for x in r if x["health"] != "ok"),
   "kqe_rules": sum(x["name"] == "KubeQuotaExceeded" for x in r),
   "opres_rules": sum(x["name"] == "PrometheusOperatorResourceError" for x in r),
+  "res_rules": {n: sum(x["name"] == n for x in r) for n in RES}, "res_series": {n: q(f"count({n})") for n in RES},
+  "res_groups": sorted(y["name"].split(".container_")[1] for y in g if y["name"].startswith("k8s.rules.container_") and
+                       y["name"].endswith(("_resource", "_limits", "_requests"))),
+  "kubelet_syncs": [q('sum(prometheus_operator_node_syncs_total{resource="endpoints"})'),
+                    q('sum(prometheus_operator_node_syncs_failed_total{resource="endpoints"})')],
   "firing": sorted({x["name"] for x in r if x.get("state") == "firing"}),
   "prometheusrule_objects": sum(x["kind"] == "PrometheusRule" for x in mon),
   "sm_total": sum(x["kind"] == "ServiceMonitor" for x in mon), "sm_bound": sum(x["kind"] == "ServiceMonitor" for x in bound),
@@ -309,7 +391,7 @@ cat > "$SCR/cmp.py" <<'PY'
 import json, sys
 b, a, mode = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]   # forward | rollback
 F = mode == "forward"
-W = {"chart": "96.11.1", "prom": "3.17.0", "op": "0.96.0", "am_tag": "v0.35.1-distroless"} if F else \
+W = {"chart": "96.14.0", "prom": "3.17.0", "op": "0.96.0", "am_tag": "v0.35.1-distroless"} if F else \
     {"chart": "94.7.1", "prom": "3.16.0", "op": "0.95.2", "am_tag": "v0.35.1"}
 bad = []
 def chk(ok, msg):
@@ -329,7 +411,12 @@ chk(set(b["pools"]) <= set(a["pools"]), f"G5 scrape pools LOST {sorted(set(b['po
 chk(set(a["down_pools"]) <= set(b["down_pools"]), f"G5 NEW down pools {sorted(set(a['down_pools']) - set(b['down_pools']))}")
 d = 4 if F else 0
 chk(a["rules"] == b["rules"] + d and a["opres_rules"] == b["opres_rules"] + d, f"G6 rules {b['rules']} -> {a['rules']}, PrometheusOperatorResourceError {b['opres_rules']} -> {a['opres_rules']} (want +{d})")
-for k in ("rule_groups", "rule_files", "prometheusrule_objects"): chk(a[k] == b[k], f"G6 {k} {b[k]} -> {a[k]}")
+dg = 3 if F else 0      # container_resource (1 object, 1 group) becomes 4
+for k in ("rule_groups", "rule_files", "prometheusrule_objects"): chk(a[k] == b[k] + dg, f"G6 {k} {b[k]} -> {a[k]} (want +{dg})")
+chk(a["res_groups"] == (["cpu_limits", "cpu_requests", "memory_limits", "memory_requests"] if F else ["resource"]), f"G6 container resource groups {a['res_groups']}")
+chk(set(a["res_rules"].values()) == {1}, f"G6 container resource records not loaded exactly once {a['res_rules']}")
+low = {k: (v, a["res_series"][k]) for k, v in b["res_series"].items() if a["res_series"][k] < max(1, 0.9 * v)}
+chk(not low, f"G6 container resource records without output {low}")
 chk(a["rule_files"] == a["prometheusrule_objects"], f"G6 loaded files {a['rule_files']} != objects {a['prometheusrule_objects']}")
 chk(not a["rules_not_ok"], f"G6 rules not ok {a['rules_not_ok'][:10]}")
 chk(a["kqe_rules"] == 1, f"G6 KubeQuotaExceeded loaded {a['kqe_rules']} times (want 1)")
@@ -343,6 +430,7 @@ chk("Watchdog" in a["firing"] and a["am_watchdog"] >= 1 and a["am_watchdog_updat
     f"G9 Watchdog path: firing={'Watchdog' in a['firing']} am={a['am_watchdog']} {b['am_watchdog_updated']} -> {a['am_watchdog_updated']}")
 n = sorted(set(a["firing"]) - set(b["firing"]))
 chk(not n, f"G9 NEW firing alerts {n}")
+chk(a["kubelet_syncs"][0] > 0 and a["kubelet_syncs"][1] == 0, f"G5 operator kubelet endpoint syncs [total, failed] {a['kubelet_syncs']}")
 chk(a["ksm_pod_info"] >= 0.9 * b["ksm_pod_info"], f"G5 kube_pod_info {b['ksm_pod_info']} -> {a['ksm_pod_info']}")
 for k in ("dash_cms", "grafana_ds_plugins"): chk(a[k] == b[k], f"G10 {k} {b[k]} -> {a[k]}")
 print("PODS_REPLACED", sorted(new) or "none")
@@ -382,24 +470,25 @@ kubectl create --dry-run=server -f "$SCR/good-rule.yaml" 2>&1 | grep -c 'created
 ```
 
 6. **Baseline, directly before section 3:** `python3 "$SCR/snap.py" "$SCR/before.json"` must print `SNAPSHOT_OK`.
-   Reference 2026-12-29: targets 123/123, 157 groups, 659 rules, 105 files = 105 objects, 58 ServiceMonitors with 0
-   bindings, 2 active silences, `kqe_rules 1`, `opres_rules 0`, 36 dashboards, 14 Grafana datasource plugins, all four CR
-   conditions True. Stop if `sm_bound` is not 0 or `opres_rules` is not 0 (G6/G7 could then not fail).
+   Reference 2026-12-31: targets 123/123, 157 groups, 659 rules, 105 files = 105 objects, `res_groups ['resource']`, 8
+   container resource records loaded once each, `kubelet_syncs` with 0 failed, 58 ServiceMonitors with 0 bindings, 2 active silences, `kqe_rules 1`, `opres_rules 0`, 36 dashboards, 14 Grafana datasource plugins, all four CR
+   conditions True. Stop if `sm_bound` or `opres_rules` is not 0, or `res_groups` is not `['resource']`
+   (G6/G7 could then not fail).
 
 ## 3) Steps
 
 Re-export `SCR` in every new shell. GitOps only: no `flux reconcile`, no `helm upgrade`.
 
-1. **Edit the pin** (BSD sed, dry-tested on a scratch copy: exactly `12c12`, 94.7.1 -> 96.11.1):
+1. **Edit the pin** (BSD sed, dry-tested on a scratch copy: exactly `12c12`, 94.7.1 -> 96.14.0):
    ```bash
    cd /Volumes/MacOffload/code/cberg-home-nextgen
    F=kubernetes/apps/monitoring/kube-prometheus-stack/app/helmrelease.yaml
-   sed -i '' 's/^\(      version: \)94\.7\.1$/\196.11.1/' "$F"
-   git diff -U0 -- "$F" | grep '^[-+] '      # exactly one - line (94.7.1) and one + line (96.11.1)
+   sed -i '' 's/^\(      version: \)94\.7\.1$/\196.14.0/' "$F"
+   git diff -U0 -- "$F" | grep '^[-+] '      # exactly one - line (94.7.1) and one + line (96.14.0)
    ```
 2. **Commit only that file** (in a shell that has not sourced the sweep DSN) and check the subject:
    ```bash
-   printf 'chore(monitoring): kube-prometheus-stack 94.7.1 -> 96.11.1 (plan kube-prometheus-stack-96.11.0)\n' > "$SCR/msg.txt"
+   printf 'chore(monitoring): kube-prometheus-stack 94.7.1 -> 96.14.0 (plan kube-prometheus-stack-96.11.0)\n' > "$SCR/msg.txt"
    git commit --only "$F" -F "$SCR/msg.txt"
    git log -1 --format=%s; git show --stat HEAD | tail -3
    date -u +%Y-%m-%dT%H:%M:%SZ > "$SCR/commit-time.txt"
@@ -425,8 +514,8 @@ python3 "$SCR/cmp.py" "$SCR/before.json" "$SCR/after.json" forward
 
 PASS = G1 and G11, and `COMPARE_PASS`; a lone G9 "NEW firing alerts" line is acceptable only through the G9 triage.
 
-- **G1 Helm release (floor):** the HelmRelease line of step 3.4 prints `96.11.1 deployed True`.
-- **G2** chart label on the Prometheus CR is 96.11.1.
+- **G1 Helm release (floor):** the HelmRelease line of step 3.4 prints `96.14.0 deployed True`.
+- **G2** chart label on the Prometheus CR is 96.14.0.
 - **G3 CONTENTS ASSERTION: the new binaries are the ones running.** Prometheus's own `/api/v1/status/buildinfo` says 3.17.0; the
   scraped `prometheus_operator_build_info` says only 0.96.0; the four expected images are on the pods; replaced pods are
   Ready with 0 restarts. A stuck or paused operator prints `G3 running Prometheus 3.16.0` although Helm is green.
@@ -435,10 +524,15 @@ PASS = G1 and G11, and `COMPARE_PASS`; a lone G9 "NEW firing alerts" line is acc
   timestamps (3 days, 6 hours and 40 minutes before the baseline), is identical before and after. The first two read
   blocks, the last one the replayed WAL. A new empty TSDB prints -1; a lost WAL changes the last number. WAL corruptions are 0.
   CONTROL: metric up — 7470 / 7470 / 7470 samples at baseline
-- **G5 Scraping:** targets not below baseline, no scrape pool lost or newly down, `kube_pod_info` at least 90%.
-  CONTROL: metric kube_pod_info — 378 at baseline
-- **G6 Rules:** exactly +4 rules, all `PrometheusOperatorResourceError`; groups, files and objects unchanged; no unhealthy rule;
-  `KubeQuotaExceeded` still loaded once (the ci-runner override).
+- **G5 Scraping:** targets not below baseline, no scrape pool lost or newly down, `kube_pod_info` at least 90%. The new
+  operator has synced the kubelet Endpoints at least once with 0 failures (it syncs every 3 minutes); a right missing in the
+  smaller ClusterRole prints `G5 operator kubelet endpoint syncs [n, >0]`.
+  CONTROL: metric kube_pod_info — 385 at baseline
+- **G6 CONTENTS ASSERTION: the rules are the expected set and still produce data.** Exactly +4 rules, all
+  `PrometheusOperatorResourceError`; groups, files and objects each exactly +3; the group `container_resource` is gone and its
+  four successors are loaded; each of the 8 container resource records is loaded once and returns at least 90% of its
+  baseline series; no unhealthy rule; `KubeQuotaExceeded` still loaded once (the ci-runner override). If Helm left the old
+  object behind, the records print as loaded twice.
   CONTROL: metric prometheus_rule_group_rules — 659 at baseline
 - **G7 CONTENTS ASSERTION: the new operator accepts every monitoring object.** All ServiceMonitors carry `status.bindings` (0 of
   58 before), no binding condition differs from `True`, and the Prometheus/Alertmanager CR conditions are True. An object
@@ -481,9 +575,9 @@ minutes after the push; or Prometheus or Alertmanager in `CrashLoopBackOff` (do 
    git log -1 --format=%s
    git push origin main
    ```
-   The revert is required even if helm-controller already rolled back by itself; otherwise it retries 96.11.1.
+   The revert is required even if helm-controller already rolled back by itself; otherwise it retries 96.14.0.
 2. Prometheus, Alertmanager and the operator restart again (once or twice). v3.16.0 opens the same TSDB (section 1.4). The
-   CRDs go back to the v0.95.2 schema. `status.bindings` written by v0.96.0 may stay on the objects; this is harmless.
+   CRDs go back to the v0.95.2 schema, and Helm restores the single container-resource rule object and the wider ClusterRole. `status.bindings` written by v0.96.0 may stay on the objects; this is harmless.
 3. After 20 minutes of settling:
    ```bash
    kubectl get hr -n monitoring kube-prometheus-stack -o jsonpath='{.status.history[0].chartVersion} {.status.history[0].status} {.status.conditions[?(@.type=="Ready")].status}{"\n"}'   # 94.7.1 deployed True
@@ -505,7 +599,7 @@ minutes after the push; or Prometheus or Alertmanager in `CrashLoopBackOff` (do 
 - **helm-drift-detection** (sun-attended:2027-01-10) inventories this release. Landing before it is cleaner; do not
   share the slot.
 - **Talos:** section 1.5. At least 24 h apart.
-- **Slot.** `exclusive: true` needs an empty slot. By the plan stamps of 2026-12-29, every attended slot from 2027-01-02 to
+- **Slot.** `exclusive: true` needs an empty slot. By the plan stamps of 2026-12-31, every attended slot from 2027-01-02 to
   2027-01-17 and sun-attended:2027-01-24 already hold a plan; sat-attended:2027-01-23 is free. The estimate (55 min) fits a nightly
   slot (70 min schedulable). Whether it may run there is decided by the derived execution class and the review, not here.
 - **Step 0:** the deny rule keeps the bump out of Step 0. Do not merge PR #735 by hand; that breaks the premises.
