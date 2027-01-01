@@ -105,7 +105,7 @@ spec:
           mailpit:
             image:
               repository: docker.io/axllent/mailpit
-              tag: v1.35.1
+              tag: v1.35.2
             env:
               MP_UI_BIND_ADDR: "0.0.0.0:8025"
               MP_SMTP_BIND_ADDR: "127.0.0.1:1025"
