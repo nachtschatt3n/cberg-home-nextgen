@@ -27,11 +27,14 @@ spec:
     controllers:
       rainbow-rescue:
         replicas: 1
+        # No volumes: the old pod serves until the new one is Ready, so a weekly
+        # rebuild that fails its probes never takes the site down (image-automation.yaml).
+        strategy: RollingUpdate
         containers:
           app:
             image:
               repository: ghcr.io/nachtschatt3n/rainbow-rescue
-              tag: 0.1.3-b20261228
+              tag: 0.1.3-b20261228 # {"$imagepolicy": "my-software-production:rainbow-rescue:tag"}
             probes:
               liveness: &probes
                 enabled: true

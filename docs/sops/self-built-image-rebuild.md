@@ -3,8 +3,8 @@
 > Description: How to clear CVEs on container images we build ourselves, where there is
 > no upstream version to bump to and remediation is a **rebuild in the source repo**
 > followed by a GitOps tag bump — not a version bump.
-> Version: `2026.12.23`
-> Last Updated: `2026-12-23`
+> Version: `2027.01.02`
+> Last Updated: `2027-01-02`
 > Owner: `homelab-operator`
 
 ---
@@ -285,7 +285,7 @@ HTTP health probe.**
 | absenty | Absenty | P (matrix: production + development) | ci.yml (schedule) | IUA prod (**suspended**, dependabot drain) / IUA dev (active) | AUTO (prod held) | keep prod suspended until the drain completes |
 | andreamosteller (prod + dev) | the site repo | S (both branches) | scheduled-rebuild.yml | manual sha tag | MANUAL | internet-facing, startup probe only |
 | andreamosteller-legacy (live portfolio site + beta) | andreamosteller-site | releases `v<semver>`; weekly `<version>-b<date>` + `weekly` is NOT selected | scheduled-rebuild.yml (since 2026-12-23) | IUA prod (release tags) / IUA dev (`latest` by digest) | **AUTO (release tags only)** | static site with startup/readiness + rollback. To ship a base refresh: tag a new patch release |
-| rainbow-rescue | rainbow-rescue-party-hunt | V | scheduled-rebuild.yml | manual `0.1.3` | MANUAL | internet-facing, no probes |
+| rainbow-rescue | rainbow-rescue-party-hunt | V | scheduled-rebuild.yml | IUA `my-software-production/rainbow-rescue-image-updates` | **AUTO (rebuilds of the deployed release only)** | internet-facing, but has HTTP liveness/readiness + rollback. The policy pattern names the release (`0.1.3`); moving to a new release changes the pattern and the tag together |
 | gods-eye-view | gods-eye-view (branch `cberg`) | V | container.yml | manual tag@digest | MANUAL | internet-facing, digest-pinned |
 | sure | sure (fork `main` == deploy `integration`) | S | scheduled-rebuild.yml | manual 40-hex sha | MANUAL | finance data + migrations; sure-agent owns deploys |
 | arag-web | arag-web | S | scheduled-rebuild.yml | manual sha | MANUAL | health-insurance data + migrations |
@@ -587,3 +587,4 @@ reconcile — never patch the Deployment directly (GitOps rule).
 - `2026.12.13` Add the independent Splitfairy test channel and its private mail checks.
 - `2026.12.13` Document authenticated internal access to the Splitfairy test inbox.
 - `2026.12.13` Move the test inbox to admin-only Authentik SSO.
+- `2027.01.02` rainbow-rescue moves from MANUAL to AUTO: it has HTTP probes now, and rebuilds were published weekly but not deployed.

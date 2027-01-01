@@ -1,0 +1,88 @@
+---
+# Flux image automation for rainbow-rescue (operator-approved 2027-01-02).
+# Mode table: docs/sops/self-built-image-rebuild.md "Weekly rebuild + deploy mode".
+#
+# Internet-facing, so auto-deploy is only acceptable because the rollout is
+# health-gated: HTTP liveness + readiness probes on /healthz, a RollingUpdate
+# that keeps the old pod until the new one is Ready, and
+# `upgrade.remediation.strategy: rollback`.
+#
+# Selects ONLY weekly rebuilds of the DEPLOYED release, `0.1.3-b<YYYYMMDD>`.
+# Another app version (0.1.4, 0.2.0) never matches: moving to one is a
+# deliberate change of BOTH this pattern and the HelmRelease tag. The source
+# repo rebuilds only its newest release tag, so after a new release is cut there
+# are no further rebuilds of 0.1.3 until that change is made.
+# ^...$ anchors are load-bearing (Flux matches unanchored).
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: rainbow-rescue
+  namespace: my-software-production
+spec:
+  image: ghcr.io/nachtschatt3n/rainbow-rescue
+  secretRef:
+    name: ghcr-rainbow-rescue  # private package
+  interval: 1h
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: rainbow-rescue
+  namespace: my-software-production
+spec:
+  imageRepositoryRef:
+    name: rainbow-rescue
+  filterTags:
+    pattern: '^0\.1\.3-b(?P<ts>\d{8})$'
+    extract: '$ts'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: rainbow-rescue-image-updates
+  namespace: my-software-production
+spec:
+  # Separate from absenty-image-updates on purpose: that one is SUSPENDED for
+  # the dependabot drain and must stay so; this one's update.path is scoped to
+  # this app's directory only.
+  # Observe ONLY this app's ImagePolicy (mandatory in a shared namespace:
+  # docs/sops/flux-image-automation-push-auth.md §4). Unscoped, it lists every
+  # ImagePolicy in my-software-production and health-check.sh's SILENT-NO-PUSH
+  # check flags a sibling's undeployed tag here. The label is stamped by the
+  # rainbow-rescue Flux Kustomization's commonMetadata.
+  policySelector:
+    matchLabels:
+      app.kubernetes.io/name: rainbow-rescue
+  interval: 30m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        email: fluxcdbot@users.noreply.github.com
+        name: fluxcdbot
+      messageTemplate: |
+        chore(rainbow-rescue): update container image (weekly rebuild)
+
+        Automation name: {{ .AutomationObject }}
+
+        Objects updated:
+        {{ range $resource, $changes := .Changed.Objects -}}
+        - {{ $resource.Kind }} {{ $resource.Name }}
+        {{- range $_, $change := $changes }}
+          {{ $change.OldValue }} -> {{ $change.NewValue }}
+        {{ end -}}
+        {{ end -}}
+    push:
+      branch: main
+  update:
+    strategy: Setters
+    path: "./kubernetes/apps/my-software-production/rainbow-rescue"
