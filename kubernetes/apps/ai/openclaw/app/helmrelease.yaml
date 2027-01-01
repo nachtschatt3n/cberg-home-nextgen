@@ -1896,6 +1896,11 @@ spec:
                   mainAgent.default = true;
                   mainAgent.name = 'Juno (Mathias)';
                   mainAgent.identity = Object.assign({}, mainAgent.identity, { name: 'Juno' });
+                  // Thinking 'high' for the two full Junos (operator choice 2027-01-01):
+                  // on the global 'low', Haiku planned a trip without checking Tripsy
+                  // properly. Voice agents keep 'off'; everyone else keeps the global 'low'.
+                  // Per chat, /think <level> still overrides. ROLLBACK: drop these two lines.
+                  mainAgent.thinkingDefault = 'high';
                   mainAgent.subagents = {
                     allowAgents: ['vita-mathias', 'jerry-mathias', 'vita-margaret', 'vita-cora'],
                     requireAgentId: true,
@@ -1927,7 +1932,7 @@ spec:
                     'splitfairy__get_balances', 'splitfairy__invite_member'];
                   const famManaged = [
                     { id: 'juno-andrea', name: 'Juno (Andrea)',
-                      identity: { name: 'Juno' },
+                      identity: { name: 'Juno' }, thinkingDefault: 'high',
                       workspace: '/home/node/clawd-juno-andrea',
                       agentDir: '/home/node/.openclaw/agents/juno-andrea/agent',
                       subagents: { allowAgents: ['vita-andrea', 'jerry-andrea', 'vita-margaret', 'vita-cora'],
