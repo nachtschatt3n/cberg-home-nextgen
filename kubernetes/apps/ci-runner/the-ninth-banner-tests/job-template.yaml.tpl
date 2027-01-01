@@ -227,7 +227,7 @@ spec:
             # (docs/sops/ci-runner.md "GPU mode").
             # cpu lane (sims/unit, no browser): 1 CPU / 1Gi request, 1.5 CPU /
             # 3Gi limit, 2/8Gi disk (measured: sims ~1 core, <= 0.61Gi; unit
-            # <= 1.2Gi). Browser lane: 2/3 CPU, 6/10Gi, 8/16Gi disk.
+            # <= 1.2Gi). Browser lane: 2/3 CPU, 6/10Gi (GPU=1: 6/14Gi), 8/16Gi disk.
             requests: { cpu: "__CPU_REQ__", memory: __MEM_REQ__, ephemeral-storage: __EPH_REQ____GPU_RES__ }
             limits: { cpu: "__CPU_LIM__", memory: __MEM_LIM__, ephemeral-storage: __EPH_LIM____GPU_RES__ }
           volumeMounts:

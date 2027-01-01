@@ -177,6 +177,10 @@ else
     # browser-lane limit 4 -> 3 CPU (2026-12-14): keep home automation and voice
     # responsive while CI runs (SOP §2 Resources, ci-runner LimitRange max 3)
     cpu_req="${CPU_REQ:-2}"; cpu_lim="${CPU_LIM:-3}"; mem_req=6Gi; mem_lim=10Gi; eph_req=8Gi; eph_lim=16Gi
+    # GPU shards 14Gi (2027-01-01): since WebKit draws on the card (59e5af639) its
+    # textures are i915 shmem of this pod, up to 5.4Gi, and the peak that cannot be
+    # reclaimed rose from 4.7 to 8.9Gi (OOMKilled at 10Gi). LimitRange max is 14Gi.
+    [ "$gpu" != 1 ] || mem_lim=14Gi
 fi
 [[ "$cpu_lim" =~ ^([1-3]|[12]\.5)$ ]] || { echo "CPU_LIM must be 1..3 (halves allowed; ci-runner LimitRange max.cpu 3)"; exit 2; }
 # These values are pasted into sed and YAML: allow-list them.

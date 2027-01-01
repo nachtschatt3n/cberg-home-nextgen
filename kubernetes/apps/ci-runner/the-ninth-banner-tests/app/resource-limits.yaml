@@ -110,4 +110,8 @@ spec:
         # trigger (3 made the API refuse their pods). The total is capped by
         # limits.cpu above.
         cpu: "4"
-        memory: 10Gi
+        # 14Gi (2027-01-01, was 10Gi): the browser GPU shards. WebKit's textures on
+        # the Intel card are system memory charged to the pod (up to 5.4Gi in one
+        # page, freed when the browser closes); pwa-update (G2) needs 8.9Gi that
+        # cannot be reclaimed. Every other container keeps its own lower limit.
+        memory: 14Gi
