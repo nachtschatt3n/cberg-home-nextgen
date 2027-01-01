@@ -130,6 +130,9 @@ spec:
     # value (parser stuck on a cached/wrong element). The app exports the
     # number of consecutive runs with an identical headline value; 20 runs is
     # ~10 days at 2 runs/day, already a long streak, so no `for` delay.
+    # esyoil is deliberately excluded: its per-dealer list prices are static for
+    # weeks (verified live 2027-01-01, identical to stored values), so
+    # 'unchanged' is normal for it. The metric is still exported.
     - alert: PalletSourceValueFrozen
       annotations:
         description: |
@@ -139,7 +142,7 @@ spec:
           element. Check the source page and the scraper logs.
         summary: Pellet-price-monitor source {{ $labels.source }} value is frozen
       expr: |
-        pellet_source_value_unchanged_runs{source=~"heizpellets24|holzpellets_net|esyoil"} >= 20
+        pellet_source_value_unchanged_runs{source=~"heizpellets24|holzpellets_net"} >= 20
       for: 0m
       labels:
         category: home-automation
