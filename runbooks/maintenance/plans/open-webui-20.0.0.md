@@ -76,6 +76,8 @@ premises:
     why: The chart is pulled from this repository; its index was empty for some hours on 2026-12-14.
     run: kubectl get helmrepository open-webui -n flux-system -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
     expect_exact: "True"
+needs_replan: "minor-or-major-drift: upstream moved 20.0.0 -> 20.2.1 (minor); a re-assessment is needed"
+needs_replan_since: "2027-01-01"
 ---
 
 # open-webui chart 19.3.0 -> 20.0.0 (removes the bundled Pipelines server)

@@ -60,6 +60,8 @@ premises:
     why: A leftover sure-migrate Job means an earlier upgrade hook failed (the hook deletes it on success).
     run: kubectl get jobs -n office -o name | grep -c sure-migrate
     expect_exact: "0"
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm 0.7.8 is the stable-channel head"
+needs_replan_since: "2027-01-01"
 ---
 
 # Sure Helm chart 0.7.6 -> 0.7.7
