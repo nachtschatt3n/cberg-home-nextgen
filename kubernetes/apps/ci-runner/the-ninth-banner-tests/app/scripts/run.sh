@@ -59,7 +59,7 @@ fi
 # before any test: a missing build never ends green.
 if [ "$SUITE" != unit ] && [ "$SUITE" != sims ] && [ "$SUITE" != clipgate ]; then
     old_missing=0
-    for pair in PWA_OLD_DIST=0.6.30 PWA_OLD_DIST_0636=0.6.36; do
+    for pair in PWA_OLD_DIST=0.6.30 PWA_OLD_DIST_0636=0.6.36 PWA_OLD_DIST_0637=0.6.37; do
         name="${pair%%=*}"; d="/nas/shared/old-builds/${pair#*=}"
         if [ -s "$d/index.html" ] && [ -s "$d/sw.js" ] && [ -s "$d/precache-manifest.json" ]; then
             export "$name=$d"; log "old build $name=$d"
