@@ -51,6 +51,11 @@ if [ "$gpu" = 1 ]; then
     # the game reads PW_CHROMIUM_ARGS in playwright.config.ts AND in specs
     # with their own launchOptions (perf.spec), so no browser wrapper is needed
     export PW_CHROMIUM_ARGS="$CHROMIUM_EXTRA_ARGS"
+    # Playwright's WebKit launcher sets LIBGL_ALWAYS_SOFTWARE=true unless it is
+    # already set, so WebKit drew on the CPU: 63-66 ms per 2388x1668 frame at 3.0
+    # cores. With 0 it opens the Intel card: 0.35 ms at 0.5 cores (Chromium 0.37;
+    # measured 2027-01-01). The webkit_probe below guards it.
+    export LIBGL_ALWAYS_SOFTWARE=0
 fi
 
 # Update tests (the game's pwa-update.spec.ts): released old builds, read-only on
@@ -90,6 +95,46 @@ const { chromium } = require("playwright");
     if [ "$gpu" = 1 ] && ! grep -qi "intel" <<<"$renderer"; then
         log "GPU-FALLBACK: GPU mode requested but Chromium is not on the Intel GPU"
     fi
+fi
+
+# WebKit names every card "Apple GPU", so its check is not the name: the web
+# process must hold a /dev/dri device AND 60 full-size frames must be fast
+# (hardware 0.4 ms, software 63 ms per frame). Two tries; then the shard fails.
+webkit_probe() {
+    timeout 120 node -e '
+const fs = require("fs"); const { webkit } = require("playwright");
+(async () => { const b = await webkit.launch({ timeout: 45000 });
+  const p = await (await b.newContext({ viewport: { width: 1194, height: 834 }, deviceScaleFactor: 2 })).newPage();
+  const ms = await p.evaluate(() => { const c = document.createElement("canvas"); c.width = innerWidth * 2; c.height = innerHeight * 2; document.body.append(c);
+    const g = c.getContext("webgl2"); if (!g) return -1;
+    const sh = (t, s) => { const x = g.createShader(t); g.shaderSource(x, "#version 300 es\nprecision highp float;" + s); g.compileShader(x); return x; };
+    const q = g.createProgram();
+    g.attachShader(q, sh(g.VERTEX_SHADER, "void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}"));
+    g.attachShader(q, sh(g.FRAGMENT_SHADER, "uniform float t;out vec4 o;void main(){vec2 u=gl_FragCoord.xy*.01;float a=0.;for(int k=0;k<8;k++){a+=sin(u.x+t+float(k))*cos(u.y-t);u=u.yx*1.1;}o=vec4(a*.1+.5,a*.05+.5,.5,.5);}"));
+    g.linkProgram(q); if (!g.getProgramParameter(q, g.LINK_STATUS)) return -2;
+    g.useProgram(q); g.bindVertexArray(g.createVertexArray()); g.viewport(0, 0, c.width, c.height);
+    g.enable(g.BLEND); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+    const t = g.getUniformLocation(q, "t"), px = new Uint8Array(4);
+    const run = (n) => { for (let i = 0; i < n; i++) { g.uniform1f(t, i * 0.05); g.drawArrays(g.TRIANGLES, 0, 3); } g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); };
+    run(2); const t0 = performance.now(); run(60); return g.getError() ? -3 : (performance.now() - t0) / 60; });
+  let card = "no";
+  for (const pid of fs.readdirSync("/proc").filter((x) => /^[0-9]+$/.test(x))) try {
+    if (!/WPEWebProcess/.test(fs.readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\0")[0])) continue;
+    for (const f of fs.readdirSync("/proc/" + pid + "/fd")) try { if (fs.readlinkSync("/proc/" + pid + "/fd/" + f).startsWith("/dev/dri/")) card = "yes"; } catch {}
+  } catch {}
+  console.log((ms >= 0 && ms < 20 && card === "yes" ? "HARDWARE" : "SOFTWARE-OR-BROKEN") + " ms/frame=" + ms.toFixed(2) + " card-open=" + card); await b.close(); process.exit(0); })()
+  .catch((e) => { console.log("PROBE-FAILED " + e.message.split("\n")[0]); process.exit(1); });' 2>&1 | tail -1
+}
+if [ "$rc" -eq 0 ] && [ "$gpu" = 1 ] && [ -d node_modules/playwright ]; then
+    case "$SUITE" in e2e|nightly|responsive|release)
+        for try in 1 2; do
+            wk=$(webkit_probe); log "WebKit drawing (try $try): ${wk:-no answer in 120 s}"
+            [[ "$wk" == HARDWARE* ]] && break
+        done
+        if [[ "$wk" != HARDWARE* ]]; then
+            log "WEBKIT-SOFTWARE: WebKit does not draw on the graphics card (LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-unset}); stopping before the tests"; rc=95
+        fi ;;
+    esac
 fi
 
 # extra Playwright args passed through the game's shard script
