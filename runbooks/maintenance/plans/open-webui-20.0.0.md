@@ -1,19 +1,19 @@
 ---
 plan_id: open-webui-20.0.0
 component: open-webui
-pr: null                              # no Renovate PR on 2026-12-31 (the chart was published the same night)
+pr: 808                               # do NOT merge it: it bumps the version only. Renovate closes it after step 4
 kind: chart
 current: "chart open-webui 19.3.0 (app image v0.14.3, bundled pipelines 0.12.2 enabled)"
-target: "20.0.0"                      # chart only; app image stays v0.14.3
+target: "20.2.1"                      # chart only; app image stays v0.14.3. plan_id keeps the first target (re-plan in place)
 update_type: major
-risk: low                             # one app restart (~1 min), same app version, no schema change; removes a service that serves nothing
+risk: low                             # one app restart (~1 min), same app version, no schema change; removes a service that serves nothing, adds probes
 est_duration_min: 20
 needs_reboot: false
 touches:
   namespaces: [ai]
   resources:
     - helmrelease/open-webui
-    - statefulset/open-webui            # restarts (chart label in the pod template, two env vars removed)
+    - statefulset/open-webui            # restarts (chart label in the pod template, two env vars removed, three probes added)
     - deployment/open-webui-redis       # restarts (chart label in the pod template); image unchanged
     - deployment/open-webui-pipelines   # DELETED
     - service/open-webui-pipelines      # DELETED
@@ -35,14 +35,14 @@ exclusive: false
 security_ref: null
 capability_change: true                 # the Pipelines server is removed. It is empty today, but the ability to upload pipelines goes away.
 rollback_class: git-revert              # no database migration: same app image, same alembic revision before and after (section 1.4)
-finding_refs: []                        # 2026-12-31: no sweep finding exists yet for chart 20.0.0 (policy-cli finding list --grep open-webui)
+finding_refs: [F-3cdb3585]              # open-webui: chart 19.3.0 -> 20.2.1 (major)
 status: draft
 window: null
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/longhorn-rwo-multi-attach.md
   - docs/sops/storage-safety.md
-generated: "2026-12-31"
+generated: "2027-01-01"                 # re-planned in place; first version 2026-12-31 targeted 20.0.0
 premises:
   - id: chart-pinned-in-git
     why: The edit replaces exactly this chart pin.
@@ -76,17 +76,19 @@ premises:
     why: The chart is pulled from this repository; its index was empty for some hours on 2026-12-14.
     run: kubectl get helmrepository open-webui -n flux-system -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
     expect_exact: "True"
-needs_replan: "minor-or-major-drift: upstream moved 20.0.0 -> 20.2.1 (minor); a re-assessment is needed"
-needs_replan_since: "2027-01-01"
 ---
 
-# open-webui chart 19.3.0 -> 20.0.0 (removes the bundled Pipelines server)
+# open-webui chart 19.3.0 -> 20.2.1 (removes the bundled Pipelines server, adds probes)
 
 ## 1. Summary and why held
 
 Held because it is a chart major. The app does not change: `appVersion` is 0.14.3 in both charts, and this repo pins the image to `v0.14.3`.
 
-### 1.1 The breaking change
+20.2.1 is a stable release: GitHub release of 2027-01-01 00:55 UTC (not a prerelease, not a draft), and the newest non-dev version in the
+chart index. Between 19.3.0 and 20.2.1 there are three more releases: 20.0.0 (breaking), 20.1.0 and 20.2.0. Two things matter here: the
+Pipelines removal (1.1) and the new probes (1.6).
+
+### 1.1 The breaking change (20.0.0)
 
 Chart changelog, v20.0.0, verbatim:
 
@@ -96,19 +98,19 @@ Chart changelog, v20.0.0, verbatim:
 **This repo has `pipelines.enabled: true`, so the upgrade deletes a running service.** A plain version bump would delete it too, without
 any error: chart 20 ignores the leftover `pipelines:` values.
 
-### 1.2 What changes here (both charts rendered with the live values, 2026-12-31)
+### 1.2 What changes here (19.3.0 and 20.2.1 rendered with the repo values, 2027-01-01)
 
 | Object | Change |
 |---|---|
 | `deployment`, `service`, `serviceaccount` `open-webui-pipelines` | deleted |
-| `statefulset/open-webui` | chart label; env `OPENAI_API_BASE_URL` and `OPENAI_API_KEY` removed; restarts |
+| `statefulset/open-webui` | chart label; env `OPENAI_API_BASE_URL` and `OPENAI_API_KEY` removed; liveness, readiness and startup probe added; restarts |
 | `deployment/open-webui-redis` | chart label only; restarts |
 | `service/open-webui`, `service/open-webui-redis`, `serviceaccount/open-webui-sa` | chart label only |
 
-Authentication, the HTTPRoute, the LoadBalancer IP and the data volume do not change. Chart tarball 20.0.0 has sha256
-`ccc968abcb6d57fa5bb54a6be9ef519d00e3f51694b85d7f672203dcf4c86c2c`, equal to the digest in the repository index.
+Authentication, the HTTPRoute, the LoadBalancer IP and the data volume do not change. Chart tarball 20.2.1 has sha256
+`515f8aba48b80eeb95eda0e7df49eff2413e1696c2621b22bfe613bdb944cbbb`, equal to the digest in the repository index.
 
-### 1.3 Pipelines is unused (measured live, 2026-12-31)
+### 1.3 Pipelines is unused (measured live 2026-12-31; empty directory and empty model list measured again 2027-01-01)
 
 - `/app/pipelines` holds only `lost+found`. No pipeline is installed.
 - `GET /models` on the server returns `{"data":[],"object":"list","pipelines":true}`.
@@ -136,11 +138,24 @@ The stored Pipelines connection stays enabled and then points to nothing. The ap
 continues with the other connections (`send_get_request` returns `None`, the merge skips it). The name lookup fails in 0.06 s, so the list
 does not get slower. Step 5 turns the connection off.
 
-### 1.6 Newer chart versions
+### 1.6 What 20.1.0, 20.2.0 and 20.2.1 add
 
-20.1.0 and 20.2.0 came out within 41 minutes of 20.0.0, with the same app version. 20.1.0 renders no other change here. 20.2.0 adds default
-liveness, readiness and startup probes (`/health`, `/ready`); this app has none today. This plan targets 20.0.0, as held. If the held
-target moves, re-plan this file: the Pipelines part stays the same, and the probes need a check against the 500m CPU limit.
+| Chart | Change | Effect here |
+|---|---|---|
+| 20.1.0 | templating in `podAnnotations` and `extraInitContainers`; optional `replicas` | none, same render |
+| 20.2.0 | default probes: liveness `/health`, readiness and startup `/ready` | **new for this app, see below** |
+| 20.2.1 | no duplicate env vars for the terminals subchart and `WEBUI_URL` | none: terminals is off, `WEBUI_URL` is set once |
+
+The app has no probes today. Measured on the live pod (2026-12-24 start, 2027-01-01 calls, last 7 days of metrics):
+
+- **Startup:** the container was ready for requests about 35 s after its start. The startup probe allows 300 s (30 x 10 s).
+- **Answer time:** `/health` and `/ready` both return 200 in less than 0.1 s. The probe timeout is 5 s.
+- **CPU limit 500m:** the highest 5-minute average was 16m, with 1.2 % throttled periods. The limit is no problem for the probes.
+- **Redis:** `/ready` also pings the database and Redis. Redis down for about 30 s now makes the app "not ready", and it disappears from the
+  service until Redis is back. It does not restart, because liveness uses only `/health`. Before, the app stayed reachable without Redis.
+- **Rollback:** the StatefulSet uses `OrderedReady`. A pod that never gets ready can block the revert. Section 5 has the extra step.
+
+Keep the default probes. No values change is needed for them.
 
 ## 2. Pre-checks
 
@@ -180,7 +195,7 @@ E
 kubectl exec -i -n ai open-webui-0 -c open-webui -- python3 -I - < /tmp/owui20-snap.py | tee /tmp/owui20-before
 ```
    Values on 2026-12-31: `alembic a8c3e5f2d917`, `connections_sha c0029d3613ddaf1f keys 38`, `n8n_pipe_active 1`, `users 3`, `chats 140`,
-   `openai_env set`.
+   `openai_env set`. Measured again on 2027-01-01: the same values.
 
 ## 3. Steps
 
@@ -194,7 +209,7 @@ t = open(p).read()
 def once(t, a, b):
     assert t.count(a) == 1, (t.count(a), a)
     return t.replace(a, b)
-t = once(t, "      version: 19.3.0\n", "      version: 20.0.0\n")
+t = once(t, "      version: 19.3.0\n", "      version: 20.2.1\n")
 s, e = "    pipelines:\n", "    # -- A list of Ollama API endpoints."
 assert t.count(s) == 1 and t.count(e) == 1
 i, j = t.index(s), t.index(e)
@@ -209,24 +224,25 @@ E
 F=kubernetes/apps/ai/open-webui/app/helmrelease.yaml
 python3 -I /tmp/owui20-edit.py $F && git diff --stat -- $F
 ```
-   Dry-tested on a copy: version line changed, 34 lines of the `pipelines:` block removed, one comment line replaced by two. Keep
+   Dry-tested on a copy (2027-01-01): version line changed, 34 lines of the `pipelines:` block removed, one comment line replaced by two. Keep
    `openaiBaseApiUrl: ""`. Without this key the chart points the app at `https://api.openai.com/v1` with a placeholder key.
 3. Render check. It must print `RENDER_OK`:
 ```bash
 yq '.spec.values' $F > /tmp/owui20-values.yaml
-helm template open-webui open-webui --repo https://helm.openwebui.com/ --version 20.0.0 -n ai -f /tmp/owui20-values.yaml > /tmp/owui20-render.yaml \
+helm template open-webui open-webui --repo https://helm.openwebui.com/ --version 20.2.1 -n ai -f /tmp/owui20-values.yaml > /tmp/owui20-render.yaml \
   && [ "$(grep -c '^kind: ' /tmp/owui20-render.yaml)" = 5 ] && ! grep -qE 'OPENAI_API|open-webui-pipelines' /tmp/owui20-render.yaml \
-  && grep -q 'claimName: open-webui-20g' /tmp/owui20-render.yaml && echo RENDER_OK || echo RENDER_BAD_STOP
+  && grep -q 'claimName: open-webui-20g' /tmp/owui20-render.yaml && [ "$(grep -cE '^ +(liveness|readiness|startup)Probe:' /tmp/owui20-render.yaml)" = 3 ] && echo RENDER_OK || echo RENDER_BAD_STOP
 ```
 4. Commit and push. Flux applies the change.
 ```bash
-git commit --only $F -m 'feat(open-webui)!: chart 19.3.0 -> 20.0.0, drop the unused Pipelines server (plan open-webui-20.0.0)'
+git commit --only $F -m 'feat(open-webui)!: chart 19.3.0 -> 20.2.1, drop the unused Pipelines server (plan open-webui-20.0.0)'
 git log -1 --format=%s && git show --stat HEAD      # must be this subject and only this file
 git push
 ```
    Wait up to 10 minutes until
    `kubectl get helmrelease open-webui -n ai -o jsonpath='{.status.history[0].chartVersion} {.status.history[0].status}{"\n"}'`
-   prints `20.0.0 deployed`. Then run section 4.
+   prints `20.2.1 deployed`. Then run section 4. Helm waits for the pod to be ready, so this can take some minutes. If it prints
+   `20.2.1 failed`, go to section 5.
 5. Only after section 4 passed: turn off the dead connection. In the app as admin, open Admin Settings > Connections > OpenAI API and
    switch OFF `http://open-webui-pipelines.ai.svc.cluster.local:9099`. **Switch it off, do not delete it:** the per-connection settings are
    stored by position. This setting is only in the app database and has no GitOps path. If no admin session is available, leave it and
@@ -236,14 +252,14 @@ git push
 
 ## 4. Verification
 
-The app has no probes in chart 20.0.0, so "Ready" only means that the process started. The gates below read the app itself.
+"Ready" now means that `/ready` answered 200 (startup done, database and Redis reachable). The gates below still read the app itself.
 
 1. Removed objects. Must print `0` (it printed 3 before the change):
    `kubectl get deploy,svc,sa -n ai -l app.kubernetes.io/component=pipelines -o name | wc -l`
 2. The unused claim still exists: `kubectl get pvc open-webui-pipelines-new -n ai -o jsonpath='{.status.phase}{"\n"}'` prints `Bound`.
-3. The new pod runs. Must print `open-webui-20.0.0 ghcr.io/open-webui/open-webui:v0.14.3`; an old pod prints `open-webui-19.3.0`:
+3. The new pod runs. Must print `open-webui-20.2.1 ghcr.io/open-webui/open-webui:v0.14.3`; an old pod prints `open-webui-19.3.0`:
    `kubectl get pod open-webui-0 -n ai -o jsonpath='{.metadata.labels.helm\.sh/chart} {.spec.containers[0].image}{"\n"}'`
-4. The app is ready, startup work and database included. The app returns 503 until then. Must print `READY_OK`:
+4. The app is ready, startup work and database included. Until then the connection fails, because the pod is not in the service yet. Must print `READY_OK`:
 ```bash
 ok=0; for i in $(seq 1 30); do [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://192.168.55.28/ready)" = 200 ] && { ok=1; break; }; sleep 10; done
 [ $ok = 1 ] && echo READY_OK || echo READY_FAIL
@@ -276,15 +292,29 @@ E
 9. Metrics, 15 minutes after the push:
    - CONTROL: metric kube_statefulset_status_replicas_ready — `{namespace="ai",statefulset="open-webui"}` is 1. An empty result is a FAIL.
    - CONTROL: metric kube_pod_container_status_restarts_total — `{namespace="ai",pod=~"open-webui-(0|redis-.*)"}` is 0 for the new pods.
-     An empty result is a FAIL. A crash loop shows 1 or more.
+     An empty result is a FAIL. A crash loop, or a liveness probe that kills the app, shows 1 or more.
+10. The probes are set and the pod is stable, 15 minutes after the push. Must print `/health /ready /ready true 0`
+    (chart 19.3.0 prints no paths; a failing readiness probe prints `false`):
+    `kubectl get pod open-webui-0 -n ai -o jsonpath='{.spec.containers[0].livenessProbe.httpGet.path} {.spec.containers[0].readinessProbe.httpGet.path} {.spec.containers[0].startupProbe.httpGet.path} {.status.containerStatuses[0].ready} {.status.containerStatuses[0].restartCount}{"\n"}'`
 
 ## 5. Rollback
 
-Use it if gate 3, 4, 5, 6 or 8 fails and one `kubectl logs open-webui-0 -n ai` read shows no cause outside this change.
+Use it if the release failed in step 4, or if gate 3, 4, 5, 6, 8 or 10 fails, and one `kubectl logs open-webui-0 -n ai` read shows no cause outside this change.
 
 ```bash
 git revert --no-edit <commit of step 4> && git show --stat HEAD && git push
 ```
+
+**If the old pod blocks the revert:** Kubernetes can keep a pod that never got ready, even after the template is reverted. Check this about
+3 minutes after the push:
+
+```bash
+kubectl get pod open-webui-0 -n ai -o jsonpath='{.metadata.labels.helm\.sh/chart} {.status.containerStatuses[0].ready}{"\n"}'
+kubectl get statefulset open-webui -n ai -o jsonpath='{.spec.template.metadata.labels.helm\.sh/chart}{"\n"}'
+```
+
+Only if the StatefulSet prints `open-webui-19.3.0` and the pod still prints `open-webui-20.2.1 false`, delete the pod once:
+`kubectl delete pod open-webui-0 -n ai`. The StatefulSet creates it again from the reverted template. The data volume is not touched.
 
 Chart 19.3.0 creates the three Pipelines objects again on the kept claim. The database needs no restore, because the app version never
 changed. The cluster is back when all of these are true:
@@ -303,7 +333,10 @@ Longhorn backup in pre-check 4 (`docs/sops/backup.md`) with the operator.
 
 - **redis-fleet-8.12.2:** its leg 9 changes the redis image in the same file. Both orders work, but not in the same window. Coverage asks
   that the redis image moves together with this chart; that plan already owns it, so this plan leaves the tag at `8.12.0-alpine`.
-- **flux-oci-chart-sources:** if this plan runs first, its open-webui row must read 20.0.0. That tag exists in the OCI registry (checked).
+  If this plan runs first, a Redis roll can make `open-webui-0` "not ready" for a short time (1.6). It must not restart the app.
+- **flux-oci-chart-sources:** if this plan runs first, its open-webui row must read 20.2.1. That tag exists in the OCI registry (checked 2027-01-01).
+- **Renovate PR #808** proposes the same version. Do not merge it: it would delete Pipelines without the checks of this plan and leave the
+  dead `pipelines:` values in the file.
 - **phonon-tts-0.10.1, envoy-gateway-1.10.1:** no conflict. Do not run them during section 4, because gate 8 uses the public gateway.
 - Nothing else calls the Pipelines service: no other manifest in the repo names it.
 - The next sweeps can show `open-webui-pipelines` as an unused claim or a detached volume. That is expected.
