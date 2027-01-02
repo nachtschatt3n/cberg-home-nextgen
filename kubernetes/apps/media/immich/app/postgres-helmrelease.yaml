@@ -40,7 +40,7 @@ spec:
             # renovate: image=ghcr.io/immich-app/postgres
             image:
               repository: ghcr.io/immich-app/postgres
-              tag: 16-vectorchord1.5.0-pgvector0.8.7@sha256:fc1eaea6a72e65e02937abe37e4eb6455909b644ef4f0a52fa4855bb58d7bd64
+              tag: 19-vectorchord1.5.0-pgvector0.8.7@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
               pullPolicy: IfNotPresent
             env:
               - name: POSTGRES_USER
