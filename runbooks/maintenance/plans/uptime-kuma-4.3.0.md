@@ -77,6 +77,8 @@ sops_refs:
   - docs/sops/uptime-kuma-cli.md
   - docs/sops/auto-update.md
 generated: "2026-12-30"
+needs_replan: "premise-fail: kuma-image-pinned-in-values: got '0', want exactly '1'; kuma-live-image: got 'louislam/uptime-kuma:2.5.14-slim-rootless', want exactly 'louislam/uptime-kuma:2.5.13"
+needs_replan_since: "2027-01-02"
 ---
 
 # uptime-kuma chart 4.2.0 -> 4.3.0

@@ -49,6 +49,8 @@ premises:
     bump).
   run: kubectl get pods -n default -l app.kubernetes.io/instance=homepage -o jsonpath='{.items[*].status.containerStatuses[*].ready}'
   expect_matches: ^(true)( true)*$
+needs_replan: "channel-unresolved: channel-unresolved: coverage could not confirm v2.11.1 is the stable-channel head"
+needs_replan_since: "2027-01-02"
 ---
 
 # homepage v2.10.0 -> v2.11.0 (stateless, generated 2026-12-29)
