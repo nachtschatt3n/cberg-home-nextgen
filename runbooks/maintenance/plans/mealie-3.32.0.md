@@ -80,9 +80,9 @@ finding_refs: [F-9848e326, F-616558a1]   # F-9848e326 = sweep version row "meali
                                       # F-616558a1 = history credential-pattern hit on THIS plan's own 2026-12-12 prose (commit
                                       # 5b9b3310d, no secret); prose reworded 2026-12-14, see section 1.5 item 3.
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
+status: awaiting-go   # 2027-01-02 deferred, nothing applied: sat-attended ran unattended and the plan is HUMAN-GATED with no operator GO. Was: vetted (review ready-for-go@2026-12-14)
                 #   plan-reviewer pass. HUMAN-GATED (capability-changing), weekend_attended only, never nightly.
-window: "sat-attended:2027-01-02"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED capability_change); a NEW GO naming v3.33.0 is required (the 2026-12-12 GO named v3.32.0). Run order 01-02: mealie FIRST (the window's only irreversible plan, backup-restore), then mac-tooling-pins-2026-11; 142/160 min, risk 4/10.
+window: "sun-attended:2027-01-17"   # moved from sat-attended:2027-01-02: first attended slot without a conflict, a capacity overrun or a second irreversible plan (01-03 holds otbr-thread-rcp-recovery, 01-09 and 01-10 hold declared conflicts, 01-16 is full); with talos-rps-udev-cleanup 132/220 min, risk 3/10. Needs a NEW operator GO naming v3.33.0 (the 2026-12-12 GO named v3.32.0).
 premises:
   - id: live-image-is-v3.31.0
     why: >-

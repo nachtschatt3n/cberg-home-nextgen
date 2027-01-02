@@ -50,8 +50,8 @@ premises:
     run: "grep -c 'HelmRelease ai/oc8' .github/workflows/flux-local.yaml"
     expect_exact: "1"
 review: ready-for-go@2026-12-14   # full review 2026-12-14: ready-for-go, 0 blocking; premises PASS live
-status: vetted   # 2026-12-14 final scheduler: vetted after full review (ready-for-go)
-window: "sat-attended:2027-01-02"   # 2026-12-14 reslot (ed9255bf1 serial rules + operator "backup + clear rollback => no GO"): attended, operator GO required (HUMAN-GATED, autonomy_override). Run order 01-02: mealie-3.32.0 FIRST, then mac-tooling (repo/CI only, no cluster call); 142/160 min, risk 4/10. Pre-check 9 STOPs while the open-webui chart repo serves an empty index.
+status: awaiting-go   # 2027-01-02 deferred, nothing applied: sat-attended ran unattended and the plan is HUMAN-GATED with no operator GO. Was: vetted (review ready-for-go@2026-12-14)
+window: "sun-attended:2027-01-03"   # moved from sat-attended:2027-01-02: runs after otbr-thread-rcp-recovery; 220/220 min, risk 4/10, no cluster call. Operator GO required (autonomy_override).
 sops_refs:
   - docs/sops/application-update.md
   - docs/sops/auto-update.md
